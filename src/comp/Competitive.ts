@@ -389,7 +389,10 @@ export class Competitive implements BotWorld {
     const spA = [...this.map.attackSpawns].sort(() => Math.random() - 0.5);
     const spD = [...this.map.defendSpawns].sort(() => Math.random() - 0.5);
 
-    const place = (f: Fighter, at: THREE.Vector3, facing: THREE.Vector3): void => {
+    const place = (f: Fighter, at: THREE.Vector3, goal: THREE.Vector3): void => {
+      // Olha pra onde o CAMINHO vai, nao em linha reta pro objetivo: em linha
+      // reta, metade dos pontos de nascimento comecava de cara pra parede.
+      const facing = this.lookAlongPath(at, goal, 8);
       const yaw = Math.atan2(-(facing.x - at.x), -(facing.z - at.z));
       f.dmgFrom.clear();
       if (f.bot) {
@@ -441,6 +444,20 @@ export class Competitive implements BotWorld {
       'neutral', 2.6,
     );
     if (this.carrier === this.you) this.host.ui.radio('', 'Voce esta' + "'" + ' com a CARGA', this.you.team);
+  }
+
+  /** Ponto a `dist` metros ao longo do caminho de `from` ate' `to`. */
+  private lookAlongPath(from: THREE.Vector3, to: THREE.Vector3, dist: number): THREE.Vector3 {
+    const pts = this.map.nav.findPath(from, to);
+    let resto = dist;
+    let prev = from;
+    for (const q of pts) {
+      const d = Math.hypot(q.x - prev.x, q.z - prev.z);
+      if (d >= resto && d > 0.01) return prev.clone().lerp(q, resto / d);
+      resto -= d;
+      prev = q;
+    }
+    return pts.length > 0 ? pts[pts.length - 1]! : to;
   }
 
   /** Granadas e colete do jogador sobrevivem a` rodada; o `revive` nao sabe disso. */

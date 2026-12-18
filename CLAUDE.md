@@ -612,9 +612,9 @@ antes de perceber que o ponto de vista e' que estava dentro do cenario. Use o
 
 ## Modos
 
-`GameMode` em `Game.ts` decide o que roda: `waves` (sobrevivencia contra horda),
-`firefight` (confronto contra soldados armados) ou `range` (campo de tiro, em
-`src/modes/ShootingRange.ts`).
+`GameMode` em `Game.ts` decide o que roda: `comp` (competitivo 5v5, em
+`src/comp/`), `waves` (sobrevivencia contra horda), `firefight` (confronto contra
+soldados armados) ou `range` (campo de tiro, em `src/modes/ShootingRange.ts`).
 
 ### Confronto
 
@@ -645,6 +645,66 @@ mantem fora do sorteio das ondas. Uma horda que atira de 22 m nao da' pra jogar.
 `state = 'playing'`. Sem isso o laco de morte reentra a cada quadro e respawna
 sem parar — o placar do inimigo subia de 3 pra 13 sozinho em segundos e o
 relogio congelava.
+
+### Competitivo 5v5
+
+Rodadas com economia, loja, carga pra armar/desarmar, granadas e faca, voce +
+nove bots no mapa ESTALEIRO. Generos e mecanicas sao do estilo tatico; nomes,
+mapa e times sao ORIGINAIS (CORSARIOS ataca, GUARDA defende) — nao copie nome,
+mapa ou visual de jogo existente.
+
+Onde mora cada coisa:
+
+- `src/comp/Competitive.ts` — o gerente: fases da rodada (`freeze`, `live`,
+  `planted`, `end`), dinheiro, loja, carga, decisoes de equipe dos bots (rota,
+  quem segura qual area, rotacao, quem busca a carga, quem desarma) e o radar;
+- `src/comp/Bot.ts` — um bot: percepcao (FOV, linha de visao com fumaca),
+  reacao, mira com erro, tiro com a MESMA dispersao do jogador, rota e passos;
+- `src/comp/Grenades.ts` — fisica das granadas, explosao, cegueira, fumaca;
+- `src/world/TacticalMap.ts` — o mapa como GRADE DE TEXTO (celula de 2 m); dela
+  saem geometria, colisores e a `NavGrid` (A*) dos bots;
+- `src/ui/CompHUD.ts` — placar de rodadas, dinheiro, loja, avisos, espectador;
+- numeros em `COMP`, `ECONOMY`, `GRENADES`, `HITGROUPS`, `TACTICAL`, `MELEE` e
+  `BOTS` (`config.ts`), preco/dano/premio por arma em `WEAPON_DEFS`.
+
+Regras que custaram uma partida inteira de teste pra descobrir:
+
+- **Nenhuma linha de visao de base a base.** O corredor do meio dava visada
+  limpa de spawn a spawn: o portador da carga parava pra trocar tiro a 50 m e a
+  rodada morria ali. Os blocos `H` escalonados nas linhas 25 e 29 fecham isso.
+  Mexeu no mapa, confira as duas coisas por script: zero pares de celulas de
+  spawn com visada entre si, e todas as celulas andaveis conectadas.
+- **Separacao entre aliados precisa DESVIAR, nao so' empurrar.** Empurrando pra
+  tras, o bot que vinha atras de um aliado parado (ou do jogador AFK) achava um
+  equilibrio a ~27 cm dele e ficava ali a rodada inteira. Hoje, com o aliado na
+  frente, a componente pra tras sai e entra um passo de lado. Congelado
+  (`frozen`) nao separa — senao o bot desliza durante o congelamento.
+- **A rodada termina ANTES do dano da explosao** (`explodeBomb`). Ao contrario,
+  quem morre na explosao vira "ataque eliminado" e troca o vencedor.
+- **A carga nao pode ficar presa com o jogador AFK.** `G` larga a carga (ou a
+  arma na mao); quem largou nao repega por 2 s, e os bots vao buscar mesmo com
+  o jogador por perto quando foi ele quem largou. O lobo solitario (quem vai
+  sozinho pela outra rota) nunca e' o portador.
+- **Morte no competitivo e' espectador**, nao `revive` nem `respawn`: voce
+  assiste pelos olhos de um aliado ate' a rodada acabar, e volta na seguinte.
+  `revive` seria renascer no meio da rodada; `respawn` apagaria a partida.
+- **A loja solta o mouse.** Abrir a loja sai do pointer lock; sem o
+  `pointerFree` o `onPointerLockChange` entendia isso como Esc e pausava o jogo
+  por cima da loja.
+- **Nascer olhando pro CAMINHO, nao pro objetivo.** Em linha reta pro alvo,
+  metade dos spawns comecava de cara pra parede (`lookAlongPath`).
+- **O placar so' mostra a arma do proprio time** — a do inimigo e' informacao
+  que o jogador nao teria.
+- Bots, carga, granadas e o mapa entram no aquecimento (`comp.warmup`,
+  `grenades.setVisibleForWarmup`, `level.setVisibleForWarmup`). Medido:
+  `programs` fica igual do aquecimento ate' a carga explodir.
+
+Pra testar uma partida inteira sem jogar: `g.comp.startMatch()` com o jogador
+parado e `g.update(1/60)` em laco; cheque se algum bot ficou mais de ~8 s no
+mesmo lugar em rodada viva (detector de "preso") e se toda partida chega a 7.
+Cuidado com o artefato do teste da faca: bot congelado que ainda separa de
+aliado anda 40 cm, e o golpe "erra" um alvo que nao esta' mais onde o teste
+mandou.
 
 O campo de tiro precisa de espaco LIMPO: `Level.useRangeLayout()` esconde os
 obstaculos da arena e troca os colisores pelos do modo. Sem isso, metade dos
