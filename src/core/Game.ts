@@ -888,7 +888,11 @@ export class Game {
           if (slot > 0 && this.input.wasPressed(`Digit${slot}`)) player.switchWeapon(id);
         }
       }
-      if (this.input.wasPressed('KeyG')) this.cycleGrenade();
+      // G larga a carga/arma no competitivo; fora dele, passa pelas granadas.
+      if (this.input.wasPressed('KeyG')) {
+        if (this.mode === 'comp') this.comp.playerDrop();
+        else this.cycleGrenade();
+      }
       if (this.input.wasPressed('KeyQ')) player.switchToLast();
       if (this.input.wheelDelta !== 0) player.cycleWeapon(this.input.wheelDelta > 0 ? 1 : -1);
     }

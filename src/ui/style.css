@@ -630,3 +630,22 @@ kbd {
   background: transparent; color: var(--ink); border: 1px solid rgba(255, 255, 255, 0.14); opacity: 0.6;
 }
 .bot-level button.on { opacity: 1; border-color: var(--accent); color: var(--accent); }
+
+/* --- tela inicial em duas colunas: modos de um lado, controles do outro ---
+   Em uma coluna so' ela passava da altura de uma tela de 720p, e como o painel
+   e' centralizado, cortava o topo E o pe' — o botao de jogar sumia. */
+.screen { overflow-y: auto; }
+.start-panel {
+  max-width: 1060px; display: grid; grid-template-columns: 1fr 1fr; gap: 40px;
+  text-align: left; padding: 34px 40px; margin: auto;
+}
+.start-panel h1 { font-size: 52px; }
+.start-panel .tagline { margin-bottom: 20px; }
+.start-panel .controls-grid { margin-top: 0; gap: 6px 16px; font-size: 11px; }
+.start-panel .hint { margin-top: 14px; }
+@media (max-width: 900px) { .start-panel { grid-template-columns: 1fr; } }
+
+/* No competitivo a barra do placar ocupa o topo; a bussola desce pra baixo
+   dela, e a lista de armas mostra so' o que voce tem na mao. */
+#hud.comp #hud-top-center { top: 66px; }
+#hud.comp .wslot.locked { display: none; }

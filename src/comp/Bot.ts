@@ -175,6 +175,7 @@ export function disposeBotGeometries(): void {
 // ---------------------------------------------------------------------------
 
 const _to = new THREE.Vector3();
+const _antes = new THREE.Vector3();
 const _eye = new THREE.Vector3();
 const _aim = new THREE.Vector3();
 const _dir = new THREE.Vector3();
@@ -813,14 +814,33 @@ export class Bot implements Agent {
     }
 
     // Afasta de quem esta' colado: cinco bots no mesmo corredor viravam um so'.
-    for (const a of world.alliesOf(this.team)) {
+    //
+    // Aliado A FRENTE nao e' empurrao pra tras, e' desvio de lado. Empurrando
+    // direto, a forca de separacao empatava com a vontade de andar a ~27 cm do
+    // outro e o bot ficava parado ali pra sempre — foi o que travava quem
+    // tinha um aliado (ou o jogador parado) no meio do caminho.
+    const wx0 = wishX, wz0 = wishZ;
+    const querAndar = Math.hypot(wx0, wz0) > 0.5;
+    // Congelado (tempo de compra) nao escorrega nem por empurrao de aliado.
+    if (!this.frozen) for (const a of world.alliesOf(this.team)) {
       if (a === this || !a.alive) continue;
       const dx = this.position.x - a.position.x, dz = this.position.z - a.position.z;
       const d2 = dx * dx + dz * dz;
       if (d2 < 0.81 && d2 > 0.0001) {
         const d = Math.sqrt(d2);
-        wishX += (dx / d) * (0.9 - d) * 1.6;
-        wishZ += (dz / d) * (0.9 - d) * 1.6;
+        let px = (dx / d) * (0.9 - d) * 1.6;
+        let pz = (dz / d) * (0.9 - d) * 1.6;
+        const contra = px * wx0 + pz * wz0;
+        if (querAndar && contra < 0) {
+          px -= contra * wx0;
+          pz -= contra * wz0;
+          // Lado do desvio: pra onde o outro NAO esta'; de frente exata, direita.
+          const lado = px * -wz0 + pz * wx0 >= 0 ? 1 : -1;
+          px += -wz0 * lado * 0.7;
+          pz += wx0 * lado * 0.7;
+        }
+        wishX += px;
+        wishZ += pz;
       }
     }
 
@@ -832,7 +852,7 @@ export class Bot implements Agent {
     this.velocity.z += (alvoZ - this.velocity.z) * k;
     this.velocity.y = Math.max(this.velocity.y - PLAYER.gravity * dt, -PLAYER.maxFallSpeed);
 
-    const antes = this.position.clone();
+    const antes = _antes.copy(this.position);
     moveCharacter(this.position, this.velocity, BOT_RADIUS, this.height, world.level.colliders, dt, PLAYER.stepHeight);
 
     // Passos: so' correndo. Andando e' em silencio, como o jogador.

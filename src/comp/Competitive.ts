@@ -426,6 +426,7 @@ export class Competitive implements BotWorld {
 
     // A carga vai pra um atacante qualquer.
     this.bombState = 'carried';
+    this.bombDropper = null;
     this.carrier = pick(atk);
     if (this.carrier.bot) this.carrier.bot.carrying = true;
 
@@ -863,6 +864,36 @@ export class Competitive implements BotWorld {
     }
   }
 
+  /** G: larga a carga (se estiver com ela) ou a arma que esta' na mao. */
+  playerDrop(): void {
+    if (this.phase !== 'freeze' && this.phase !== 'live' && this.phase !== 'planted') return;
+    const p = this.host.player;
+    if (!p.alive) return;
+    const frente = p.forward(_d);
+    frente.y = 0;
+    if (frente.lengthSq() < 1e-6) frente.set(0, 0, -1);
+    frente.normalize();
+    _a.copy(p.position).addScaledVector(frente, 1.2);
+    // Colado na parede, o item cairia do outro lado dela.
+    _b.copy(p.position).setY(p.position.y + 0.5);
+    _n.copy(_a).setY(p.position.y + 0.5);
+    if (!this.level.hasLineOfSight(_b, _n)) _a.copy(p.position);
+    if (this.carrier === this.you && this.bombState === 'carried') {
+      this.dropBomb(_a);
+      this.bombDropper = this.you;
+      this.bombDropTime = this.time;
+      return;
+    }
+    const w = p.weapon;
+    if (w.def.kind !== 'gun') return;
+    this.dropWeapon(w.def.id, _a, w.ammoInMag, w.reserve);
+    w.unlocked = false;
+    p.switchToBest();
+  }
+  /** Quem largou a carga de proposito nao pega de volta no mesmo instante. */
+  private bombDropper: Fighter | null = null;
+  private bombDropTime = -99;
+
   private dropBomb(at: THREE.Vector3): void {
     this.bombState = 'dropped';
     this.bombPos.set(at.x, this.level.groundHeightAt(at.x, at.z, at.y + 1) , at.z);
@@ -984,7 +1015,9 @@ export class Competitive implements BotWorld {
     const vivos = (t: Team): number => this.fighters.filter((f) => f.team === t && this.alive(f)).length;
     const atk = vivos('atk');
     const def = vivos('def');
-    if (def === 0) this.endRound('atk', this.bombState === 'planted' ? 'bomb' : 'elimination');
+    // Defesa eliminada com a carga armada e' vitoria por eliminacao: a carga
+    // nao explodiu, e o texto "a carga explodiu" mentiria.
+    if (def === 0) this.endRound('atk', 'elimination');
     else if (atk === 0 && this.bombState !== 'planted') this.endRound('def', 'elimination');
   }
 
@@ -1012,6 +1045,7 @@ export class Competitive implements BotWorld {
     if (this.bombState === 'dropped') {
       for (const f of this.fighters) {
         if (f.team !== 'atk' || !this.alive(f)) continue;
+        if (f === this.bombDropper && this.time - this.bombDropTime < 2) continue;
         const ag = this.agentOf(f);
         if (Math.hypot(ag.position.x - this.bombPos.x, ag.position.z - this.bombPos.z) < 0.9) {
           this.bombState = 'carried';
@@ -1107,10 +1141,13 @@ export class Competitive implements BotWorld {
     this.executeAt = this.atkStyle === 'rush' ? 0 : randRange(28, 50);
     const [principal, secundaria] = ROTAS_DO_SITE[this.atkSite].sort(() => Math.random() - 0.5) as [string, string];
     const outroSite: SiteName = this.atkSite === 'A' ? 'B' : 'A';
+    // O lobo solitario nunca e' o portador: a carga tem que ir com o time.
+    const semCarga = atkBots.filter((b) => !b.carrying);
+    const lobo = this.atkStyle === 'default' && atkBots.length >= 3 ? semCarga[semCarga.length - 1] : undefined;
     atkBots.forEach((b, i) => {
       let rota = principal;
       if (this.atkStyle === 'split' && i % 2 === 1) rota = secundaria;
-      if (this.atkStyle === 'default' && i === atkBots.length - 1 && atkBots.length >= 3) {
+      if (b === lobo) {
         // O lobo solitario: vai fazer barulho do outro lado.
         rota = pick(ROTAS_DO_SITE[outroSite]);
         b.role = 'lurk';
@@ -1176,7 +1213,9 @@ export class Competitive implements BotWorld {
 
     // Carga caida: o atacante mais perto vai buscar (o jogador, se perto, que va').
     if (this.bombState === 'dropped') {
+      // Se o jogador largou de proposito (G), e' pra um bot levar.
       const jogadorPerto = this.you.team === 'atk' && this.host.player.alive
+        && this.bombDropper !== this.you
         && this.host.player.position.distanceTo(this.bombPos) < 10;
       if (!jogadorPerto) {
         let melhor: Bot | null = null;
@@ -1668,7 +1707,8 @@ export class Competitive implements BotWorld {
         name: f.name, team: f.team, isPlayer: f === this.you, alive: ag.alive,
         kills: f.kills, deaths: f.deaths, assists: f.assists,
         money: f.team === this.you.team ? f.money : null,
-        weapon: ag.alive ? arma : null,
+        // A arma do adversario nao aparece: seria informacao de graca.
+        weapon: ag.alive && f.team === this.you.team ? arma : null,
         carrying: this.carrier === f && this.bombState === 'carried' && f.team === this.you.team,
       };
     });
