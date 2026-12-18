@@ -663,6 +663,11 @@ export class AudioManager {
     this.blip(defusing ? 900 : 1500, defusing ? 880 : 1480, 0.03, 0.07, 'square');
   }
 
+  /** O mesmo tique, vindo de um bot armando ou desarmando — tem lugar no mundo. */
+  progressTickAt(defusing: boolean, at: SoundPos): void {
+    this.blip(defusing ? 900 : 1500, defusing ? 880 : 1480, 0.03, 0.09, 'square', { at, reverb: 0.25 });
+  }
+
   bombPlanted(): void {
     this.blip(660, 660, 0.18, 0.18, 'square', { reverb: 0.3 });
     this.blip(440, 440, 0.32, 0.18, 'square', { delay: 0.2, reverb: 0.35 });
