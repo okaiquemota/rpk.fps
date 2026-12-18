@@ -29,6 +29,18 @@ de atribuicao — o credito aqui e' cortesia, nao obrigacao.
 - Autor: Quaternius — https://quaternius.com
 - Origem: Poly Pizza — https://poly.pizza
 
+### Corpos dos bots do competitivo — CC0
+
+**Ultimate Modular Men Pack** e **Ultimate Modular Women Pack**, por
+Quaternius — https://quaternius.com/packs/ultimatemodularcharacters.html
+
+Licenca: CC0 (dominio publico), sem exigencia de atribuicao. Os onze `.glb` de
+`assets/corpos/` vieram ja' preparados de outro projeto do mesmo autor (o
+volei3d): cada personagem em quatro pecas no mesmo esqueleto, geometria
+comprimida com meshopt. O jogo junta as pecas numa malha so' ao carregar
+(`src/comp/BotBodies.ts`). Sao opcionais: faltando qualquer arquivo, os bots
+voltam pro corpo de caixas.
+
 ## O resto
 
 Todo o restante do jogo e' gerado por codigo: texturas em canvas 2D, som em

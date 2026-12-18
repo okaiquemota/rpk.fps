@@ -699,6 +699,79 @@ Regras que custaram uma partida inteira de teste pra descobrir:
   `grenades.setVisibleForWarmup`, `level.setVisibleForWarmup`). Medido:
   `programs` fica igual do aquecimento ate' a carga explodir.
 
+### Corpo dos bots (`BotBodies.ts`)
+
+Os bots vestem os personagens do Ultimate Modular Men/Women Pack (Quaternius,
+CC0), os mesmos do volei3d, em `assets/corpos/`. O corpo e' uma PELE: o `Bot`
+continua mandando em posicao, mira e caixas de acerto, e nenhuma regra sabe que
+existe modelo. Os arquivos sao opcionais e a carga e' TUDO OU NADA — faltando um,
+todos os bots voltam pro corpo de caixas, e nunca ha' os dois na mesma partida.
+Quem veste cada time e' o `ELENCO`; a cor do time entra por cima do
+material listado em `tinta`.
+
+O que custou medir errado antes de acertar:
+
+- **Cada personagem chega em quatro pecas e sai uma malha so'.** Cada vertice
+  vai pra posicao de repouso JA' deformada (`montar`), e o esqueleto e' ligado
+  com `bindMatrix` identidade e inversas canonicas. Sem isso, as pecas usam
+  bind poses diferentes e o corpo sai torto — a pose de repouso do arquivo nao
+  e' a de uso, como no AK.
+- **So' o arquivo base de cada familia (`-worker`) tem clipes.** Os outros
+  reaproveitam pelo NOME da trilha. O three limpa o nome do osso
+  (`UpperArm.L` vira `UpperArmL`), entao osso se procura pelo nome limpo.
+- **O modelo olha pra +Z e o bot pra -Z** (`VIRADA = PI`).
+- **Locomocao e' mistura de seis clipes com pesos que somam 1**, com a fase dos
+  ciclos sincronizada pela pisada do pe' esquerdo e o `timeScale` derivado da
+  velocidade NATURAL de cada clipe, medida pelo pe' de apoio. Sem casar fase,
+  andar + correr de lado vira pe' cruzando pe'; sem casar velocidade, o pe'
+  patina.
+- **Segurar arma, agachar e morrer nao vem no pack.** Saem de conta: IK de dois
+  ossos leva a mao direita ao punho e a esquerda a` telha (`PEGADA` no
+  `Bot.ts`, por tipo de empunhadura), o agachar baixa o quadril e dobra as
+  pernas pelo mesmo IK, e a morte e' o tombo de corpo inteiro que ja' existia.
+- **Agachar so' parado.** O defensor recebia `crouching` ao escolher posicao e
+  fazia o caminho INTEIRO agachado, correndo — de corpo de caixa ninguem
+  notava; com pernas, notou-se na hora. Hoje agacha abaixo de 1.2 m/s.
+- **O bot que voce assiste some** (`povHidden`), senao a camera fica dentro da
+  cabeca dele.
+- **O aquecimento mostra os DOIS corpos de todo bot** (`showBothBodies`): cada
+  esqueleto vira uma textura de ossos, e sem isso elas subiam no inicio da
+  partida. Medido: `programs` 21 do aquecimento ao fim de todos os modos.
+
+`scratchpad/corpos.html` monta o elenco inteiro de frente e de costas — e' o
+jeito de conferir modelo novo antes de por no jogo.
+
+### Movimento do jogador
+
+Modelo Quake/Source em `Player.updateMovement`: atrito SEMPRE no chao, e a
+aceleracao so' empurra ate' a velocidade alvo na direcao da tecla. Os numeros
+(`PLAYER.accelGround`, `frictionGround`, `accelAir`...) sao FRACAO da
+velocidade alvo por segundo, nao m/s^2 — por isso arma pesada e agachar mudam
+a velocidade sem mudar o tempo de resposta.
+
+O modelo anterior somava a aceleracao e cortava o vetor no teto. Dois defeitos
+que ele escondia:
+
+- **contra-strafe nao existia**: sem atrito com tecla apertada, frear pela
+  tecla oposta levava 100 ms, quase o mesmo que soltar. Hoje 50 ms contra
+  ~200 ms soltando — a diferenca e' a tecnica;
+- **no ar nao havia teto nenhum**: a velocidade era medida DEPOIS de somar a
+  aceleracao, entao `max(teto, velocidade)` era sempre a propria velocidade.
+  Segurar W no ar acelerava sem limite. Hoje o ar so' acrescenta ate'
+  `airWishSpeed` na direcao da tecla: freia e curva, nao arranca.
+
+E um bug de entrada que parecia de movimento: **o `Input` jogava fora toda tecla
+apertada com Ctrl** (pra nao roubar atalho do navegador). Agachar e' Ctrl, entao
+agachado nao havia strafe. Com o mouse capturado, Ctrl+tecla agora e' do jogo.
+Ctrl+W o navegador nao deixa cancelar: em tela cheia o `navigator.keyboard.lock`
+segura (`TECLAS_PRESAS`, so' Chromium), e fora dela o `beforeunload` pergunta.
+
+Medir movimento: ponha a tecla DIRETO no `Set` do `Input` dentro do mesmo
+`evaluate` que avanca `g.update(1/60)`. Com `page.keyboard`, quadros reais do
+rAF entram entre um passo e outro e a medida sai adiantada. E o `Space` posto em
+`pressedThisFrame` precisa ser limpo a mao — quem limpa e' o `endFrame` do laco
+real, que o teste nao roda; esquecido, o jogador pula sem parar.
+
 Pra testar uma partida inteira sem jogar: `g.comp.startMatch()` com o jogador
 parado e `g.update(1/60)` em laco; cheque se algum bot ficou mais de ~8 s no
 mesmo lugar em rodada viva (detector de "preso") e se toda partida chega a 7.

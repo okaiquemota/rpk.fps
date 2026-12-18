@@ -29,6 +29,7 @@ import { ShootingRange } from '../modes/ShootingRange';
 import { GrenadeSystem } from '../comp/Grenades';
 import { Competitive } from '../comp/Competitive';
 import { disposeBotGeometries } from '../comp/Bot';
+import { disposeBotBodies } from '../comp/BotBodies';
 import { CompHUD } from '../ui/CompHUD';
 import type { Weapon } from '../weapons/Weapon';
 
@@ -71,6 +72,16 @@ const MODIFIER_HINTS: Record<string, string> = {
   CERCO: 'Atiradores por toda parte — use as coberturas',
 };
 
+
+/**
+ * Teclas que, em tela cheia, o jogo pede ao navegador pra receber mesmo com Ctrl
+ * (agachado): andar, usar, recarregar, largar, comprar, trocar de arma. Sem
+ * isso Ctrl+W fecha a aba e Ctrl+T/N abre outra no meio da rodada.
+ */
+const TECLAS_PRESAS = [
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyG', 'KeyB', 'KeyC',
+  'KeyF', 'KeyT', 'KeyN', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Space',
+];
 
 const PICKUP_KINDS: PickupKind[] = ['health', 'armor', 'ammo', 'weapon-rifle', 'weapon-shotgun'];
 
@@ -319,6 +330,19 @@ export class Game {
       if (document.fullscreenElement && this.state === 'playing') {
         window.setTimeout(() => this.input.requestLock(true), 140);
       }
+      // Agachar e' Ctrl, e Ctrl+W fecha a aba — o navegador entrega esse
+      // atalho antes da pagina e nao deixa cancelar. Em tela cheia o Chromium
+      // aceita o bloqueio de teclado, que manda essas teclas pro jogo. Esc
+      // fica de fora: e' a saida da tela cheia e a pausa.
+      const kb = (navigator as Navigator & { keyboard?: { lock?: (codes?: string[]) => Promise<void>; unlock?: () => void } }).keyboard;
+      if (document.fullscreenElement) kb?.lock?.(TECLAS_PRESAS).catch(() => { /* sem suporte */ });
+      else kb?.unlock?.();
+    });
+    // Fora da tela cheia, Ctrl+W no meio da partida pergunta antes de fechar.
+    window.addEventListener('beforeunload', (e) => {
+      if (this.state !== 'playing') return;
+      e.preventDefault();
+      e.returnValue = '';
     });
 
     this.screens.onPlay = () => this.startRun('waves');
@@ -1407,6 +1431,7 @@ export class Game {
     this.range.dispose();
     this.grenades.dispose();
     disposeBotGeometries();
+    disposeBotBodies();
     for (const e of this.warmupKeepAlive) e.dispose();
     disposeEnemyGeometries();
     this.envMap.dispose();

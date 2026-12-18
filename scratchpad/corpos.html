@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>corpos dos bots</title>
+<!--
+  Mostra os personagens de `assets/corpos/` montados como o jogo monta (malha
+  unica, cor de vertice), lado a lado, de frente e de costas.
+
+  Serve pra duas coisas: conferir se a juncao das pecas saiu inteira (peca
+  torta ou flutuando = inversa de osso errada) e escolher o elenco de cada time
+  em `ELENCO` (`src/comp/BotBodies.ts`). A linha de baixo e' o elenco do jogo,
+  com a tinta do time aplicada.
+
+  Como usar: `npm run dev` e abra /scratchpad/corpos.html.
+-->
+<style>
+  body { margin: 0; background: #16191f; color: #98a2b3; font: 12px ui-monospace, monospace; }
+  canvas { display: block; }
+  #info { position: absolute; top: 6px; left: 8px; }
+</style>
+<div id="info">carregando...</div>
+<script type="module">
+  import * as THREE from 'three';
+  import { gltfLoader } from '/src/core/gltf.ts';
+  import { montar, loadBotBodies, makeBotBody } from '/src/comp/BotBodies.ts';
+
+  const arquivos = import.meta.glob('/assets/corpos/*.glb', { eager: true, query: '?url', import: 'default' });
+  const nomes = Object.keys(arquivos).sort();
+
+  const W = 1800, H = 900;
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(W, H);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  document.body.appendChild(renderer.domElement);
+  const cena = new THREE.Scene();
+  cena.background = new THREE.Color('#3a4250');
+  cena.add(new THREE.HemisphereLight(0xdfe8ff, 0x6b5a48, 1.6));
+  const sol = new THREE.DirectionalLight(0xfff1dc, 2.4);
+  sol.position.set(3, 6, 8);
+  cena.add(sol);
+
+  const lidos = await Promise.all(nomes.map((n) => gltfLoader().loadAsync(arquivos[n])));
+  const passo = 0.95;
+  lidos.forEach((g, i) => {
+    const corpo = montar(g.scene, (_n, c) => c.clone());
+    corpo.position.set((i - (nomes.length - 1) / 2) * passo, 2.3, 0);
+    cena.add(corpo);
+    const costas = montar(g.scene, (_n, c) => c.clone());
+    costas.rotation.y = Math.PI;
+    costas.position.set((i - (nomes.length - 1) / 2) * passo, 0, 0);
+    cena.add(costas);
+  });
+
+  // O elenco do jogo, ja' com a tinta e na orientacao do bot (olhando pra -Z).
+  await loadBotBodies();
+  const elenco = [];
+  for (const time of ['atk', 'def']) {
+    for (let i = 0; i < 5; i++) {
+      const b = makeBotBody(time, i);
+      if (!b) continue;
+      const g = new THREE.Group();
+      g.add(b.raiz);
+      g.rotation.y = Math.PI; // de frente pra camera
+      g.position.set(((time === 'atk' ? i : i + 6) - 5) * 1.0, -2.4, 0);
+      cena.add(g);
+      elenco.push(b);
+    }
+  }
+
+  const cam = new THREE.PerspectiveCamera(30, W / H, 0.1, 100);
+  cam.position.set(0, 1.0, 22);
+  cam.lookAt(0, 0.9, 0);
+  renderer.render(cena, cam);
+  document.getElementById('info').textContent =
+    'topo: de frente | meio: de costas | baixo: elenco (CORSARIOS | GUARDA) — ' + nomes.map((n) => n.split('/').pop().replace('.glb', '')).join(' ');
+  window.__pronto = true;
+</script>

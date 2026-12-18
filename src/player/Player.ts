@@ -96,7 +96,9 @@ export class Player {
     if (this.tactical) {
       const scoped = this.weapon.def.scoped && this.adsAmount > 0.5 ? 0.55 : 1;
       const gait = this.crouching ? TACTICAL.crouchMult : this.walking ? TACTICAL.walkMult : 1;
-      const tag = this.tagTimer > 0 ? TACTICAL.tagSlow : 1;
+      // O freio de tomar tiro solta aos poucos: degrau de 45% pra 100% num
+      // quadro dava o tranco de voltar a andar a cada bala.
+      const tag = 1 - (1 - TACTICAL.tagSlow) * (this.tagTimer / TACTICAL.tagTime);
       return TACTICAL.speedRun * this.weapon.def.moveMult * gait * scoped * tag;
     }
     const base = this.crouching ? PLAYER.speedCrouch
@@ -294,24 +296,37 @@ export class Player {
     // a direcao para onde a camera aponta.
 
     const maxSpeed = this.maxSpeedNow;
-    const accel = this.grounded ? PLAYER.accelGround : PLAYER.accelAir;
 
-    if (inputLen > 0) {
-      this.velocity.x += wishX * accel * dt;
-      this.velocity.z += wishZ * accel * dt;
-
+    // Modelo Quake/Source, e nao "soma e corta no teto". As diferencas que o
+    // jogador sente:
+    // - o atrito age SEMPRE no chao, com ou sem tecla. Apertar a tecla oposta
+    //   soma atrito e aceleracao e para em ~50 ms; soltar so' tem o atrito.
+    //   Antes os dois davam quase o mesmo tempo, e o contra-strafe nao existia;
+    // - nao ha' teto cortando o vetor. Quem limita e' a aceleracao, que so'
+    //   empurra ate' a velocidade alvo NA DIRECAO da tecla. Cair de um pulo
+    //   acima do maximo, ou tomar o freio de um tiro, desacelera pelo atrito
+    //   em vez de dar um tranco num quadro;
+    // - no ar o alvo e' pequeno (`airWishSpeed`): da' pra frear e curvar, nao
+    //   pra acelerar em linha reta. O teto antigo era medido DEPOIS de somar a
+    //   aceleracao, entao no ar nao havia teto nenhum.
+    if (this.grounded) {
       const speed = this.horizontalSpeed;
-      const cap = this.grounded ? maxSpeed : Math.max(maxSpeed, speed); // no ar nao freia o momentum
-      if (speed > cap) {
-        const k = cap / speed;
+      if (speed > 0) {
+        const control = Math.max(speed, PLAYER.stopSpeed);
+        const k = Math.max(0, speed - control * PLAYER.frictionGround * dt) / speed;
         this.velocity.x *= k;
         this.velocity.z *= k;
       }
-    } else if (this.grounded) {
-      const f = Math.max(0, 1 - PLAYER.frictionGround * dt);
-      this.velocity.x *= f;
-      this.velocity.z *= f;
-      if (this.horizontalSpeed < 0.05) { this.velocity.x = 0; this.velocity.z = 0; }
+    }
+    if (inputLen > 0) {
+      const alvo = this.grounded ? maxSpeed : Math.min(maxSpeed, PLAYER.airWishSpeed);
+      const accel = (this.grounded ? PLAYER.accelGround : PLAYER.accelAir) * maxSpeed;
+      const falta = alvo - (this.velocity.x * wishX + this.velocity.z * wishZ);
+      if (falta > 0) {
+        const ganho = Math.min(accel * dt, falta);
+        this.velocity.x += wishX * ganho;
+        this.velocity.z += wishZ * ganho;
+      }
     }
 
     // ---- pulo (com coyote time e buffer) ----
