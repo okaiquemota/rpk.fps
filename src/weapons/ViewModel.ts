@@ -111,6 +111,14 @@ export class ViewModel {
   private switchAmount = 0;
   private flashTimer = 0;
   private recoilRoll = 0;
+  /** Golpe de faca em andamento: tempo restante, duracao e qual dos dois. */
+  private slashTimer = 0;
+  private slashTime = 1;
+  private slashHeavy = false;
+  /** Alterna o lado do golpe: direita-esquerda, esquerda-direita. */
+  private slashSide = 1;
+  /** Arremesso de granada em andamento. */
+  private throwTimer = 0;
 
   private disposables: (THREE.BufferGeometry | THREE.Material)[] = [];
 
@@ -151,6 +159,9 @@ export class ViewModel {
   private buildRig(id: WeaponId): Rig {
     const def = WEAPON_DEFS[id];
     const root = new THREE.Group();
+
+    if (def.kind === 'melee') return this.buildKnifeRig(root);
+    if (def.kind === 'grenade') return this.buildGrenadeRig(id, root);
 
     const model = this.models.get(id);
     if (model) return this.buildModelRig(id, root, model);
@@ -300,6 +311,95 @@ export class ViewModel {
     return { root, muzzlePoint, flash };
   }
 
+  /**
+   * Faca: cabo, guarda e lamina, tudo caixa. A lamina e' METAL de verdade
+   * (metalness alto) — com o environment map do ceu ela pega o reflexo do sol,
+   * e e' esse brilho correndo pelo fio que faz um paralelepipedo fino ler como
+   * aco em vez de plastico cinza.
+   */
+  private buildKnifeRig(root: THREE.Group): Rig {
+    const lamina = this.track(new THREE.MeshStandardMaterial({ color: 0xc9ccd1, metalness: 0.92, roughness: 0.22 }));
+    const cabo = this.track(new THREE.MeshStandardMaterial({ color: 0x1d1f22, metalness: 0.05, roughness: 0.85 }));
+    const guarda = this.track(new THREE.MeshStandardMaterial({ color: 0x3a3d42, metalness: 0.7, roughness: 0.4 }));
+
+    const faca = new THREE.Group();
+    const pegada = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.026, 0.032, 0.11)), cabo);
+    pegada.position.z = 0.03;
+    faca.add(pegada);
+    const pomo = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.03, 0.036, 0.014)), guarda);
+    pomo.position.z = 0.09;
+    faca.add(pomo);
+    const cruz = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.056, 0.014, 0.014)), guarda);
+    cruz.position.z = -0.03;
+    faca.add(cruz);
+    const corpo = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.0055, 0.03, 0.15)), lamina);
+    corpo.position.set(0, 0.002, -0.11);
+    faca.add(corpo);
+    // Ponta: piramide achatada, apontando pra frente.
+    const ponta = new THREE.Mesh(this.track(new THREE.ConeGeometry(0.0212, 0.05, 4)), lamina);
+    ponta.rotation.set(-Math.PI / 2, Math.PI / 4, 0);
+    ponta.scale.set(0.26, 1, 1);
+    ponta.position.set(0, 0.002, -0.21);
+    faca.add(ponta);
+
+    faca.rotation.set(0.32, 0.38, -0.55);
+    faca.position.set(-0.02, 0.03, 0.02);
+    root.add(faca);
+
+    const muzzlePoint = new THREE.Object3D();
+    muzzlePoint.position.set(0, 0, -0.2);
+    root.add(muzzlePoint);
+    const flash = this.novoClarao(0.01);
+    root.add(flash);
+    return { root, muzzlePoint, flash };
+  }
+
+  /**
+   * Granada na mao. As tres se distinguem pelo formato antes da cor: bola com
+   * alavanca (explosiva), lata estreita (flash), lata larga (fumaca).
+   */
+  private buildGrenadeRig(id: WeaponId, root: THREE.Group): Rig {
+    const def = WEAPON_DEFS[id];
+    const corpoMat = this.track(new THREE.MeshStandardMaterial({ color: def.bodyColor, metalness: 0.35, roughness: 0.55 }));
+    const metal = this.track(new THREE.MeshStandardMaterial({ color: 0x9a9ea4, metalness: 0.85, roughness: 0.3 }));
+
+    const g = new THREE.Group();
+    if (id === 'he') {
+      const bola = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.036, 14, 10)), corpoMat);
+      bola.scale.set(1, 1.12, 1);
+      g.add(bola);
+    } else {
+      const r = id === 'flash' ? 0.022 : 0.027;
+      const h = id === 'flash' ? 0.09 : 0.1;
+      const lata = new THREE.Mesh(this.track(new THREE.CylinderGeometry(r, r, h, 14)), corpoMat);
+      g.add(lata);
+      const faixa = new THREE.Mesh(this.track(new THREE.CylinderGeometry(r * 1.03, r * 1.03, 0.012, 14)), metal);
+      faixa.position.y = h * 0.18;
+      g.add(faixa);
+    }
+    const topo = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.012, 0.014, 0.02, 10)), metal);
+    topo.position.y = 0.048;
+    g.add(topo);
+    const alavanca = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.012, 0.075, 0.006)), metal);
+    alavanca.position.set(0.02, 0.02, 0.012);
+    alavanca.rotation.z = -0.18;
+    g.add(alavanca);
+    const argola = new THREE.Mesh(this.track(new THREE.TorusGeometry(0.012, 0.0022, 6, 14)), metal);
+    argola.position.set(-0.016, 0.06, 0);
+    g.add(argola);
+
+    g.position.set(0.0, -0.01, -0.06);
+    g.rotation.set(0.25, 0.3, -0.2);
+    root.add(g);
+
+    const muzzlePoint = new THREE.Object3D();
+    muzzlePoint.position.set(0, 0.04, -0.08);
+    root.add(muzzlePoint);
+    const flash = this.novoClarao(0.01);
+    root.add(flash);
+    return { root, muzzlePoint, flash };
+  }
+
   /** Todos os rigs visiveis de uma vez, so' para o aquecimento de shaders. */
   setVisibleForWarmup(on: boolean): void {
     for (const [id, rig] of this.rigs) {
@@ -378,6 +478,24 @@ export class ViewModel {
     this.models.get(this.current)?.animator?.shoot(intervalo);
   }
 
+  /** Golpe de faca: `heavy` e' a estocada do botao direito. */
+  onMelee(heavy: boolean): void {
+    this.slashHeavy = heavy;
+    this.slashTime = heavy ? 0.55 : 0.3;
+    this.slashTimer = this.slashTime;
+    if (!heavy) this.slashSide = -this.slashSide;
+  }
+
+  /** A granada sai da mao: o braco vai pra tras e arremessa. */
+  onThrow(): void {
+    this.throwTimer = 0.42;
+  }
+
+  /** Saca de novo a arma atual (depois de arremessar, por exemplo). */
+  redraw(): void {
+    this.switchAmount = 1;
+  }
+
   /** Inclina a arma pro lado pra onde o padrao esta' puxando. */
   onRecoilSide(yaw: number): void {
     this.recoilRoll = clamp(this.recoilRoll + yaw * KICK_ROLL, -KICK_ROLL_MAX, KICK_ROLL_MAX);
@@ -405,6 +523,7 @@ export class ViewModel {
     const rig = this.rigs.get(this.current)!;
     // Com a luneta na tela a arma so' atrapalha a vista.
     rig.root.visible = !opts.scopedOut;
+    const kind = WEAPON_DEFS[this.current].kind;
 
     // Recuo volta pra posicao. Bem mais rapido que os 14/12/9 originais: o pulo
     // da arma continua legivel, mas ela reassenta antes do proximo tiro em vez
@@ -480,6 +599,45 @@ export class ViewModel {
       hipYaw * hip - this.swayX * SWAY_TILT + this.reloadAmount * 0.3,
       this.swayY * SWAY_ROLL - this.reloadAmount * 0.35 + this.recoilRoll,
     );
+
+    // ---- golpe de faca ----
+    // Sem isto a faca so' "piscaria" o dano. O golpe leve e' um arco de um
+    // lado pro outro (alternando), a estocada recua e enfia pra frente.
+    this.slashTimer = Math.max(0, this.slashTimer - dt);
+    if (kind === 'melee' && this.slashTimer > 0) {
+      const t = 1 - this.slashTimer / this.slashTime;
+      const s = Math.sin(t * Math.PI);
+      if (this.slashHeavy) {
+        const recuo = t < 0.35 ? Math.sin((t / 0.35) * Math.PI * 0.5) : 1 - (t - 0.35) / 0.65;
+        const golpe = t < 0.35 ? 0 : Math.sin(((t - 0.35) / 0.65) * Math.PI);
+        rig.root.position.z += recuo * 0.05 - golpe * 0.2;
+        rig.root.position.x -= golpe * 0.1;
+        rig.root.position.y += golpe * 0.04;
+        rig.root.rotation.y += golpe * 0.5;
+        rig.root.rotation.x -= recuo * 0.25;
+      } else {
+        const lado = this.slashSide;
+        const p = t * 2 - 1; // -1 .. 1, atravessa a tela
+        rig.root.position.x -= (0.05 + p * 0.14 * lado) * s;
+        rig.root.position.y += 0.03 * s - p * 0.03 * lado * s;
+        rig.root.position.z -= 0.08 * s;
+        rig.root.rotation.y += 0.9 * s * lado;
+        rig.root.rotation.z -= 1.1 * s * lado;
+      }
+    }
+
+    // ---- arremesso de granada ----
+    this.throwTimer = Math.max(0, this.throwTimer - dt);
+    if (kind === 'grenade' && this.throwTimer > 0) {
+      const t = 1 - this.throwTimer / 0.42;
+      const atras = Math.sin(Math.min(t / 0.35, 1) * Math.PI * 0.5);
+      const frente = t > 0.35 ? (t - 0.35) / 0.65 : 0;
+      rig.root.position.y += atras * 0.07 - frente * 0.25;
+      rig.root.position.z += atras * 0.06 - frente * 0.25;
+      rig.root.rotation.x -= atras * 0.6 - frente * 1.2;
+      // Saiu da mao: a granada ja' e' a do mundo.
+      if (t > 0.45) rig.root.visible = false;
+    }
 
     // clarao do cano
     this.flashTimer = Math.max(0, this.flashTimer - dt);

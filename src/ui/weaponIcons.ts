@@ -24,7 +24,69 @@ const SCALE = 3;
  * primeiro e' o contorno de fora, os demais sao vazados (guarda-mato, buraco da
  * coronha). Quem separa um do outro e' o preenchimento `evenodd`.
  */
+/** Arco em coordenadas de tela (y pra baixo), angulos em graus, sentido horario. */
+function arco(cx: number, cy: number, r: number, de: number, ate: number, passos: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i <= passos; i++) {
+    const a = ((de + (ate - de) * (i / passos)) * Math.PI) / 180;
+    out.push(Math.round((cx + Math.cos(a) * r) * 10) / 10, Math.round((cy + Math.sin(a) * r) * 10) / 10);
+  }
+  return out;
+}
+
+/** Retangulo vazado (pro `evenodd` abrir um buraco). */
+function furo(x0: number, y0: number, x1: number, y1: number): number[] {
+  return [x0, y0, x1, y0, x1, y1, x0, y1];
+}
+
+/**
+ * Faca e granadas NAO tem .glb pra tracar: estes contornos sao desenhados a
+ * mao, na mesma grade e com a mesma regra de um laco de fora e furos dentro.
+ * A largura segue a escada das armas — a faca fica do tamanho da pistola, a
+ * granada bem menor, e as tres granadas se separam pelo FORMATO (bola, lata
+ * estreita com janelas, lata larga com furos em cima), que e' o que se le' no
+ * killfeed a 46 px.
+ */
+const DESENHADOS = {
+  knife: [
+    [
+      40, 21, 42.5, 18.5, 60.5, 18.5, 61.5, 15, 65.5, 15, 65.5, 17.6,
+      84, 17, 91, 18.6, 95, 20.6, 89, 24.2, 80, 26.6, 65.5, 27,
+      65.5, 30.5, 61.5, 30.5, 60.5, 27.4, 42.5, 27.4, 40, 25,
+    ],
+    furo(45, 21.6, 57, 24.2),
+  ],
+  he: [
+    [
+      ...arco(66, 28, 9.5, -52, 232, 22),
+      61.8, 18, 61.8, 13.5, 70.5, 13.5, 70.5, 17.2,
+      76.5, 15.6, 79.5, 18.2, 78, 32, 75.8, 32, 76.2, 20.6,
+    ],
+    furo(62, 26.5, 70, 28),
+  ],
+  flash: [
+    [
+      59, 18.5, 61, 16, 61, 11.5, 71, 11.5, 71, 15,
+      76.5, 13.8, 79.5, 16.6, 78, 37, 75.8, 37, 76.2, 19.4, 73.8, 18.4,
+      73.8, 39, 59, 39,
+    ],
+    furo(61.5, 22, 71.5, 24.5),
+    furo(61.5, 28, 71.5, 30.5),
+  ],
+  smoke: [
+    [
+      55.5, 19, 58, 16.2, 58, 11.5, 70, 11.5, 70, 15.2,
+      76.5, 13.8, 79.5, 16.6, 78, 37, 75.8, 37, 76.2, 19.4, 74.5, 18.6,
+      74.5, 39, 55.5, 39,
+    ],
+    furo(59, 20, 62, 23),
+    furo(64, 20, 67, 23),
+    furo(69, 20, 72, 23),
+  ],
+};
+
 const SHAPES: Record<WeaponId, number[][]> = {
+  ...DESENHADOS,
   pistol: [
     // contorno
     [

@@ -3,6 +3,7 @@ import { AABB, distanceToBoxXZ, randRange, rayAABB } from '../core/math';
 import { WORLD } from '../config';
 import type { Surface } from './textures';
 import { containerTexture, crateTexture, floorTexture, scaleBoxUVs, steelTexture, wallTexture } from './textures';
+import { TacticalMap } from './TacticalMap';
 
 const _losDir = new THREE.Vector3();
 
@@ -42,6 +43,20 @@ export class Level {
   private propColliders: AABB[] = [];
   /** Grupo dos obstaculos, pra poder escondê-los inteiros. */
   private propsGroup = new THREE.Group();
+  /** Chao, muro e obstaculos da arena: some inteiro no mapa tatico. */
+  private arenaGroup = new THREE.Group();
+  /**
+   * O mapa do competitivo. Nasce junto com o nivel (e no aquecimento) pra nao
+   * pagar textura nem shader na hora de escolher o modo.
+   */
+  readonly tactical: TacticalMap;
+  /** Meia largura/profundidade da area jogavel agora — muda com o layout. */
+  halfX: number = WORLD.arenaSize / 2;
+  halfZ: number = WORLD.arenaSize / 2;
+  private sun!: THREE.DirectionalLight;
+  private floorMat!: THREE.Material;
+  private wallMat!: THREE.Material;
+  private propMats = new Map<string, THREE.Material>();
   readonly spawnPoints: THREE.Vector3[] = [];
   readonly playerStart = new THREE.Vector3(0, 0, 18);
   readonly size = WORLD.arenaSize;
@@ -62,8 +77,24 @@ export class Level {
     this.buildFloor();
     this.buildWalls();
     this.buildProps();
-    this.group.add(this.propsGroup);
+    this.arenaGroup.add(this.propsGroup);
+    this.group.add(this.arenaGroup);
     this.buildLights();
+
+    // Contentor azul so' existe no estaleiro; o resto reaproveita os materiais
+    // da arena — mesma textura, mesmo programa de shader, nada a compilar.
+    const azul = containerTexture('#3f5f7a');
+    this.textures.push(...azul.all);
+    const matAzul = new THREE.MeshStandardMaterial({
+      map: azul.map, normalMap: azul.normalMap, roughnessMap: azul.roughnessMap,
+      roughness: 1, metalness: 0.35, normalScale: new THREE.Vector2(azul.relief, azul.relief),
+    });
+    this.materials.push(matAzul);
+    this.tactical = new TacticalMap({
+      floor: this.floorMat, wall: this.wallMat,
+      crate: this.propMats.get('crate')!, steel: this.propMats.get('steel')!, rust: this.propMats.get('container')!,
+    }, matAzul);
+    this.group.add(this.tactical.group);
     this.useArenaLayout();
     this.computeSpawnPoints();
   }
@@ -159,9 +190,10 @@ export class Level {
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
-    this.group.add(mesh);
+    this.arenaGroup.add(mesh);
     this.geometries.push(geo);
     this.materials.push(mat);
+    this.floorMat = mat;
 
     // Chao como colisor: uma laje grossa abaixo de y=0 evita cair pra fora do mundo.
     this.baseColliders.push(new AABB(
@@ -182,6 +214,7 @@ export class Level {
       normalScale: new THREE.Vector2(sup.relief, sup.relief),
     });
     this.materials.push(mat);
+    this.wallMat = mat;
 
     const walls: [number, number, number, number, number, number][] = [
       // x, y, z, w, h, d
@@ -199,7 +232,7 @@ export class Level {
       mesh.position.set(x, y, z);
       mesh.receiveShadow = true;
       mesh.castShadow = true;
-      this.group.add(mesh);
+      this.arenaGroup.add(mesh);
       this.geometries.push(geo);
       this.baseColliders.push(AABB.fromCenterSize(x, y, z, w, wh, d));
     }
@@ -287,6 +320,7 @@ export class Level {
       });
       this.materials.push(mat);
       matByColor.set(key, mat);
+      this.propMats.set(key, mat);
     }
 
     for (const s of specs) {
@@ -331,6 +365,7 @@ export class Level {
     sun.shadow.camera.bottom = -s;
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.03;
+    this.sun = sun;
     this.group.add(sun);
     this.group.add(sun.target);
 
@@ -351,14 +386,45 @@ export class Level {
 
   /** Arena completa: obstaculos visiveis e colidindo. */
   useArenaLayout(): void {
+    this.showArena(true);
     this.propsGroup.visible = true;
     this.colliders = [...this.baseColliders, ...this.propColliders];
   }
 
   /** Espaco limpo, com os colisores que o modo passar (parede de padrao etc). */
   useRangeLayout(extra: readonly AABB[]): void {
+    this.showArena(true);
     this.propsGroup.visible = false;
     this.colliders = [...this.baseColliders, ...extra];
+  }
+
+  /** O estaleiro do competitivo no lugar da arena. */
+  useTacticalLayout(): void {
+    this.showArena(false);
+    this.colliders = [...this.tactical.colliders];
+  }
+
+  get isTactical(): boolean { return this.tactical.group.visible; }
+
+  private showArena(arena: boolean): void {
+    this.arenaGroup.visible = arena;
+    this.tactical.group.visible = !arena;
+    this.halfX = arena ? this.size / 2 : this.tactical.halfX;
+    this.halfZ = arena ? this.size / 2 : this.tactical.halfZ;
+    // O volume de sombra acompanha o mapa: o estaleiro e' mais largo que a
+    // arena, e fora do volume a sombra simplesmente nao existe. Mudar a caixa
+    // da camera de sombra nao recompila nada — so' a contagem de luzes faria.
+    const s = arena ? this.size * 0.72 : Math.hypot(this.halfX, this.halfZ) + 2;
+    const cam = this.sun.shadow.camera;
+    cam.left = -s; cam.right = s; cam.top = s; cam.bottom = -s;
+    cam.far = arena ? 140 : 190;
+    this.sun.position.copy(SUN_DIR).multiplyScalar(arena ? 52 : 80);
+    cam.updateProjectionMatrix();
+  }
+
+  /** So' pro aquecimento: arena e estaleiro ao mesmo tempo na tela. */
+  setVisibleForWarmup(on: boolean): void {
+    if (on) { this.arenaGroup.visible = true; this.tactical.group.visible = true; }
   }
 
   private computeSpawnPoints(): void {
@@ -383,8 +449,7 @@ export class Level {
       if (box.max.y <= 0.05) continue; // o chao nao conta
       if (distanceToBoxXZ(x, z, box) < radius) return false;
     }
-    const limit = this.size / 2 - radius - 0.5;
-    return Math.abs(x) < limit && Math.abs(z) < limit;
+    return Math.abs(x) < this.halfX - radius - 0.5 && Math.abs(z) < this.halfZ - radius - 0.5;
   }
 
   /** Existe parede entre estes dois pontos? */
@@ -416,5 +481,6 @@ export class Level {
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
     for (const t of this.textures) t.dispose();
+    this.tactical.dispose();
   }
 }

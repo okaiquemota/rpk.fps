@@ -7,6 +7,11 @@ const WORLD_RADIUS = 30;   // metros visiveis do centro ate' a borda
 const DOT_ENEMY = '#ff4d3d';
 const DOT_ITEM = '#ffb347';
 
+/** Ponto extra no radar (aliado, inimigo avistado, a carga). */
+export interface RadarDot { x: number; z: number; color: string; big?: boolean }
+/** Rotulo fixo do mapa (letra de area), desenhado sempre de pe'. */
+export interface RadarMark { x: number; z: number; text: string }
+
 /**
  * Minimapa no estilo dos FPS de arena: o mapa gira em volta de voce, que fica
  * sempre no centro apontando pra cima.
@@ -23,6 +28,8 @@ export class Minimap {
   /** Pixels do canvas de planta por metro do mundo. */
   private planScale = 4;
   private planOffset = 0;
+  private marks: RadarMark[] = [];
+  private zones: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
 
   /** Troca o nome mostrado sob o minimapa. */
   setLabel(text: string): void {
@@ -46,9 +53,20 @@ export class Minimap {
     this.plan = this.buildPlan();
   }
 
-  /** Desenha a planta do nivel vista de cima, uma unica vez. */
+  /**
+   * Redesenha a planta depois de trocar o layout do nivel (arena, campo de
+   * tiro, mapa tatico). `zones` sao areas pintadas no chao da planta, `marks`
+   * os rotulos que ficam sempre de pe'.
+   */
+  rebuild(marks: RadarMark[] = [], zones: { minX: number; maxX: number; minZ: number; maxZ: number }[] = []): void {
+    this.marks = marks;
+    this.zones = zones;
+    this.plan = this.buildPlan();
+  }
+
+  /** Desenha a planta do nivel vista de cima, uma unica vez por layout. */
   private buildPlan(): HTMLCanvasElement {
-    const half = this.level.size / 2 + 3;
+    const half = Math.max(this.level.halfX, this.level.halfZ) + 3;
     this.planOffset = half;
     const px = Math.ceil(half * 2 * this.planScale);
 
@@ -59,6 +77,14 @@ export class Minimap {
 
     g.fillStyle = 'rgba(24, 28, 34, 0.82)';
     g.fillRect(0, 0, px, px);
+
+    for (const z of this.zones) {
+      g.fillStyle = 'rgba(255, 90, 60, 0.18)';
+      g.fillRect(
+        (z.minX + this.planOffset) * this.planScale, (z.minZ + this.planOffset) * this.planScale,
+        (z.maxX - z.minX) * this.planScale, (z.maxZ - z.minZ) * this.planScale,
+      );
+    }
 
     for (const box of this.level.colliders) {
       // O chao (uma laje sob o mapa inteiro) cobriria tudo; so' interessa o que
@@ -87,6 +113,7 @@ export class Minimap {
     yaw: number,
     enemies: readonly Enemy[],
     items: readonly THREE.Vector3[],
+    dots: readonly RadarDot[] = [],
   ): void {
     const c = this.ctx;
     const s = SIZE * this.dpr;
@@ -136,7 +163,20 @@ export class Minimap {
       c.stroke();
     };
 
+    for (const m of this.marks) {
+      const dx = m.x - playerPos.x;
+      const dz = m.z - playerPos.z;
+      const px = center + (dx * cos - dz * sin) * pxPerMeter;
+      const py = center + (dx * sin + dz * cos) * pxPerMeter;
+      if (Math.hypot(px - center, py - center) > center - 10 * this.dpr) continue;
+      c.font = `700 ${13 * this.dpr}px ui-monospace, Menlo, Consolas, monospace`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillStyle = 'rgba(255, 120, 90, 0.9)';
+      c.fillText(m.text, px, py);
+    }
     for (const item of items) plot(item.x, item.z, DOT_ITEM, 2.5);
+    for (const d of dots) plot(d.x, d.z, d.color, d.big ? 4.2 : 3.2);
     for (const e of enemies) {
       if (!e.isAlive) continue;
       plot(e.position.x, e.position.z, DOT_ENEMY, e.def.kind === 'brute' ? 4.5 : 3.2);

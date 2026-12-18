@@ -415,6 +415,50 @@ export class Effects {
     }
   }
 
+  /**
+   * Explosao: granada ou a carga. Clarao forte e curto, leque de fagulhas e uma
+   * coluna de fumaca escura que sobe devagar — a fumaca e' o que fica na tela
+   * dizendo "foi ali" depois que o clarao some.
+   */
+  explosion(pos: THREE.Vector3, big = false): void {
+    const k = big ? 2.2 : 1;
+    this.lightAt(pos, 0xffa64a, 150 * k, big ? 0.55 : 0.3);
+    for (let i = 0; i < Math.round(36 * k); i++) {
+      _vel.set(randRange(-1, 1), randRange(0.1, 1.2), randRange(-1, 1)).normalize()
+        .multiplyScalar(randRange(5, 16) * (big ? 1.4 : 1));
+      this.sparks.emit(
+        pos, _vel, i % 3 === 0 ? Effects.SPARK_HOT : Effects.SPARK,
+        randRange(0.25, 0.8), randRange(1.8, 4.5), 9, 2.4,
+      );
+    }
+    for (let i = 0; i < Math.round(16 * k); i++) {
+      _pos.set(pos.x + randRange(-0.6, 0.6) * k, pos.y + randRange(0, 0.8), pos.z + randRange(-0.6, 0.6) * k);
+      _vel.set(randRange(-1.6, 1.6), randRange(0.6, 2.6), randRange(-1.6, 1.6)).multiplyScalar(k);
+      this.smoke.emit(
+        _pos, _vel, i % 2 ? Effects.SMOKE : Effects.DUST,
+        randRange(1.3, 2.6), randRange(1.4, 2.8) * k, -0.4, 1.4, 2.4, 0.6,
+      );
+    }
+    this.addShake(big ? 0.9 : 0.35);
+  }
+
+  /** Estouro da flash: luz branca fortissima por um instante. */
+  flashBurst(pos: THREE.Vector3): void {
+    this.lightAt(pos, 0xf2f4ff, 240, 0.16);
+    for (let i = 0; i < 14; i++) {
+      _vel.set(randRange(-1, 1), randRange(-0.4, 1), randRange(-1, 1)).normalize().multiplyScalar(randRange(3, 8));
+      this.sparks.emit(pos, _vel, Effects.SPARK_HOT, randRange(0.08, 0.2), randRange(2, 4), 2, 3);
+    }
+  }
+
+  /** Granada fumaca estourando: um sopro de po' rente ao chao. */
+  smokePuff(pos: THREE.Vector3): void {
+    for (let i = 0; i < 10; i++) {
+      _vel.set(randRange(-2.4, 2.4), randRange(0.2, 1), randRange(-2.4, 2.4));
+      this.smoke.emit(pos, _vel, Effects.DUST, randRange(0.6, 1.2), randRange(0.8, 1.4), 0, 2, 2, 0.5);
+    }
+  }
+
   /** Cápsula saindo pela janela de ejeção. */
   ejectShell(origin: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3): void {
     const s = this.shells.find((x) => x.life <= 0);

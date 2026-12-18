@@ -110,27 +110,45 @@
 
   <!-- ================= TELAS ================= -->
   <div id="screen-start" class="screen">
-    <div class="panel">
+    <div class="panel start-panel">
+      <div class="start-main">
       <h1>RPK<span class="dot">.</span>FPS</h1>
-      <p class="tagline">Arena de sobrevivencia &mdash; aguente o maximo de ondas que conseguir.</p>
+      <p class="tagline">FPS tatico e de arena &mdash; rodadas 5 contra 5, horda e campo de tiro.</p>
       <div class="mode-picker">
-        <button class="primary" id="btn-play">SOBREVIVENCIA</button>
+        <button class="primary" id="btn-comp">COMPETITIVO 5v5</button>
+        <div id="bot-level" class="bot-level">
+          <span>BOTS</span>
+          <button type="button" data-level="facil">FACIL</button>
+          <button type="button" data-level="normal">NORMAL</button>
+          <button type="button" data-level="dificil">DIFICIL</button>
+        </div>
+        <button class="ghost" id="btn-play">SOBREVIVENCIA</button>
         <button class="ghost" id="btn-fight">CONFRONTO</button>
         <button class="ghost" id="btn-range">CAMPO DE TIRO</button>
       </div>
-      <p class="mode-hint">Sobrevivencia: ondas de inimigos e melhorias.<br />
+      <p class="mode-hint">Competitivo: CORSARIOS x GUARDA no ESTALEIRO. Arme ou desarme a carga,
+        compre entre rodadas, primeiro a 7 vence. Uma vida por rodada.<br />
+        Sobrevivencia: ondas de inimigos e melhorias.<br />
         Confronto: soldados armados que atiram de volta &mdash; voce volta ao cair.<br />
-        Campo de tiro: todas as armas, municao infinita, alvos e medida de agrupamento.</p>
+        Campo de tiro: todas as armas e granadas, municao infinita, alvos e agrupamento.</p>
+      </div>
+      <div class="start-side">
       <div class="controls-grid">
         <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div><div>Mover</div>
-        <div><kbd>Shift</kbd></div><div>Correr</div>
+        <div><kbd>Shift</kbd></div><div>Correr &middot; no competitivo: andar em silencio</div>
         <div><kbd>Espaco</kbd></div><div>Pular</div>
         <div><kbd>Ctrl</kbd></div><div>Agachar</div>
         <div><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd></div><div>Olhar (alternativa ao mouse)</div>
         <div><kbd>Mouse 1</kbd></div><div>Atirar</div>
         <div><kbd>Mouse 2</kbd></div><div>Mirar</div>
         <div><kbd>R</kbd></div><div>Recarregar</div>
-        <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> / <kbd>Scroll</kbd></div><div>Trocar arma</div>
+        <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd> / <kbd>Scroll</kbd></div><div>Trocar arma (4: granadas)</div>
+        <div><kbd>Q</kbd></div><div>Arma anterior</div>
+        <div><kbd>Mouse 1</kbd><kbd>Mouse 2</kbd></div><div>Faca: golpe / estocada &middot; Granada: lancar / rolar</div>
+        <div><kbd>B</kbd></div><div>Loja (competitivo, na base)</div>
+        <div><kbd>E</kbd></div><div>Armar / desarmar a carga (segure) &middot; pegar arma</div>
+        <div><kbd>G</kbd></div><div>Largar a carga ou a arma na mao</div>
+        <div><kbd>Tab</kbd></div><div>Placar</div>
         <div><kbd>F</kbd></div><div>Tela cheia</div>
         <div><kbd>F3</kbd></div><div>Desempenho (fps)</div>
         <div><kbd>Esc</kbd></div><div>Pausar</div>
@@ -145,6 +163,7 @@
 
       <p class="hint">O jogo abre em tela cheia e captura o mouse. Se o navegador nao
         permitir capturar o cursor, a mira funciona com o mouse sobre a tela ou com as setas.</p>
+      </div>
     </div>
   </div>
 

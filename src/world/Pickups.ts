@@ -26,6 +26,7 @@ const CONFIG = {
 const WEAPON_PICKUP_COLORS: Record<WeaponId, number> = {
   pistol: 0xd7d2c8, deagle: 0xc9a227, smg: 0x9fd0ff,
   rifle: 0x9be36b, shotgun: 0xff8b5e, sniper: 0xc98bff,
+  knife: 0xb8bcc2, he: 0x6b7d4a, flash: 0xe8e8e8, smoke: 0x8a9a80,
 };
 for (const id of WEAPON_ORDER) {
   CONFIG[`weapon-${id}`] = {

@@ -87,6 +87,18 @@ export class HUD {
     }
   }
 
+  /**
+   * No competitivo as teclas sao por CATEGORIA (1 primaria, 2 secundaria,
+   * 3 faca, 4 granadas), nao uma por arma: a lista mostra o numero certo.
+   */
+  useCompSlots(on: boolean): void {
+    for (const [id, el] of this.slots) {
+      const def = WEAPON_DEFS[id];
+      const tecla = on ? def.compSlot : def.slot;
+      el.textContent = `${tecla || ''}  ${def.name}`;
+    }
+  }
+
   show(): void { this.root.classList.remove('hidden'); }
   hide(): void { this.root.classList.add('hidden'); }
 

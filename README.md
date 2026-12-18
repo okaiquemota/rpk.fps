@@ -10,10 +10,11 @@ escrito à mão.
 
 [![Uma partida no modo sobrevivencia: a arena ao sol, um inimigo na mira e o fuzil em punho](docs/screenshot.jpg)](https://okaiquemota.github.io/rpk.fps/)
 
-Três modos: aguentar ondas de inimigos, trocar tiro com soldados que atiram de
-volta, ou treinar no campo de tiro. Seis armas, com padrão de recuo
-determinístico — dá pra decorar o desenho de cada uma e compensar puxando o
-mouse ao contrário.
+Quatro modos: um **competitivo tático 5 contra 5** com rodadas, economia, loja e
+carga pra armar ou desarmar; aguentar ondas de inimigos; trocar tiro com
+soldados que atiram de volta; ou treinar no campo de tiro. Seis armas de fogo,
+faca e três granadas, com padrão de recuo determinístico — dá pra decorar o
+desenho de cada arma e compensar puxando o mouse ao contrário.
 
 Quase tudo é gerado por código: as texturas são desenhadas em canvas 2D, o som é
 sintetizado em WebAudio e a geometria do mundo é `BoxGeometry`. Os únicos
@@ -47,17 +48,22 @@ offline com duplo clique; é um extra, não o deploy.
 | Tecla | Ação |
 |---|---|
 | `W` `A` `S` `D` | Mover |
-| `Shift` | Correr (só pra frente) |
+| `Shift` | Correr (só pra frente) · no competitivo: andar em silêncio |
 | `Espaço` | Pular |
 | `Ctrl` / `C` | Agachar |
-| Botão esquerdo | Atirar |
-| Botão direito | Mirar (ADS) |
+| Botão esquerdo | Atirar · faca: golpe rápido · granada: lançar longe |
+| Botão direito | Mirar (ADS) · faca: golpe forte · granada: lançar curto, por baixo |
 | `R` | Recarregar |
 | `1` a `6` / scroll | Trocar de arma |
+| `Q` | Voltar pra arma anterior |
 | Setas | Olhar (alternativa ao mouse) |
 | `F` | Tela cheia |
 | `F3` | Painel de diagnóstico (fps, desenhos, renderizador) |
 | `L` | Limpar a parede de padrão (só no campo de tiro) |
+| `B` | Loja (competitivo, no começo da rodada) |
+| `E` | Armar / desarmar a carga, pegar arma do chão (competitivo) |
+| `G` | Largar a carga ou a arma na mão (competitivo) |
+| `Tab` | Placar (competitivo) |
 | `Esc` | Pausar |
 
 O menu de pausa tem sensibilidade, campo de visão, volume e escala de resolução.
@@ -84,6 +90,11 @@ mouse passa a ser o monitor inteiro.
 
 ## Modos
 
+- **Competitivo 5v5** — duas equipes de cinco, você e nove bots, no mapa
+  **ESTALEIRO**: um pátio portuário com duas áreas de armar (A e B), meio,
+  escritório e cais. Os **CORSÁRIOS** atacam e precisam armar a carga numa das
+  áreas; a **GUARDA** defende e precisa impedir ou desarmar. Explicado em
+  detalhe logo abaixo.
 - **Sobrevivência** — ondas de inimigos, melhorias entre elas, o jogo em si.
   Você morreu, acabou.
 - **Confronto** — tiroteio contra soldados armados, cinco em campo o tempo
@@ -98,6 +109,42 @@ mouse passa a ser o monitor inteiro.
   parede pra repetir o teste. Há marcos no chão a 10, 20 e 30 m, e cinco alvos
   que caem e levantam — três parados a distâncias diferentes e dois em
   movimento, pra treinar acompanhamento.
+
+## O competitivo
+
+Rodadas curtas, morte de verdade e dinheiro contado. Ganha quem fizer **7
+rodadas**; depois da sexta, os lados trocam.
+
+- **Rodada.** 9 s congelado pra comprar, 1:55 de rodada. O ataque vence
+  eliminando a defesa ou fazendo a carga explodir (40 s depois de armada); a
+  defesa vence eliminando o ataque antes de armarem, desarmando, ou deixando o
+  relógio zerar. Morreu, assiste o resto da rodada pelos olhos de um aliado
+  (clique troca de quem).
+- **Carga.** Um atacante nasce com ela. Armar leva 3.2 s parado dentro da
+  área; desarmar, 10 s (5 s com kit). Largou ou morreu com ela, qualquer
+  atacante pode pegar. O radar marca as áreas, e a carga quando cai ou é armada.
+- **Economia.** Começa com $800. Vitória paga $3.250–3.500; derrota paga
+  $1.400 e sobe $500 a cada derrota seguida, até $3.400. Abate paga conforme a
+  arma — mais pela submetralhadora e pela escopeta, quase nada pela sniper, e
+  $1.500 pela faca. Armar e desarmar dão bônus.
+- **Loja (`B`).** Pistolas, pesadas, fuzis, colete, colete com capacete, kit
+  de desarme (só a defesa) e granadas. Abre no congelamento e nos primeiros
+  20 s, perto da sua base. A arma comprada fica com você enquanto estiver vivo.
+- **Granadas.** Explosiva (dano em área, atravessa pouco colete), flash (cega
+  quem estiver olhando — virar de costas salva) e fumaça (nuvem que bloqueia a
+  visão dos bots também, não só a sua). Botão esquerdo lança longe, direito
+  lança curto; correr e lançar vai mais longe.
+- **Onde o tiro pega.** Cabeça ×4, peito ×1, barriga ×1.25, pernas ×0.75.
+  Colete corta parte do dano no tronco; o capacete protege a cabeça. Cada arma
+  fura colete numa medida própria.
+- **Precisão tática.** Diferente dos outros modos, aqui o movimento custa
+  precisão: parado é exato, andando abre, correndo e pulando quase não acerta.
+  Agachado fecha mais. `Shift` vira andar em silêncio — os bots ouvem passos.
+- **Faca.** Golpe rápido ou forte; pelas costas, o forte mata.
+- **Bots.** Três níveis (fácil, normal, difícil) escolhidos na tela inicial —
+  mudam tempo de reação, erro de mira e quanto eles hesitam. Eles compram com o
+  dinheiro que têm, dividem o time entre as rotas, armam, desarmam, rotacionam
+  quando a carga é armada, e avisam no rádio ("Inimigo no ESCRITORIO", "Carga no B! Retomada!").
 
 ## Como o jogo funciona
 
@@ -142,6 +189,8 @@ src/
     Level.ts            arena: geometria + colisores + spawns + luzes + céu
     Physics.ts          movimento de personagem com colisão AABB
     Pickups.ts          itens no chão
+    TacticalMap.ts      o ESTALEIRO, desenhado como grade de texto
+    NavGrid.ts          A* na grade do mapa, pros bots
     textures.ts         texturas em canvas, com normal e roughness derivados
   player/
     Player.ts           movimento, câmera, vida, arsenal
@@ -160,9 +209,15 @@ src/
     Projectile.ts       projéteis dos atiradores
   modes/
     ShootingRange.ts    campo de tiro: alvos, parede de padrão, agrupamento
+  comp/
+    Competitive.ts      o competitivo: rodadas, economia, loja, carga, bots
+    Bot.ts              um bot: percepção, mira, tiro, rotas, objetivo
+    Grenades.ts         física das granadas, explosão, cegueira e fumaça
+    types.ts            times, agentes e grupos de acerto
   fx/Effects.ts         tracers, impactos, sangue, decals, cápsulas, shake
   ui/
     HUD.ts              HUD em DOM
+    CompHUD.ts          placar, dinheiro, loja e avisos do competitivo
     Screens.ts          menus, opções e persistência
     Minimap.ts          minimapa em canvas
     Compass.ts          bússola em canvas
@@ -208,6 +263,10 @@ src/
 - **A quantidade de luzes da cena nunca muda depois que o jogo carrega**, e os
   shaders são todos compilados na tela inicial. Os dois detalhes existem pelo
   mesmo motivo: no three, qualquer um deles fora de hora trava o frame.
+- **O mapa do competitivo é uma grade de texto.** Cada caractere é uma célula
+  de 2 m (`#` muro, `H` pilha de contentores, `c` engradado, `A`/`B` áreas…).
+  Dela saem a geometria, os colisores e a grade de navegação dos bots — o
+  mesmo princípio da arena: o que se vê é o que colide e é por onde se anda.
 - **Os ícones das armas no HUD são traçados dos próprios `.glb`**, não
   desenhados no olho — o que vai no bundle são coordenadas, então o ícone
   continua existindo sem os modelos.
@@ -269,9 +328,9 @@ TypeScript.
 
 Coisas que o código já está preparado pra receber:
 
-- [ ] Mais mapas (`Level` já é uma lista de blocos — dá pra ter várias)
+- [ ] Mais mapas competitivos (o `TacticalMap` é uma grade de texto — um
+  mapa novo é outra grade)
 - [ ] Mais armas (entrada em `WEAPON_DEFS` + um rig no `ViewModel`)
-- [ ] Granadas / dano em área
 - [ ] Inimigo que voa ou que explode ao morrer
 - [ ] Melhorias raras/lendárias, e melhorias que mudam como a arma funciona
 - [ ] Chefe a cada dez ondas

@@ -1,6 +1,7 @@
 import { STORAGE_KEY } from '../config';
 import { detectRenderer } from '../core/gpu';
 import type { Upgrade } from '../player/Stats';
+import type { BotLevel } from '../config';
 
 export interface Settings {
   sensitivity: number;
@@ -16,6 +17,8 @@ export interface Settings {
    * de alta densidade, e' a diferenca entre 10 e 40 fps sem tocar no cenario.
    */
   resolution: number;
+  /** Dificuldade dos bots do competitivo. */
+  botLevel: BotLevel;
 }
 
 export interface SaveData {
@@ -31,6 +34,7 @@ const DEFAULTS: SaveData = {
   settings: {
     sensitivity: 1, fov: 85, volume: 0.7, edgeTurn: true,
     resolution: detectRenderer().software ? 0.5 : 1,
+    botLevel: 'normal',
   },
   bestWave: 0,
   bestScore: 0,
@@ -63,6 +67,7 @@ export class Screens {
   onPlay: (() => void) | null = null;
   onPlayRange: (() => void) | null = null;
   onPlayFight: (() => void) | null = null;
+  onPlayComp: (() => void) | null = null;
   onResume: (() => void) | null = null;
   onRestart: (() => void) | null = null;
   onSettingsChange: ((s: Settings) => void) | null = null;
@@ -102,6 +107,18 @@ export class Screens {
     $('btn-play').addEventListener('click', () => this.onPlay?.());
     $('btn-range').addEventListener('click', () => this.onPlayRange?.());
     $('btn-fight').addEventListener('click', () => this.onPlayFight?.());
+    $('btn-comp').addEventListener('click', () => this.onPlayComp?.());
+    // Dificuldade dos bots: escolhida antes de entrar, guardada com o resto.
+    const niveis = document.querySelectorAll<HTMLButtonElement>('#bot-level button');
+    const marcar = (): void => {
+      niveis.forEach((b) => b.classList.toggle('on', b.dataset.level === this.save.settings.botLevel));
+    };
+    niveis.forEach((b) => b.addEventListener('click', () => {
+      this.save.settings = { ...this.save.settings, botLevel: b.dataset.level as BotLevel };
+      marcar();
+      this.persist();
+    }));
+    marcar();
     $('btn-resume').addEventListener('click', () => this.onResume?.());
     $('btn-restart').addEventListener('click', () => this.onRestart?.());
     $('btn-restart-pause').addEventListener('click', () => this.onRestart?.());
@@ -131,6 +148,7 @@ export class Screens {
         volume: Number(vol.value) / 100,
         resolution: Number(res.value) / 100,
         edgeTurn: edge.checked,
+        botLevel: this.save.settings.botLevel,
       };
       this.refreshSliderLabels();
       this.onSettingsChange?.(this.save.settings);
@@ -213,7 +231,7 @@ export class Screens {
   showGameOver(
     stats: RunStats,
     upgrades?: { name: string; count: number }[],
-    fim?: { titulo: string; vitoria: boolean; rotulo: string },
+    fim?: { titulo: string; vitoria: boolean; rotulo: string; semRecorde?: string },
   ): void {
     const titulo = $('go-title');
     titulo.textContent = fim?.titulo ?? 'VOCE MORREU';
@@ -226,7 +244,8 @@ export class Screens {
     const acc = stats.shotsFired > 0 ? Math.round((stats.shotsHit / stats.shotsFired) * 100) : 0;
     $('go-accuracy').textContent = `${acc}%`;
 
-    const isRecord = stats.score > this.save.bestScore;
+    // O competitivo nao tem "pontos" de sobrevivencia: nao mexe no recorde.
+    const isRecord = !fim?.semRecorde && stats.score > this.save.bestScore;
     if (isRecord) this.save.bestScore = stats.score;
     if (!fim && stats.wave > this.save.bestWave) this.save.bestWave = stats.wave;
     this.persist();
@@ -243,9 +262,9 @@ export class Screens {
 
     const best = $('go-best');
     best.classList.toggle('new', isRecord);
-    best.textContent = isRecord
+    best.textContent = fim?.semRecorde ?? (isRecord
       ? 'NOVO RECORDE!'
-      : `RECORDE: ONDA ${this.save.bestWave} · ${this.save.bestScore} PTS`;
+      : `RECORDE: ONDA ${this.save.bestWave} · ${this.save.bestScore} PTS`);
 
     this.setVisible(this.gameover);
   }
