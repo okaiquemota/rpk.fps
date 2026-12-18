@@ -217,6 +217,10 @@ export class Competitive implements BotWorld {
   private bombMesh: THREE.Group;
   private bombLed: THREE.MeshStandardMaterial;
   private tickTimer = 0;
+  /** Cadencia do barulho de armar/desarmar que o outro time ouve. */
+  private bombNoiseTimer = 0;
+  /** Onde os atacantes guardam a carga armada (ver `postosDeGuarda`). */
+  private postos: THREE.Vector3[] = [];
 
   // ---- plano do time ----
   private atkSite: SiteName = 'A';
@@ -745,6 +749,7 @@ export class Competitive implements BotWorld {
       p.frozen = true;
       this.plantProgress += dt;
       this.tick(dt, false);
+      this.bombNoise(dt, this.you, p.position, false);
       ui.setProgress('ARMANDO A CARGA', this.plantProgress / COMP.plantTime);
       if (this.plantProgress >= COMP.plantTime) {
         p.frozen = false;
@@ -758,6 +763,7 @@ export class Competitive implements BotWorld {
       const tempo = this.playerKit ? COMP.defuseTimeKit : COMP.defuseTime;
       this.defuseProgress += dt;
       this.tick(dt, true);
+      this.bombNoise(dt, this.you, p.position, true);
       ui.setProgress(this.playerKit ? 'DESARMANDO (KIT)' : 'DESARMANDO', this.defuseProgress / tempo);
       if (this.defuseProgress >= tempo) this.defuse(this.you);
       return;
@@ -784,6 +790,21 @@ export class Competitive implements BotWorld {
     if (!this.host.ui.buyOpen) return;
     this.host.ui.closeBuy();
     this.host.setPointerFree(false);
+  }
+
+  /**
+   * Armar e desarmar fazem barulho. O outro time ouve num raio de
+   * `BOTS.hearBomb`, e o jogador ouve o tique de um bot fazendo isso. Sem
+   * barulho, o atacante que guardava a carga so' descobria o desarme pelo
+   * placar — foi relatado assim: o defensor desarmando e o atacante do lado,
+   * parado, sem ver nem ouvir nada.
+   */
+  private bombNoise(dt: number, f: Fighter, pos: THREE.Vector3, defusing: boolean): void {
+    this.bombNoiseTimer -= dt;
+    if (this.bombNoiseTimer > 0) return;
+    this.bombNoiseTimer = 0.4;
+    this.noise(pos, f.team, BOTS.hearBomb);
+    if (f.bot) this.host.audio.progressTickAt(defusing, pos);
   }
 
   private tick(dt: number, defusing: boolean): void {
@@ -1356,15 +1377,70 @@ export class Competitive implements BotWorld {
     }
   }
 
+  /**
+   * Onde guardar a carga armada: celulas com visada pra ELA, entre 5 e 18 m,
+   * de preferencia encostadas em cobertura e afastadas umas das outras.
+   *
+   * Antes cada atacante ia pra um ponto fixo olhando pra uma entrada. Quem
+   * chegasse pela outra — ou por tras — desarmava fora do campo de visao.
+   * Olhando pra carga, quem for desarmar tem que entrar no quadro.
+   */
+  private postosDeGuarda(n: number): THREE.Vector3[] {
+    const nav = this.map.nav;
+    const alvo = _a.set(this.bombPos.x, this.bombPos.y + 0.5, this.bombPos.z);
+    const { c: bc, r: br } = nav.cellOf(this.bombPos.x, this.bombPos.z);
+    const cand: { p: THREE.Vector3; nota: number }[] = [];
+    const olho = new THREE.Vector3();
+    for (let r = br - 9; r <= br + 9; r++) {
+      for (let c = bc - 9; c <= bc + 9; c++) {
+        if (!nav.walkable(c, r)) continue;
+        const p = nav.center(c, r);
+        const d = Math.hypot(p.x - this.bombPos.x, p.z - this.bombPos.z);
+        if (d < 5 || d > 18) continue;
+        olho.set(p.x, 1.6, p.z);
+        if (!this.level.hasLineOfSight(olho, alvo)) continue;
+        let cobertura = 0;
+        if (!nav.walkable(c + 1, r)) cobertura++;
+        if (!nav.walkable(c - 1, r)) cobertura++;
+        if (!nav.walkable(c, r + 1)) cobertura++;
+        if (!nav.walkable(c, r - 1)) cobertura++;
+        const nota = Math.min(cobertura, 2) - Math.abs(d - 10) * 0.08 + Math.random() * 0.6;
+        cand.push({ p, nota });
+      }
+    }
+    cand.sort((a, b) => b.nota - a.nota);
+    const out: THREE.Vector3[] = [];
+    for (const k of cand) {
+      if (out.length >= n) break;
+      if (out.some((o) => o.distanceTo(k.p) < 5)) continue;
+      out.push(k.p);
+    }
+    return out;
+  }
+
+  /** Manda o atacante pro posto livre mais perto, olhando pra carga. */
+  private guardarCarga(b: Bot): void {
+    let melhor: THREE.Vector3 | null = null;
+    let md = Infinity;
+    for (const p of this.postos) {
+      const d = p.distanceTo(b.position);
+      if (d < md) { md = d; melhor = p; }
+    }
+    b.role = 'post';
+    b.task = 'none';
+    b.goTo([melhor ?? this.map.randomNear(this.bombPos, 4)], false, this.bombPos, this.time);
+  }
+
   private planPostPlant(): void {
     if (!this.bombSite) return;
     const site = this.bombSite;
     const atk = this.bots.filter((b) => b.team === 'atk' && b.alive);
+    this.postos = this.postosDeGuarda(Math.max(atk.length, 3));
     atk.forEach((b, i) => {
-      const h = POS_PLANT[site][i % POS_PLANT[site].length]!;
+      const at = this.postos[i] ?? this.cellPt(POS_PLANT[site][i % POS_PLANT[site].length]!.at);
       b.role = 'post';
       b.task = 'none';
-      b.goTo([this.cellPt(h.at)], false, this.cellPt(h.look), this.time);
+      b.goTo([at], false, this.bombPos, this.time);
     });
     const def = this.bots.filter((b) => b.team === 'def' && b.alive);
     def.forEach((b) => {
@@ -1377,6 +1453,24 @@ export class Competitive implements BotWorld {
   }
 
   private postPlantBrain(): void {
+    // ---- ataque: estao desarmando? Corre pra carga, mirando nela ----
+    // Quem ouve o desarme vai la' na hora. Antes so' virava a cabeca, e o
+    // olhar voltava pro ponto fixo 2.5 s depois.
+    const desarmando = this.defuser !== null && this.defuser.team === 'def';
+    for (const b of this.bots) {
+      if (b.team !== 'atk' || !b.alive) continue;
+      const d = b.position.distanceTo(this.bombPos);
+      if (desarmando && d < BOTS.hearBomb && !b.targetVisible && b.role !== 'impedir') {
+        b.role = 'impedir';
+        b.goTo([this.bombPos.clone()], false, this.bombPos, this.time, true);
+        this.radio(b, 'Estao desarmando! Indo na carga!', 'impedir');
+      } else if (b.role === 'impedir' && !desarmando && (b.idle || d < 3)) {
+        // O desarme parou: volta pra um posto, em vez de ficar em cima da carga.
+        this.guardarCarga(b);
+      }
+      this.maybeNadeLastKnown(b);
+    }
+
     const def = this.bots.filter((b) => b.team === 'def' && b.alive);
     const atkVivos = this.fighters.filter((f) => f.team === 'atk' && this.alive(f));
     // Desarmar: o defensor mais perto, quando ninguem dele ve' inimigo — ou
@@ -1432,6 +1526,7 @@ export class Competitive implements BotWorld {
         }
         if (this.planter !== f) { this.planter = f; this.plantProgress = 0; }
         this.plantProgress += dt;
+        this.bombNoise(dt, f, b.position, false);
         if (this.plantProgress >= COMP.plantTime) { b.task = 'none'; this.plant(f, b.position, site); }
       } else if (b.task === 'defuse') {
         if (this.bombState !== 'planted' || b.position.distanceTo(this.bombPos) > COMP.defuseRange + 0.4) {
@@ -1440,6 +1535,7 @@ export class Competitive implements BotWorld {
         }
         if (this.defuser !== f) { this.defuser = f; this.defuseProgress = 0; }
         this.defuseProgress += dt;
+        this.bombNoise(dt, f, b.position, true);
         if (this.defuseProgress >= (b.kit ? COMP.defuseTimeKit : COMP.defuseTime)) this.defuse(f);
       } else if (this.defuser === f) {
         this.defuser = null;

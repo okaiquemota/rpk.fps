@@ -699,6 +699,43 @@ Regras que custaram uma partida inteira de teste pra descobrir:
   `grenades.setVisibleForWarmup`, `level.setVisibleForWarmup`). Medido:
   `programs` fica igual do aquecimento ate' a carga explodir.
 
+### Pos-plant e audicao
+
+Relato que originou isto: o defensor desarmou com um atacante do lado, parado,
+"sem ver nem ouvir". Eram tres falhas somadas, e as tres valem lembrar:
+
+- **desarmar nao fazia barulho.** Bot so' ouvia tiro e passo de corrida. Hoje
+  armar e desarmar soam num raio de `BOTS.hearBomb` (`bombNoise`), venha de
+  bot ou do jogador — e o jogador ouve o tique de um bot fazendo isso;
+- **o guarda olhava pra um ponto fixo** (`POS_PLANT`), uma entrada. Quem
+  chegava pela outra desarmava fora do campo de visao. Hoje os postos saem de
+  `postosDeGuarda`: celulas com visada pra CARGA, olhando pra ela — quem for
+  desarmar tem que entrar no quadro. `POS_PLANT` sobrou so' de reserva;
+- **ouvir so' virava a cabeca**, por 2.5 s, e o olhar voltava pro ponto fixo.
+  Ouvir o desarme agora poe o atacante correndo pra carga MIRANDO nela
+  (`mirarAndando`), e a atencao num barulho dura mais quanto mais perto ele
+  for (`alertNear`/`alertFar`).
+
+Medido com um atacante guardando e um defensor vindo de 18-28 m, 40 vezes
+cada (nivel normal, atacante ja' no posto quando o defensor aparece):
+
+| | antes | depois |
+|---|---|---|
+| atacante ganhou | 15 | 25 |
+| desarmou com o atacante vivo e sem ser visto | 3 | 0 |
+| atacante chegou a ver o defensor | 33 | 40 |
+
+**Espere o guarda chegar no posto antes de medir.** Com o defensor nascendo no
+instante da plantada, o teste mede a CORRIDA ate' o posto (o guarda olhando
+pro caminho) e nao a guarda: dava "defensor ve' primeiro 21 x 4" com o codigo
+ja' corrigido, e parecia que a correcao nao funcionava.
+
+**Censo de uma partida nao compara versoes.** Contar o que cada bot faz a cada
+instante (parado, correndo, em combate) e como cada um morre ajuda a achar
+problema, mas duas partidas de 10 min com o MESMO codigo variam mais que
+muita mudanca: cada rodada sorteia plano, rota e rush. Pra comparar antes e
+depois, monte o cenario e repita.
+
 ### Corpo dos bots (`BotBodies.ts`)
 
 Os bots vestem os personagens do Ultimate Modular Men/Women Pack (Quaternius,

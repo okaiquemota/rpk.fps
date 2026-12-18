@@ -293,6 +293,19 @@ export const BOTS = {
   /** Ate' onde ouvem tiro e passo de corrida. */
   hearShot: 50,
   hearStep: 17,
+  /**
+   * Ate' onde ouvem alguem armando ou desarmando a carga. Desarmar e' o
+   * barulho mais importante da rodada: sem ele o atacante que guarda a carga
+   * so' descobre pelo placar.
+   */
+  hearBomb: 24,
+  /**
+   * Por quanto tempo seguram a atencao num barulho (s): `alertNear` colado,
+   * caindo ate' `alertFar` a 20 m. Era 2.5 s pra tudo — passo a 3 m das costas
+   * e tiro do outro lado do mapa valiam o mesmo olhar de relance.
+   */
+  alertNear: 6,
+  alertFar: 2.5,
   /** Intervalo entre "pensadas" (visao, alvo, caminho). */
   think: 0.1,
   /** Quanto tempo seguram a mira onde viram o inimigo sumir. */

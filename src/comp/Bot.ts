@@ -293,6 +293,12 @@ export class Bot implements Agent {
   private path: THREE.Vector3[] = [];
   /** Para onde olhar quando chega e nao ha' nada acontecendo. */
   holdLook: THREE.Vector3 | null = null;
+  /**
+   * Andando, mira no `holdLook` em vez de olhar pro caminho. E' pra quando o
+   * perigo esta' num ponto conhecido (a carga sendo desarmada): correr olhando
+   * pro chao da frente e' chegar de lado pra quem esta' la'.
+   */
+  mirarAndando = false;
   walk = false;
   task: BotTask = 'none';
   /** Bot parado no comeco da rodada. */
@@ -311,6 +317,8 @@ export class Bot implements Agent {
   lastKnownTime = -99;
   private alertPos: THREE.Vector3 | null = null;
   private alertTime = -99;
+  /** Quanto dura a atencao no ultimo barulho — mais perto, mais tempo. */
+  private alertDur = 2.5;
   private reaction = 0;
   private errYaw = 0;
   private errPitch = 0;
@@ -532,11 +540,12 @@ export class Bot implements Agent {
   }
 
   /** Ir visitando estes pontos. `look` e' pra onde mirar ao chegar. */
-  goTo(points: THREE.Vector3[], walk = false, look: THREE.Vector3 | null = null, time = 0): void {
+  goTo(points: THREE.Vector3[], walk = false, look: THREE.Vector3 | null = null, time = 0, mirar = false): void {
     this.route = points.map((p) => p.clone());
     this.path = [];
     this.walk = walk;
     this.holdLook = look ? look.clone() : null;
+    this.mirarAndando = mirar && look !== null;
     this.orderTime = time;
   }
 
@@ -548,17 +557,21 @@ export class Bot implements Agent {
   /** Levou tiro sem ver de onde: vira pra la'. */
   onHurt(from: THREE.Vector3, time: number): void {
     if (this.targetVisible) return;
-    this.alertPos = from.clone();
+    (this.alertPos ??= new THREE.Vector3()).copy(from);
     this.alertTime = time;
+    this.alertDur = BOTS.alertNear;
     // Susto: a mira do proximo encontro comeca pior.
     this.task = 'none';
   }
 
   hear(pos: THREE.Vector3, time: number): void {
     if (this.targetVisible) return;
-    if (this.alertPos && time - this.alertTime < 0.8) return;
-    this.alertPos = pos.clone();
+    const d = this.position.distanceTo(pos);
+    // Barulho novo logo em seguida so' rouba a atencao se vier de mais perto.
+    if (this.alertPos && time - this.alertTime < 0.8 && d >= this.position.distanceTo(this.alertPos) - 1) return;
+    (this.alertPos ??= new THREE.Vector3()).copy(pos);
     this.alertTime = time;
+    this.alertDur = BOTS.alertNear + (BOTS.alertFar - BOTS.alertNear) * clamp(d / 20, 0, 1);
   }
 
   flash(seconds: number): void {
@@ -718,11 +731,15 @@ export class Bot implements Agent {
       _to.subVectors(_aim, _eye);
       wantYaw = Math.atan2(-_to.x, -_to.z);
       wantPitch = Math.atan2(_to.y, Math.hypot(_to.x, _to.z));
-    } else if (this.alertPos && world.time - this.alertTime < 2.5) {
+    } else if (this.alertPos && world.time - this.alertTime < this.alertDur) {
       _to.subVectors(this.alertPos, _eye);
       wantYaw = Math.atan2(-_to.x, -_to.z);
       wantPitch = clamp(Math.atan2(_to.y + 1.2, Math.hypot(_to.x, _to.z)), -0.3, 0.3);
       rate *= 0.8;
+    } else if (this.mirarAndando && this.holdLook && this.path.length > 0) {
+      _to.subVectors(this.holdLook, _eye);
+      wantYaw = Math.atan2(-_to.x, -_to.z);
+      wantPitch = clamp(Math.atan2(_to.y + 0.6, Math.hypot(_to.x, _to.z)), -0.4, 0.3);
     } else if (Math.hypot(this.velocity.x, this.velocity.z) > 1.2 && this.path.length > 0) {
       // Andando: olha pra onde vai, com um tico de antecedencia na curva.
       const next = this.path[0]!;
