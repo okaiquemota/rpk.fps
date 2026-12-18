@@ -453,3 +453,180 @@ kbd {
 .credito b { opacity: .9; font-weight: 400; }
 .credito a { color: var(--accent); text-decoration: none; }
 .credito a:hover { text-decoration: underline; }
+
+/* ============ Competitivo ============ */
+/* Cores fixas por TIME, nao por "amigo/inimigo": no meio da partida os lados
+   trocam, e a cor acompanhar o time e' o que deixa o killfeed legivel. */
+#hud { --atk: #f0a640; --def: #6fb2ff; }
+#hud.comp #scoreboard, #hud.comp #wave-line, #hud.comp #hud-top-right,
+#hud.comp #killfeed, #hud.comp #kill-banner, #hud.comp #rank-badge { display: none; }
+.c-root { position: absolute; inset: 0; }
+[data-team="atk"] { --tc: var(--atk); }
+[data-team="def"] { --tc: var(--def); }
+
+.c-top {
+  position: absolute; left: 50%; top: 14px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px;
+}
+.c-pips { display: flex; gap: 4px; width: 92px; }
+.c-pips.us { justify-content: flex-end; }
+.c-pips i {
+  width: 14px; height: 20px; background: var(--tc); border-radius: 2px;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.5);
+}
+.c-pips i.dead { background: rgba(255, 255, 255, 0.1); box-shadow: none; }
+.c-score {
+  min-width: 46px; padding: 4px 8px; text-align: center;
+  font-size: 26px; font-weight: 700; line-height: 1;
+  background: rgba(8, 10, 14, 0.7); border-bottom: 3px solid var(--tc); color: var(--tc);
+}
+.c-clock {
+  min-width: 86px; padding: 4px 10px 3px; text-align: center;
+  background: rgba(8, 10, 14, 0.8);
+}
+.c-time { font-size: 22px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.c-clock-sub { font-size: 9px; letter-spacing: 2px; opacity: 0.5; margin-top: 3px; }
+.c-clock.freeze .c-time { color: var(--accent); }
+.c-clock.planted { background: rgba(120, 10, 6, 0.85); animation: c-pulse 1s ease-in-out infinite; }
+.c-clock.planted .c-time { font-size: 15px; letter-spacing: 3px; color: #ffd2c8; padding: 3px 0; }
+@keyframes c-pulse { 50% { background: rgba(200, 24, 12, 0.9); } }
+
+.c-left { position: absolute; left: 22px; top: 218px; width: 300px; }
+.c-region {
+  font-size: 11px; letter-spacing: 3px; color: var(--accent); margin-bottom: 12px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+.c-radio { display: flex; flex-direction: column; gap: 4px; }
+.c-radio-line {
+  font-size: 12px; padding: 3px 8px; background: rgba(8, 10, 14, 0.55);
+  border-left: 2px solid var(--tc); animation: c-fade 5.2s ease-out forwards;
+}
+.c-radio-line b { color: var(--tc); margin-right: 8px; font-weight: 700; }
+@keyframes c-fade { 0% { opacity: 0; transform: translateX(-8px); } 6%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+
+.c-wallet { position: absolute; left: 24px; bottom: 132px; }
+.c-money { font-size: 24px; font-weight: 700; color: var(--good); text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8); }
+.c-money-fx { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
+.c-delta { font-size: 12px; letter-spacing: 1px; animation: c-fade 3.2s ease-out forwards; }
+.c-delta.up { color: var(--good); }
+.c-delta.down { color: var(--danger); }
+.c-equip { display: flex; gap: 6px; margin-top: 6px; }
+.c-tag {
+  font-size: 10px; letter-spacing: 2px; padding: 3px 7px;
+  background: rgba(88, 166, 255, 0.16); color: #9ccaff; border: 1px solid rgba(88, 166, 255, 0.35);
+}
+.c-tag.kit { background: rgba(74, 222, 128, 0.14); color: var(--good); border-color: rgba(74, 222, 128, 0.35); }
+.c-tag.bomb { background: rgba(255, 59, 48, 0.2); color: #ff8a80; border-color: rgba(255, 59, 48, 0.5); animation: blink 1.2s steps(2, end) infinite; }
+
+.c-feed { position: absolute; right: 26px; top: 236px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.c-kf {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12px; padding: 4px 10px; background: rgba(0, 0, 0, 0.55);
+  animation: c-fade 6.5s ease-out forwards;
+}
+.c-kf.me { outline: 1px solid rgba(255, 70, 60, 0.85); background: rgba(40, 0, 0, 0.6); }
+.c-kf .who { color: var(--tc, #ddd); font-weight: 700; }
+.c-kf img { width: 46px; opacity: 0.9; }
+.c-kf .hs { font-size: 10px; color: var(--danger); font-weight: 700; letter-spacing: 1px; }
+
+.c-banner {
+  position: absolute; left: 50%; top: 22%; transform: translateX(-50%);
+  text-align: center; padding: 14px 46px 12px;
+  background: linear-gradient(90deg, transparent, rgba(8, 10, 14, 0.82) 18%, rgba(8, 10, 14, 0.82) 82%, transparent);
+}
+.c-banner.on { animation: c-banner 320ms ease-out; }
+.c-banner-title { font-size: 30px; letter-spacing: 8px; font-weight: 700; }
+.c-banner-sub { font-size: 12px; letter-spacing: 3px; opacity: 0.7; margin-top: 8px; }
+.c-banner.win .c-banner-title { color: var(--good); }
+.c-banner.loss .c-banner-title { color: var(--danger); }
+.c-banner.neutral .c-banner-title { color: var(--accent); }
+@keyframes c-banner { from { opacity: 0; transform: translateX(-50%) scaleX(0.7); } }
+
+.c-hint, .c-buyhint, .c-spectate {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  font-size: 12px; letter-spacing: 2px; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+  white-space: nowrap;
+}
+.c-hint { top: 62%; color: #fff; }
+.c-buyhint { bottom: 168px; color: var(--accent); }
+.c-spectate { bottom: 190px; font-size: 14px; padding: 6px 16px; background: rgba(8, 10, 14, 0.7); }
+.c-spectate b { color: var(--accent); margin: 0 6px; }
+.c-spectate small { opacity: 0.5; font-size: 10px; margin-left: 10px; }
+
+.c-progress { position: absolute; left: 50%; top: 57%; transform: translateX(-50%); width: 280px; text-align: center; }
+.c-progress-label { font-size: 11px; letter-spacing: 3px; margin-bottom: 6px; text-shadow: 0 1px 4px #000; }
+.c-progress-bar { height: 6px; background: rgba(255, 255, 255, 0.15); }
+.c-progress-fill { height: 100%; width: 0; background: var(--accent); }
+
+.c-flash { position: absolute; inset: 0; background: #fff; opacity: 0; z-index: 3; }
+.c-smoke { position: absolute; inset: 0; background: #8d8f8c; opacity: 0; }
+
+/* --- placar (Tab) --- */
+.c-board {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(760px, 92vw); padding: 16px 18px 18px; z-index: 2;
+  background: rgba(8, 10, 14, 0.9); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.c-board-head { display: flex; justify-content: space-between; font-size: 11px; letter-spacing: 3px; opacity: 0.55; margin-bottom: 10px; }
+.c-board-team { margin-top: 10px; }
+.c-board-title { display: flex; align-items: baseline; gap: 12px; padding: 4px 0; border-bottom: 2px solid var(--tc); color: var(--tc); }
+.c-board-title b { font-size: 24px; }
+.c-board-title span { font-size: 12px; letter-spacing: 3px; }
+.c-board-row {
+  display: grid; grid-template-columns: 1fr 70px 90px 34px 34px 34px; align-items: center;
+  gap: 8px; padding: 4px 6px; font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.c-board-row:nth-child(even) { background: rgba(255, 255, 255, 0.03); }
+.c-board-row.cab { font-size: 9px; letter-spacing: 2px; opacity: 0.45; background: none; }
+.c-board-row span:nth-child(n+3) { text-align: right; }
+.c-board-row.me { background: rgba(255, 157, 46, 0.14); }
+.c-board-row.me .nome { color: var(--accent); font-weight: 700; }
+.c-board-row.dead { opacity: 0.38; }
+.c-board-row .arma img { width: 52px; opacity: 0.85; display: block; }
+.c-bomb-dot { display: inline-block; width: 8px; height: 8px; margin-left: 8px; background: var(--danger); border-radius: 50%; }
+
+/* --- loja (B) --- */
+.c-shop {
+  position: absolute; inset: 0; z-index: 2; pointer-events: auto;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(4, 5, 7, 0.45);
+}
+.c-shop-panel {
+  width: min(980px, 96vw); padding: 18px 20px 14px;
+  background: rgba(10, 12, 16, 0.94); border: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 2px solid var(--accent); box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
+}
+.c-shop-head { display: flex; align-items: baseline; gap: 18px; margin-bottom: 14px; }
+.c-shop-title { font-size: 20px; letter-spacing: 8px; font-weight: 700; }
+.c-shop-reason { flex: 1; font-size: 11px; letter-spacing: 2px; color: var(--danger); }
+.c-shop-money { font-size: 22px; font-weight: 700; color: var(--good); }
+.c-shop-cols { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.c-shop-col { display: flex; flex-direction: column; gap: 8px; }
+.c-shop-coltitle { font-size: 10px; letter-spacing: 3px; opacity: 0.45; padding-bottom: 4px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.c-item {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  width: 100%; padding: 10px 10px 8px; margin: 0; text-align: left; letter-spacing: 1px;
+  background: rgba(255, 255, 255, 0.04); color: var(--ink);
+  border: 1px solid rgba(255, 255, 255, 0.08); font-size: 12px;
+}
+.c-item:hover:not(:disabled) { background: rgba(255, 157, 46, 0.14); border-color: var(--accent); }
+.c-item:disabled { cursor: default; transform: none; filter: none; }
+.c-item.poor { opacity: 0.45; }
+.c-item.poor .c-item-price { color: var(--danger); }
+.c-item.owned { border-color: rgba(74, 222, 128, 0.4); }
+.c-item-icon { height: 30px; display: flex; align-items: center; }
+.c-item-icon img { width: 96px; max-height: 30px; object-fit: contain; }
+.c-item-icon.txt { font-size: 16px; color: #9ccaff; }
+.c-item-name { font-size: 11px; letter-spacing: 1px; }
+.c-item-price { font-size: 13px; font-weight: 700; color: var(--good); }
+.c-item-tag { position: absolute; right: 8px; top: 8px; font-size: 9px; letter-spacing: 1px; color: var(--good); }
+.c-shop-foot { margin-top: 12px; font-size: 10px; letter-spacing: 1px; opacity: 0.4; text-align: center; }
+
+/* --- tela inicial: dificuldade dos bots --- */
+.bot-level { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; }
+.bot-level span { font-size: 10px; letter-spacing: 3px; opacity: 0.45; margin-right: 6px; }
+.bot-level button {
+  flex: 1; padding: 7px 0; font-size: 11px; letter-spacing: 2px; margin: 0;
+  background: transparent; color: var(--ink); border: 1px solid rgba(255, 255, 255, 0.14); opacity: 0.6;
+}
+.bot-level button.on { opacity: 1; border-color: var(--accent); color: var(--accent); }

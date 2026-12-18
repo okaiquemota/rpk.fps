@@ -2,6 +2,7 @@ import { clamp, randRange } from './math';
 
 /** Posicao no mundo, pros sons que vem de algum lugar. */
 import { fetchShotSamples, decodeShotSamples, SHELL_KEY, type RawSamples, type SampleBank } from './ShotSamples';
+import type { WeaponId } from '../weapons/WeaponDefs';
 
 /**
  * Quanto a amostra de tiro entra mais baixa que o sintetizado.
@@ -24,6 +25,12 @@ const SHELL_GAIN = 0.85;
 export interface SoundPos { x: number; y: number; z: number; }
 
 export type ShotKind = 'pistol' | 'rifle' | 'shotgun' | 'heavy' | 'sniper';
+
+/** Que timbre cada arma usa. Faca e granada tem som proprio, fora daqui. */
+export const SHOT_SOUND: Partial<Record<WeaponId, ShotKind>> = {
+  pistol: 'pistol', deagle: 'heavy', smg: 'rifle',
+  rifle: 'rifle', shotgun: 'shotgun', sniper: 'sniper',
+};
 
 /**
  * Perfil sonoro de um disparo.

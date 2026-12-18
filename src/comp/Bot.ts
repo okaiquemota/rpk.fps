@@ -33,6 +33,8 @@ export interface BotWorld {
   /** Linha de visao com muro E fumaca. */
   canSee(from: THREE.Vector3, to: THREE.Vector3): boolean;
   findPath(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3[];
+  /** Um disparo (som, clarao). Os pellets vem depois, um `botShoot` cada. */
+  botFired(bot: Bot, weapon: Weapon): void;
   botShoot(bot: Bot, origin: THREE.Vector3, dir: THREE.Vector3, weapon: Weapon): void;
   botThrow(bot: Bot, kind: WeaponId, origin: THREE.Vector3, velocity: THREE.Vector3): void;
   botStep(bot: Bot): void;
@@ -151,6 +153,14 @@ function sharedGeo(): SharedBotGeo {
   return shared;
 }
 
+/** A arma solta no chao usa a mesma peca da mao do bot. */
+export function gunGeometry(id: WeaponId): THREE.BufferGeometry {
+  return sharedGeo().guns.get(id)!;
+}
+export function gunMaterial(): THREE.Material {
+  return sharedGeo().gunMat;
+}
+
 export function disposeBotGeometries(): void {
   if (!shared) return;
   for (const g of Object.values(shared.body)) g.dispose();
@@ -257,6 +267,8 @@ export class Bot implements Agent {
   frozen = false;
   /** Papel na rodada, so' pra o cerebro do time lembrar. */
   role = '';
+  /** Rota do plano de ataque desta rodada. */
+  plan = '';
   /** Instante em que este bot recebeu a ultima ordem. */
   orderTime = 0;
 
@@ -717,6 +729,7 @@ export class Bot implements Agent {
     const spread = w.currentSpread(ctx, TACTICAL.spread);
     _right.crossVectors(_dir, UP).normalize();
     _up.crossVectors(_right, _dir).normalize();
+    world.botFired(this, w);
     for (let i = 0; i < w.def.pellets; i++) {
       _vel.copy(_dir);
       if (spread > 0) {

@@ -216,9 +216,16 @@ export const ECONOMY = {
 
 /** Granadas. */
 export const GRENADES = {
-  throwSpeed: 15,
+  throwSpeed: 20,
   /** Botao direito: arremesso curto, por baixo. */
-  lobSpeed: 7,
+  lobSpeed: 9,
+  /** Empurrao pra cima no lance (m/s): sem ele a granada sai reta e bate no chao a meio caminho. */
+  throwLift: 2.2,
+  lobLift: 1.2,
+  /** Fracao da velocidade do jogador que a granada herda — correr e lancar vai mais longe. */
+  inherit: 0.6,
+  /** Depois de lancar: tempo ate' a mao sacar a proxima coisa. */
+  recover: 0.3,
   gravity: 16,
   bounce: 0.42,
   friction: 0.55,
