@@ -587,7 +587,11 @@ export class Competitive implements BotWorld {
     }
 
     // ---- bots ----
-    for (const b of this.bots) b.update(dt, this);
+    for (const b of this.bots) {
+      // Assistindo pelos olhos dele: o corpo sairia na frente da camera.
+      b.povHidden = b === this.spectating;
+      b.update(dt, this);
+    }
     this.brainTimer -= dt;
     if (this.brainTimer <= 0 && (this.phase === 'live' || this.phase === 'planted')) {
       this.brainTimer = 0.25;
@@ -1755,8 +1759,12 @@ export class Competitive implements BotWorld {
   /** Durante o aquecimento: um bot visivel de cada time. */
   warmup(at: THREE.Vector3): void {
     this.group.visible = true;
-    this.bots[0]!.spawn(at.clone().add(new THREE.Vector3(-1, 0, -6)), 0);
-    this.bots[COMP.teamSize]!.spawn(at.clone().add(new THREE.Vector3(1, 0, -6)), 0);
+    // Todos em campo, com os dois figurinos: cada corpo de modelo tem esqueleto
+    // proprio, e o primeiro desenho de cada um sobe a textura de ossos dele.
+    this.bots.forEach((b, i) => {
+      b.spawn(at.clone().add(new THREE.Vector3((i - 4) * 0.9, 0, -6)), 0);
+      b.showBothBodies(true);
+    });
     this.bombMesh.visible = true;
     this.bombMesh.position.copy(at).add(new THREE.Vector3(0, 0, -4));
     this.dropped[0]!.mesh.visible = true;
@@ -1764,7 +1772,7 @@ export class Competitive implements BotWorld {
   }
 
   endWarmup(): void {
-    for (const b of this.bots) { b.alive = false; b.group.visible = false; }
+    for (const b of this.bots) { b.alive = false; b.group.visible = false; b.showBothBodies(false); }
     this.bombMesh.visible = false;
     this.dropped[0]!.mesh.visible = false;
     this.group.visible = false;

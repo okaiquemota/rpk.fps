@@ -8,6 +8,7 @@ import { Weapon, type SpreadContext } from '../weapons/Weapon';
 import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs';
 import { BASE_STATS } from '../player/Stats';
 import type { Agent, Team } from './types';
+import { makeBotBody, type BotBody, type Empunhadura } from './BotBodies';
 
 export const BOT_HEIGHT = 1.8;
 export const BOT_RADIUS = 0.32;
@@ -91,6 +92,12 @@ interface SharedBotGeo {
 }
 let shared: SharedBotGeo | null = null;
 
+// Comprimento da arma na mao: o que importa e' a silhueta dizer "fuzil" ou
+// "pistola" de longe.
+const GUN_LENGTH: Partial<Record<WeaponId, number>> = {
+  rifle: 0.8, smg: 0.5, shotgun: 0.82, sniper: 1.05, pistol: 0.22, deagle: 0.27, knife: 0.26,
+};
+
 function sharedGeo(): SharedBotGeo {
   if (shared) return shared;
   const body = {} as Record<Team, THREE.BufferGeometry>;
@@ -132,14 +139,9 @@ function sharedGeo(): SharedBotGeo {
   const pack = mergeGeometries(packParts, false)!;
   for (const g of packParts) g.dispose();
 
-  // Comprimento da arma na mao: o que importa e' a silhueta dizer "fuzil" ou
-  // "pistola" de longe.
-  const comp: Partial<Record<WeaponId, number>> = {
-    rifle: 0.8, smg: 0.5, shotgun: 0.82, sniper: 1.05, pistol: 0.22, deagle: 0.27, knife: 0.26,
-  };
   const guns = new Map<WeaponId, THREE.BufferGeometry>();
   for (const id of WEAPON_ORDER) {
-    const len = comp[id] ?? 0.1;
+    const len = gunLength(id);
     const fino = id === 'knife' ? 0.025 : 0.07;
     const alto = id === 'knife' ? 0.05 : WEAPON_DEFS[id].kind === 'grenade' ? 0.1 : 0.12;
     guns.set(id, new THREE.BoxGeometry(fino, alto, len).translate(0, 0, -len / 2 + 0.06));
@@ -171,6 +173,35 @@ export function disposeBotGeometries(): void {
   shared.gunMat.dispose();
   shared = null;
 }
+
+/** Comprimento da arma desenhada, em metros. */
+function gunLength(id: WeaponId): number {
+  return GUN_LENGTH[id] ?? 0.1;
+}
+
+/**
+ * Onde a arma fica em relacao ao peito da pose (no espaco do bot: X direita,
+ * Y cima, -Z frente), e onde as maos pegam nela (no espaco da arma, cujo zero
+ * fica 6 cm a` frente da coronha). A mao esquerda vai a uma FRACAO do
+ * comprimento: a telha de um fuzil fica mais longe que a de uma submetralhadora.
+ */
+const PEGADA: Record<Empunhadura, {
+  arma: [number, number, number];
+  punho: [number, number, number];
+  telha: [number, number, number];
+  telhaFracao: number;
+}> = {
+  longa: { arma: [0.11, 0.07, -0.02], punho: [0, -0.06, -0.13], telha: [0, -0.05, 0], telhaFracao: 0.42 },
+  curta: { arma: [0.05, 0.05, -0.36], punho: [0, -0.06, 0], telha: [-0.03, -0.06, 0.02], telhaFracao: 0 },
+  faca: { arma: [0.2, -0.3, -0.22], punho: [0, 0, 0.02], telha: [0, 0, 0], telhaFracao: 0 },
+  granada: { arma: [0.22, 0.25, 0.05], punho: [0, 0, 0], telha: [0, 0, 0], telhaFracao: 0 },
+};
+/** O centro da mochila da carga fica isto abaixo do peito (a geometria nasce em y=1.2). */
+const PACK_ALTURA = 1.32;
+
+const _peito = new THREE.Vector3();
+const _punho = new THREE.Vector3();
+const _telha = new THREE.Vector3();
 
 // ---------------------------------------------------------------------------
 
@@ -305,6 +336,15 @@ export class Bot implements Agent {
   private legs: THREE.Mesh[] = [];
   private gunMesh: THREE.Mesh;
   private packMesh: THREE.Mesh;
+  /**
+   * Corpo de modelo, um por time: o figurino e' o que diz de que lado o bot
+   * esta', e ele troca de lado no meio da partida. Os dois nascem aqui, e nao
+   * na troca, pra nada ser alocado com o jogo rodando. `null` sem os .glb —
+   * ai' vale o boneco de caixas.
+   */
+  private corpos: Record<Team, BotBody> | null = null;
+  /** O espectador esta' nos olhos deste bot: o corpo some pra nao tapar a camera. */
+  povHidden = false;
 
   constructor(readonly id: number, readonly name: string, team: Team) {
     this.team = team;
@@ -318,6 +358,16 @@ export class Bot implements Agent {
       leg.castShadow = true;
       this.group.add(leg);
       this.legs.push(leg);
+    }
+    const atk = makeBotBody('atk', id - 1);
+    const def = makeBotBody('def', id - 1);
+    if (atk && def) {
+      this.corpos = { atk, def };
+      this.group.add(atk.raiz, def.raiz);
+      this.bodyMesh.visible = false;
+      for (const l of this.legs) l.visible = false;
+      atk.raiz.visible = team === 'atk';
+      def.raiz.visible = team === 'def';
     }
     this.gunMesh = new THREE.Mesh(g.guns.get('rifle')!, g.gunMat);
     this.gunMesh.position.set(0.06, 1.27, -0.2);
@@ -363,6 +413,25 @@ export class Bot implements Agent {
     const g = sharedGeo();
     this.bodyMesh.geometry = g.body[team];
     for (const l of this.legs) l.geometry = g.leg[team];
+    if (this.corpos) {
+      this.corpos.atk.raiz.visible = team === 'atk';
+      this.corpos.def.raiz.visible = team === 'def';
+    }
+  }
+
+  /**
+   * Aquecimento: os dois figurinos aparecem juntos, pra que o esqueleto de cada
+   * um suba pra GPU na tela de carregamento e nao na troca de lado.
+   */
+  showBothBodies(on: boolean): void {
+    if (!this.corpos) return;
+    this.corpos.atk.raiz.visible = on || this.team === 'atk';
+    this.corpos.def.raiz.visible = on || this.team === 'def';
+  }
+
+  /** O corpo de modelo em uso, se houver. */
+  private get corpo(): BotBody | null {
+    return this.corpos ? this.corpos[this.team] : null;
   }
 
   // ------------------------------------------------------------------
@@ -899,8 +968,13 @@ export class Bot implements Agent {
   }
 
   private updateAnim(dt: number): void {
-    const want = this.crouching || this.task !== 'none' ? 1 : 0;
+    // `crouching` e' "agachar quando chegar": a defesa recebe a ordem junto com
+    // o lugar a segurar, e sem esta conta corria o caminho inteiro agachada (a
+    // toda velocidade, com a caixa de acerto de quem esta' abaixado).
+    const parado = Math.hypot(this.velocity.x, this.velocity.z) < 1.2;
+    const want = (this.crouching && parado) || this.task !== 'none' ? 1 : 0;
     this.crouchT = damp(this.crouchT, want, 10, dt);
+    if (this.corpo) { this.updateBody(dt); return; }
     const sy = 1 - (1 - CROUCH_SCALE) * this.crouchT;
 
     const hs = Math.hypot(this.velocity.x, this.velocity.z);
@@ -928,6 +1002,45 @@ export class Bot implements Agent {
     this.path = [];
   }
 
+  /**
+   * Corpo de modelo: a clipe de andar no tronco e nas pernas, e os bracos indo
+   * ate' a arma por IK. A arma sai do PEITO da pose (e nao de um ponto fixo),
+   * pra balancar junto com o passo — e e' a mira, nao a clipe, que diz pra onde
+   * ela aponta.
+   */
+  private updateBody(dt: number): void {
+    const corpo = this.corpo!;
+    this.group.position.copy(this.position);
+    this.group.rotation.set(0, this.yaw, 0);
+    this.group.scale.set(1, 1, 1);
+    this.group.updateMatrixWorld(true);
+
+    const sy = Math.sin(this.yaw);
+    const cy = Math.cos(this.yaw);
+    // Frente do bot e' (-sen, 0, -cos); a direita, (cos, 0, -sen).
+    const frente = -this.velocity.x * sy - this.velocity.z * cy;
+    const lado = this.velocity.x * cy - this.velocity.z * sy;
+    const def = this.weapon.def;
+    const empunhadura: Empunhadura = def.kind === 'melee' ? 'faca'
+      : def.kind === 'grenade' ? 'granada'
+        : def.compSlot === 2 ? 'curta' : 'longa';
+    const pitch = clamp(this.pitch, -0.9, 0.9);
+    corpo.animar(dt, { frente, lado, agachado: this.crouchT, pitch, empunhadura });
+
+    const pega = PEGADA[empunhadura];
+    const peito = corpo.peito(_peito);
+    this.gunMesh.position.set(peito.x + pega.arma[0], peito.y + pega.arma[1], peito.z + pega.arma[2]);
+    this.gunMesh.rotation.set(empunhadura === 'faca' ? pitch * 0.3 - 0.5 : pitch, 0, 0);
+    this.gunMesh.visible = !this.povHidden && (def.kind !== 'grenade' || this.pendingThrow !== null);
+    const len = gunLength(this.current);
+    _telha.set(pega.telha[0], pega.telha[1], pega.telha[2] - len * pega.telhaFracao);
+    _punho.set(pega.punho[0], pega.punho[1], pega.punho[2]);
+    corpo.bracos({ frente, lado, agachado: this.crouchT, pitch, empunhadura, arma: this.gunMesh, punho: _punho, telha: _telha });
+
+    this.packMesh.position.set(peito.x, peito.y - PACK_ALTURA, peito.z - 0.02);
+    corpo.raiz.visible = !this.povHidden;
+  }
+
   /** Cai de costas e fica: o corpo no chao e' informacao pro resto da rodada. */
   private updateDeath(dt: number): void {
     if (!this.group.visible) return;
@@ -936,6 +1049,15 @@ export class Bot implements Agent {
     this.group.rotation.set(-Math.PI / 2 * e * 0.97, this.yaw, 0);
     this.group.position.set(this.position.x, this.position.y + 0.12 * e, this.position.z);
     this.group.scale.set(1, 1, 1);
+    const corpo = this.corpo;
+    if (corpo) {
+      // A arma ja' esta' no chao (o Competitive solta uma); o corpo para de
+      // respirar enquanto cai.
+      this.gunMesh.visible = false;
+      this.group.updateMatrixWorld(true);
+      corpo.animar(dt * (1 - this.deathT), { frente: 0, lado: 0, agachado: 0, pitch: 0, empunhadura: 'granada' });
+      corpo.raiz.visible = !this.povHidden;
+    }
   }
 
   syncBoxes(): void {
@@ -950,6 +1072,10 @@ export class Bot implements Agent {
 
   /** Ponto de onde o tracer sai: a ponta da arma desenhada. */
   muzzle(out: THREE.Vector3): THREE.Vector3 {
+    if (this.corpo) {
+      out.set(0, 0, 0.06 - gunLength(this.current));
+      return this.gunMesh.localToWorld(out);
+    }
     const len = (sharedGeo().guns.get(this.current)!.boundingBox?.min.z ?? -0.7);
     out.set(0.06, 1.27 * (1 - (1 - CROUCH_SCALE) * this.crouchT), -0.2 + len);
     out.applyAxisAngle(UP, this.yaw);

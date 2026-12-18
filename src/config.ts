@@ -13,11 +13,27 @@ export const PLAYER = {
   speedWalk: 5.2,
   speedSprint: 8.4,
   speedCrouch: 2.6,
-  speedAir: 1.6, // controle no ar (aceleracao, nao velocidade maxima)
-
-  accelGround: 60,
-  accelAir: 14,
-  frictionGround: 11,
+  // Movimento no estilo Quake/Source — ver `Player.updateMovement`. Aceleracao
+  // e atrito sao FRACOES da velocidade alvo por segundo, entao arma pesada,
+  // agachar e correr mudam a velocidade sem mudar o tempo de resposta.
+  /** Arranque no chao. Precisa ser maior que o atrito, senao nao chega no maximo. */
+  accelGround: 16,
+  /**
+   * Atrito no chao, aplicado SEMPRE — inclusive com tecla apertada. E' isso
+   * que faz a tecla oposta frear mais rapido que soltar (contra-strafe): as
+   * duas forcas somam.
+   */
+  frictionGround: 10,
+  /** Abaixo disto (m/s) o atrito para de ser proporcional e freia em ritmo fixo. */
+  stopSpeed: 1.5,
+  /** Controle no ar: curva e freio, em fracao da velocidade alvo por segundo. */
+  accelAir: 4,
+  /**
+   * Teto do que o ar acrescenta NA DIRECAO da tecla (m/s). Pequeno de
+   * proposito: no ar da' pra frear e curvar, nao pra ganhar velocidade em
+   * linha reta segurando W — o que antes nao tinha teto nenhum.
+   */
+  airWishSpeed: 0.8,
 
   jumpVelocity: 6.6,
   gravity: 22,
@@ -152,7 +168,7 @@ export const TACTICAL = {
   accurateSpeed: 1.35,
   /** Multiplicadores da dispersao — ver `Weapon.currentSpread`. */
   spread: { stand: 0.32, move: 3.4, crouch: 0.72, air: 3.2 },
-  /** Freio por tomar tiro: fracao da velocidade e por quanto tempo. */
+  /** Freio por tomar tiro: fracao da velocidade no impacto, que volta a 100% ao longo de `tagTime`. */
   tagSlow: 0.45,
   tagTime: 0.45,
   /** Quanto a mira pula por ponto de dano levado (radianos). */

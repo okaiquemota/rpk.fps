@@ -145,6 +145,14 @@ rodadas**; depois da sexta, os lados trocam.
   mudam tempo de reação, erro de mira e quanto eles hesitam. Eles compram com o
   dinheiro que têm, dividem o time entre as rotas, armam, desarmam, rotacionam
   quando a carga é armada, e avisam no rádio ("Inimigo no ESCRITORIO", "Carga no B! Retomada!").
+  Cada um tem corpo de personagem de verdade — dez visuais diferentes, cinco
+  por time, com a cor da equipe por cima — que anda, corre, agacha e segura a
+  arma com as duas mãos.
+- **Movimento.** Aceleração e atrito no estilo dos táticos clássicos: o atrito
+  age sempre no chão, então apertar a tecla oposta (contra-strafe) para em
+  ~50 ms, contra ~200 ms soltando a tecla. No ar dá pra frear e curvar, não
+  pra ganhar velocidade em linha reta. `Ctrl` agacha e continua andando para
+  os lados; em tela cheia o jogo segura `Ctrl+W` pra ele não fechar a aba.
 
 ## Como o jogo funciona
 
@@ -212,6 +220,7 @@ src/
   comp/
     Competitive.ts      o competitivo: rodadas, economia, loja, carga, bots
     Bot.ts              um bot: percepção, mira, tiro, rotas, objetivo
+    BotBodies.ts        corpo de personagem: malha única, locomoção, IK dos braços
     Grenades.ts         física das granadas, explosão, cegueira e fumaça
     types.ts            times, agentes e grupos de acerto
   fx/Effects.ts         tracers, impactos, sangue, decals, cápsulas, shake
@@ -320,6 +329,9 @@ jogo.
 
 **Outras cinco armas: Ultimate Guns Pack, por Quaternius**, via
 [Poly Pizza](https://poly.pizza) — CC0.
+
+**Corpos dos bots: Ultimate Modular Men e Women Packs, por Quaternius**
+([quaternius.com](https://quaternius.com/packs/ultimatemodularcharacters.html)) — CC0.
 
 Detalhes e o resto em [`CREDITS.md`](CREDITS.md). Bibliotecas: three.js, Vite e
 TypeScript.

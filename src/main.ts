@@ -1,5 +1,6 @@
 import { Game } from './core/Game';
 import { loadWeaponModels } from './weapons/WeaponModels';
+import { loadBotBodies } from './comp/BotBodies';
 import { createRenderer } from './core/gpu';
 import { enableCompressedTextures } from './core/gltf';
 
@@ -35,7 +36,8 @@ if (!supportsWebGL()) {
   // 3. o jogo recebe os dois prontos.
   const renderer = createRenderer(canvas);
   enableCompressedTextures(renderer);
-  const models = await loadWeaponModels();
+  // Os corpos dos bots vem junto: sao opcionais, e sem eles o bot e' de caixas.
+  const [models] = await Promise.all([loadWeaponModels(), loadBotBodies()]);
   const game = new Game(canvas, models, renderer);
 
   // Gancho de depuracao: no console do navegador da' pra bisbilhotar
