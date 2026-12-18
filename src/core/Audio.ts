@@ -586,4 +586,110 @@ export class AudioManager {
     this.blip(659, 659, 0.15, 0.18, 'triangle', { delay: 0.13, reverb: 0.4 });
     this.blip(880, 880, 0.45, 0.22, 'triangle', { delay: 0.26, reverb: 0.55 });
   }
+
+  // ================= competitivo =================
+
+  /** Faca cortando o ar: um sopro curto, mais grave na estocada. */
+  knifeSwing(heavy: boolean): void {
+    this.burst(heavy ? 0.16 : 0.11, heavy ? 0.3 : 0.24, 'bandpass', heavy ? 900 : 1500, 0.7, { reverb: 0.06 });
+  }
+
+  /** Faca acertando: carne abafada ou metal na parede. */
+  knifeHit(flesh: boolean, at?: SoundPos): void {
+    if (flesh) {
+      this.burst(0.08, 0.42, 'lowpass', 700, 1, { at, drive: 2.2, reverb: 0.12 });
+      this.blip(320, 120, 0.08, 0.2, 'triangle', { at });
+    } else {
+      this.blip(randRange(2600, 3200), randRange(1800, 2200), 0.12, 0.16, 'triangle', { at, reverb: 0.25 });
+      this.burst(0.03, 0.3, 'bandpass', 4200, 1.4, { at, reverb: 0.15 });
+    }
+  }
+
+  grenadeThrow(): void {
+    this.burst(0.02, 0.18, 'bandpass', 2600, 2.5);        // pino
+    this.burst(0.14, 0.2, 'bandpass', 1100, 0.6, { delay: 0.06 }); // braco
+  }
+
+  /** Granada quicando: um toque metalico seco. */
+  grenadeBounce(at: SoundPos): void {
+    this.blip(randRange(1300, 1700), randRange(700, 900), 0.06, 0.14, 'triangle', { at, reverb: 0.2 });
+    this.burst(0.025, 0.18, 'bandpass', 2400, 1.6, { at });
+  }
+
+  /**
+   * Explosao: um estouro saturado, um grave que desce e uma cauda longa no
+   * ambiente. `big` e' a bomba — o mesmo som, com mais de tudo.
+   */
+  explosion(at: SoundPos, big = false): void {
+    const k = big ? 1.6 : 1;
+    this.burst(0.05, 1.4 * k, 'lowpass', 2600, 0.6, { at, drive: 4, reverb: 0.5 });
+    this.burst(0.5 * k, 0.9 * k, 'lowpass', 520, 0.7, { at, drive: 3, reverb: 0.7 });
+    this.blip(90, 28, 0.9 * k, 0.9, 'sine', { at, reverb: 0.4 });
+    this.burst(1.4 * k, 0.25 * k, 'lowpass', 300, 0.5, { at, reverb: 0.9, delay: 0.05 });
+  }
+
+  /** Flash: estalo agudo e seco, sem o grave da explosiva. */
+  flashPop(at: SoundPos): void {
+    this.burst(0.03, 1.2, 'highpass', 2400, 0.7, { at, drive: 3.5, reverb: 0.45 });
+    this.burst(0.2, 0.3, 'bandpass', 1800, 0.8, { at, reverb: 0.6 });
+  }
+
+  /** Zumbido de quem tomou flash. Some devagar, junto com a cegueira. */
+  flashRing(strength: number): void {
+    if (strength <= 0.05) return;
+    this.blip(3300, 3100, 0.6 + strength * 2.6, 0.06 * Math.min(1, strength), 'sine');
+  }
+
+  /** Fumaca estourando: chiado longo de gas saindo. */
+  smokePop(at: SoundPos): void {
+    this.burst(0.05, 0.4, 'bandpass', 1200, 1, { at, drive: 2, reverb: 0.3 });
+    this.burst(2.2, 0.16, 'highpass', 2800, 0.5, { at, reverb: 0.35, delay: 0.04 });
+  }
+
+  /** O bipe da bomba plantada. */
+  bombBeep(at: SoundPos): void {
+    this.blip(2100, 2100, 0.09, 0.2, 'square', { at, reverb: 0.25 });
+  }
+
+  /** Tique de progresso enquanto planta ou desarma. */
+  progressTick(defusing: boolean): void {
+    this.blip(defusing ? 900 : 1500, defusing ? 880 : 1480, 0.03, 0.07, 'square');
+  }
+
+  bombPlanted(): void {
+    this.blip(660, 660, 0.18, 0.18, 'square', { reverb: 0.3 });
+    this.blip(440, 440, 0.32, 0.18, 'square', { delay: 0.2, reverb: 0.35 });
+  }
+
+  bombDefused(): void {
+    this.blip(440, 440, 0.14, 0.16, 'triangle', { reverb: 0.3 });
+    this.blip(660, 660, 0.14, 0.16, 'triangle', { delay: 0.13, reverb: 0.3 });
+    this.blip(990, 990, 0.3, 0.18, 'triangle', { delay: 0.26, reverb: 0.4 });
+  }
+
+  /** Comeco de rodada: dois toques curtos, de "valendo". */
+  roundStart(): void {
+    this.blip(392, 392, 0.12, 0.16, 'sawtooth', { reverb: 0.35, drive: 1.3 });
+    this.blip(587, 587, 0.3, 0.18, 'sawtooth', { delay: 0.14, reverb: 0.4, drive: 1.3 });
+  }
+
+  roundEnd(won: boolean): void {
+    if (won) this.waveClear();
+    else {
+      this.blip(392, 392, 0.2, 0.17, 'triangle', { reverb: 0.4 });
+      this.blip(311, 311, 0.2, 0.17, 'triangle', { delay: 0.18, reverb: 0.4 });
+      this.blip(233, 233, 0.5, 0.19, 'triangle', { delay: 0.36, reverb: 0.5 });
+    }
+  }
+
+  /** Compra feita: caixa registradora em duas notas. */
+  buy(): void {
+    this.blip(1320, 1320, 0.05, 0.12, 'square');
+    this.blip(1760, 1760, 0.12, 0.12, 'square', { delay: 0.06, reverb: 0.15 });
+  }
+
+  /** Compra recusada (sem dinheiro, fora da area). */
+  deny(): void {
+    this.blip(220, 180, 0.14, 0.14, 'square');
+  }
 }

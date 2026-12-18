@@ -5,6 +5,30 @@ import type { WeaponDef } from './WeaponDefs';
 export type FireResult = 'fired' | 'empty' | 'cooldown' | 'reloading' | 'locked';
 
 /**
+ * Tudo que a dispersao precisa saber do corpo de quem atira.
+ *
+ * `move` vai de 0 (parado) a 1 (correndo): nos modos classicos ele e' quase um
+ * liga-desliga, no competitivo e' continuo — e' isso que faz parar antes de
+ * atirar (o "contra-strafe") valer a pena.
+ */
+export interface SpreadContext {
+  ads: number;
+  move: number;
+  airborne: boolean;
+  crouch: boolean;
+  /** Regras do competitivo: primeiro tiro preciso, correr e atirar castiga. */
+  tactical: boolean;
+}
+
+/** Multiplicadores da dispersao no competitivo — ver `TACTICAL` em config. */
+export interface TacticalSpread {
+  stand: number;
+  move: number;
+  crouch: number;
+  air: number;
+}
+
+/**
  * Estado de UMA arma. Nao sabe nada sobre o mundo — quem faz o raycast e' o
  * CombatSystem. Aqui mora so' municao, cadencia, recarga e dispersao.
  */
@@ -37,7 +61,18 @@ export class Weapon {
   get reloadTime(): number { return this.def.reloadTime * this.stats.reloadMult; }
   get hasInfiniteReserve(): boolean { return this.def.reserveMax < 0; }
   get isMagEmpty(): boolean { return this.ammoInMag <= 0; }
+  get isMelee(): boolean { return this.def.kind === 'melee'; }
+  get isGrenade(): boolean { return this.def.kind === 'grenade'; }
+  /**
+   * Da' pra sacar agora? Granada sem nenhuma na mochila nao conta como arma:
+   * sem isto o scroll parava numa mao vazia.
+   */
+  get available(): boolean {
+    return this.unlocked && (!this.isGrenade || this.ammoInMag > 0);
+  }
   get canReload(): boolean {
+    // Faca nao tem pente e granada nao tem reserva: as duas nunca recarregam.
+    if (this.def.kind !== 'gun') return false;
     return !this.reloading
       && this.ammoInMag < this.magSize
       && (this.hasInfiniteReserve || this.reserve > 0);
@@ -68,6 +103,11 @@ export class Weapon {
     if (!this.unlocked) return 'locked';
     if (this.reloading) return 'reloading';
     if (this.cooldown > 0) return 'cooldown';
+    if (this.isMelee) {
+      // Golpe nao gasta nada; so' a cadencia segura.
+      this.cooldown = this.shotInterval;
+      return 'fired';
+    }
     if (this.ammoInMag <= 0) return 'empty';
 
     this.ammoInMag--;
@@ -127,12 +167,32 @@ export class Weapon {
   /** Em que ponto da rajada estamos (0 = primeiro tiro). */
   get burstShot(): number { return Math.max(0, this.burstIndex - 1); }
 
-  /** Dispersao efetiva agora, em radianos. */
-  currentSpread(ads: number, moving: boolean, airborne: boolean): number {
+  /** Atrasa o proximo uso — a estocada da faca demora mais que o golpe. */
+  addCooldown(seconds: number): void {
+    this.cooldown = Math.max(this.cooldown, seconds);
+  }
+
+  /**
+   * Dispersao efetiva agora, em radianos.
+   *
+   * No competitivo a conta muda de carater, nao so' de numero: a base parada
+   * encolhe (o primeiro tiro vai onde a mira esta'), e o movimento passa a
+   * pesar MUITO mais — correr e atirar com fuzil erra de proposito. Agachar
+   * aperta, e no ar a bala vai pra qualquer lado.
+   */
+  currentSpread(ctx: SpreadContext, tac?: TacticalSpread): number {
+    const ads = ctx.ads;
     const base = this.def.spreadHip + (this.def.spreadAds - this.def.spreadHip) * ads;
+    if (ctx.tactical && tac) {
+      let spread = (base * tac.stand + this.bloom * (1 - ads * 0.4)) * this.stats.spreadMult;
+      spread += this.def.spreadMoving * tac.move * ctx.move * (1 - ads * 0.35);
+      if (ctx.crouch) spread *= tac.crouch;
+      if (ctx.airborne) spread = spread * tac.air + 0.04;
+      return spread;
+    }
     let spread = (base + this.bloom * (1 - ads * 0.55)) * this.stats.spreadMult;
-    if (moving) spread += this.def.spreadMoving * (1 - ads * 0.5);
-    if (airborne) spread *= 1.8;
+    spread += this.def.spreadMoving * (1 - ads * 0.5) * ctx.move;
+    if (ctx.airborne) spread *= 1.8;
     return spread;
   }
 
@@ -160,7 +220,9 @@ export class Weapon {
   }
 
   reset(): void {
-    this.ammoInMag = this.magSize;
+    // Granada nao "recarrega" entre partidas: quem da' as do campo de tiro e as
+    // compradas no competitivo e' o modo. Aqui ela volta vazia.
+    this.ammoInMag = this.isGrenade ? 0 : this.magSize;
     this.reserve = this.def.startReserve;
     this.cooldown = 0;
     this.reloadTimer = 0;

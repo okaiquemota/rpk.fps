@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COMBAT } from '../config';
+import { COMBAT, TACTICAL } from '../config';
 import { AABB, gaussian, rayAABB } from '../core/math';
 import type { Enemy } from '../enemies/Enemy';
 import type { EnemyManager } from '../enemies/EnemyManager';
@@ -88,8 +88,7 @@ export class CombatSystem {
 
     const origin = player.eyePosition;
     const forward = player.forward();
-    const moving = player.horizontalSpeed > 1.2;
-    const spread = weapon.currentSpread(player.adsAmount, moving, !player.grounded);
+    const spread = weapon.currentSpread(player.spreadContext, TACTICAL.spread);
 
     // Base ortonormal pra espalhar os pellets em torno da direcao de mira.
     _right.crossVectors(forward, WORLD_UP).normalize();

@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { CAMERA, PLAYER } from '../config';
+import { CAMERA, PLAYER, TACTICAL } from '../config';
 import { clamp, damp } from '../core/math';
 import type { Input } from '../core/Input';
 import type { Level } from '../world/Level';
 import { canStandAt, moveCharacter } from '../world/Physics';
-import { Weapon } from '../weapons/Weapon';
+import { Weapon, type SpreadContext } from '../weapons/Weapon';
 import { BASE_STATS, type Stats, type Upgrade } from './Stats';
 import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs';
 
@@ -57,6 +57,23 @@ export class Player {
 
   readonly weapons = new Map<WeaponId, Weapon>();
   currentWeaponId: WeaponId = 'pistol';
+  /** A arma de antes da atual: `Q` volta pra ela, e a granada volta sozinha. */
+  lastWeaponId: WeaponId = 'pistol';
+
+  // ---- competitivo ----
+  /**
+   * Regras do competitivo: sem correr, Shift anda em silencio, velocidade por
+   * arma e precisao que depende de estar parado. Quem liga e' o modo.
+   */
+  tactical = false;
+  /** Andando com Shift (so' no competitivo): devagar e sem barulho de passo. */
+  walking = false;
+  /** Capacete: so' com ele o colete protege a cabeca. */
+  helmet = false;
+  /** Tempo restante do freio por tomar tiro. */
+  private tagTimer = 0;
+  /** Congelado (comeco de rodada, plantando, desarmando): mira mas nao anda. */
+  frozen = false;
 
   constructor(private level: Level, private events: PlayerEvents) {
     this.camera = new THREE.PerspectiveCamera(
@@ -76,10 +93,45 @@ export class Player {
   get horizontalSpeed(): number { return Math.hypot(this.velocity.x, this.velocity.z); }
   get maxHealth(): number { return PLAYER.maxHealth + this.stats.maxHealthBonus; }
   get maxSpeedNow(): number {
+    if (this.tactical) {
+      const scoped = this.weapon.def.scoped && this.adsAmount > 0.5 ? 0.55 : 1;
+      const gait = this.crouching ? TACTICAL.crouchMult : this.walking ? TACTICAL.walkMult : 1;
+      const tag = this.tagTimer > 0 ? TACTICAL.tagSlow : 1;
+      return TACTICAL.speedRun * this.weapon.def.moveMult * gait * scoped * tag;
+    }
     const base = this.crouching ? PLAYER.speedCrouch
       : this.sprinting ? PLAYER.speedSprint
       : PLAYER.speedWalk;
     return base * this.stats.moveSpeedMult;
+  }
+
+  /**
+   * Quanto o movimento atrapalha a mira, de 0 a 1.
+   *
+   * Nos modos classicos e' quase um liga-desliga, como sempre foi. No
+   * competitivo e' continuo e comeca a contar acima de `accurateSpeed`: parar
+   * rapido (soltar a tecla ou apertar a oposta) devolve a precisao na hora.
+   */
+  get moveInaccuracy(): number {
+    const speed = this.horizontalSpeed;
+    if (!this.tactical) return speed > 1.2 ? 1 : 0;
+    const full = TACTICAL.speedRun * this.weapon.def.moveMult * 0.8;
+    return clamp((speed - TACTICAL.accurateSpeed) / Math.max(0.2, full - TACTICAL.accurateSpeed), 0, 1);
+  }
+
+  get spreadContext(): SpreadContext {
+    return {
+      ads: this.adsAmount,
+      move: this.moveInaccuracy,
+      airborne: !this.grounded,
+      crouch: this.crouching,
+      tactical: this.tactical,
+    };
+  }
+
+  /** Esta' fazendo barulho de passo? Bots usam isso pra ouvir. */
+  get noisy(): boolean {
+    return this.grounded && this.horizontalSpeed > 2.2 && !this.walking && !this.crouching;
   }
 
   forward(out = new THREE.Vector3()): THREE.Vector3 {
@@ -106,6 +158,8 @@ export class Player {
     this.timeSinceDamage = 99;
     this.recoilPitch = this.recoilYaw = this.recoilPitchTarget = this.recoilYawTarget = 0;
     this.adsAmount = 0;
+    this.tagTimer = 0;
+    this.frozen = false;
     for (const w of this.weapons.values()) w.reset();
   }
 
@@ -125,9 +179,15 @@ export class Player {
     this.recoilPitch = this.recoilYaw = this.recoilPitchTarget = this.recoilYawTarget = 0;
     this.adsAmount = 0;
     this.currentWeaponId = 'pistol';
+    this.lastWeaponId = 'pistol';
+    this.tagTimer = 0;
+    this.frozen = false;
+    this.helmet = false;
+    this.walking = false;
     for (const w of this.weapons.values()) {
       w.reset();
-      w.unlocked = w.def.id === 'pistol';
+      // Pistola e faca: o que se tem desde o primeiro segundo.
+      w.unlocked = w.def.unlockWave === 0;
     }
   }
 
@@ -201,7 +261,7 @@ export class Player {
     if (input.isDown('KeyS')) iz -= 1;
     if (input.isDown('KeyA')) ix -= 1;
     if (input.isDown('KeyD')) ix += 1;
-    const inputLen = Math.hypot(ix, iz);
+    let inputLen = Math.hypot(ix, iz);
     if (inputLen > 0) { ix /= inputLen; iz /= inputLen; }
 
     // ---- agachar ----
@@ -217,8 +277,13 @@ export class Player {
     this.currentHeight = damp(this.currentHeight, targetHeight, PLAYER.crouchLerp, dt);
 
     // ---- correr ----
-    // So' corre pra frente, sem agachar e sem mirar.
-    this.sprinting = input.isDown('ShiftLeft') && iz > 0.5 && !this.crouching && !this.wantsAds;
+    // So' corre pra frente, sem agachar e sem mirar. No competitivo nao ha'
+    // corrida: o Shift vira o passo lento e silencioso.
+    const shift = input.isDown('ShiftLeft') || input.isDown('ShiftRight');
+    this.walking = this.tactical && shift;
+    this.sprinting = !this.tactical && shift && iz > 0.5 && !this.crouching && !this.wantsAds;
+    this.tagTimer = Math.max(0, this.tagTimer - dt);
+    if (this.frozen) { ix = 0; iz = 0; inputLen = 0; }
 
     // ---- aceleracao ----
     const sinYaw = Math.sin(this.yaw), cosYaw = Math.cos(this.yaw);
@@ -250,7 +315,7 @@ export class Player {
     }
 
     // ---- pulo (com coyote time e buffer) ----
-    if (input.wasPressed('Space')) this.jumpBuffered = PLAYER.jumpBuffer;
+    if (input.wasPressed('Space') && !this.frozen) this.jumpBuffered = PLAYER.jumpBuffer;
     this.jumpBuffered = Math.max(0, this.jumpBuffered - dt);
     this.coyote = this.grounded ? PLAYER.coyoteTime : Math.max(0, this.coyote - dt);
 
@@ -289,15 +354,18 @@ export class Player {
       const stride = this.sprinting ? 2.4 : this.crouching ? 2.6 : 1.9;
       if (this.stepDistance >= stride) {
         this.stepDistance = 0;
-        this.events.onFootstep();
+        // Andar com Shift ou agachado no competitivo nao faz barulho: e' a
+        // razao de existir do passo lento.
+        if (!this.tactical || this.noisy) this.events.onFootstep();
       }
     } else {
       this.stepDistance = 1.2; // proximo passo sai logo ao voltar a andar
     }
 
     // ---- regeneracao ----
+    // No competitivo vida nao volta: cada tiro levado e' o que sobra pra rodada.
     this.timeSinceDamage += dt;
-    if (this.timeSinceDamage > PLAYER.regenDelay && this.health < PLAYER.regenCap) {
+    if (!this.tactical && this.timeSinceDamage > PLAYER.regenDelay && this.health < PLAYER.regenCap) {
       this.health = Math.min(PLAYER.regenCap, this.health + PLAYER.regenRate * dt);
     }
   }
@@ -339,7 +407,8 @@ export class Player {
   }
 
   updateAds(dt: number, wants: boolean): void {
-    this.wantsAds = wants && !this.sprinting && !this.weapon.reloading;
+    // Faca e granada usam o botao direito pra outra coisa (estocada, lancar curto).
+    this.wantsAds = wants && !this.sprinting && !this.weapon.reloading && this.weapon.def.kind === 'gun';
     const rate = 1 / Math.max(this.weapon.def.adsTime, 0.01);
     this.adsAmount = clamp(
       this.adsAmount + (this.wantsAds ? rate : -rate) * dt, 0, 1,
@@ -349,16 +418,32 @@ export class Player {
   switchWeapon(id: WeaponId): boolean {
     if (id === this.currentWeaponId) return false;
     const w = this.weapons.get(id);
-    if (!w || !w.unlocked) return false;
+    if (!w || !w.available) return false;
     this.weapon.cancelReload();
+    // Granada nao vira "arma anterior": voltar pra ela com Q depois de jogar a
+    // ultima seria voltar pra uma mao vazia.
+    if (!this.weapon.isGrenade) this.lastWeaponId = this.currentWeaponId;
     this.currentWeaponId = id;
     this.adsAmount = 0;
     this.events.onWeaponSwitch(id);
     return true;
   }
 
+  /** Volta pra arma de antes (tecla Q). */
+  switchToLast(): void {
+    if (!this.switchWeapon(this.lastWeaponId)) this.switchToBest();
+  }
+
+  /** A melhor arma disponivel: primaria, senao secundaria, senao faca. */
+  switchToBest(): void {
+    for (const slot of [1, 2, 3] as const) {
+      const id = WEAPON_ORDER.find((w) => WEAPON_DEFS[w].compSlot === slot && this.weapons.get(w)!.available);
+      if (id) { if (id !== this.currentWeaponId) this.switchWeapon(id); return; }
+    }
+  }
+
   cycleWeapon(dir: number): void {
-    const unlocked = WEAPON_ORDER.filter((id) => this.weapons.get(id)!.unlocked);
+    const unlocked = WEAPON_ORDER.filter((id) => this.weapons.get(id)!.available);
     if (unlocked.length < 2) return;
     const i = unlocked.indexOf(this.currentWeaponId);
     const next = unlocked[(i + dir + unlocked.length * 2) % unlocked.length]!;
@@ -386,6 +471,34 @@ export class Player {
       this.events.onDeath();
     }
   }
+
+  /**
+   * Dano no competitivo: ja' vem calculado (regiao do corpo, colete, capacete)
+   * por quem atirou. Aqui so' entram as consequencias — o freio de tomar tiro e
+   * o pulo da mira, que e' o que faz trocar tiro levando bala ser desvantagem.
+   */
+  takeTacticalHit(health: number, armorLost: number, from: THREE.Vector3): void {
+    if (!this.alive) return;
+    this.armor = Math.max(0, this.armor - armorLost);
+    if (this.armor <= 0) this.helmet = false;
+    this.health -= health;
+    this.timeSinceDamage = 0;
+    this.tagTimer = TACTICAL.tagTime;
+    const punch = Math.min(health * TACTICAL.aimPunch, 0.06);
+    this.recoilPitchTarget += punch;
+    this.recoilYawTarget += (Math.random() - 0.5) * punch;
+
+    const dir = from.clone().sub(this.eyePosition).normalize();
+    this.events.onHurt(health, dir);
+    if (this.health <= 0) {
+      this.health = 0;
+      this.alive = false;
+      this.events.onDeath();
+    }
+  }
+
+  /** Altura do corpo agora (agachado e' mais baixo — a hitbox acompanha). */
+  get bodyHeight(): number { return this.currentHeight; }
 
   heal(amount: number): number {
     const before = this.health;

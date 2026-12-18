@@ -125,3 +125,160 @@ export const FIREFIGHT = {
 } as const;
 
 export const STORAGE_KEY = 'rpk.fps.save.v1';
+
+// ===========================================================================
+// Modo competitivo (5 contra 5, com bots)
+// ===========================================================================
+
+/**
+ * Regras de movimento e precisao do competitivo.
+ *
+ * O que muda em relacao aos modos classicos e' de carater: nao existe correr
+ * (Shift anda devagar e em silencio), cada arma pesa na velocidade, e atirar
+ * andando castiga de verdade. A recompensa e' o primeiro tiro parado ir onde a
+ * mira esta' — e' isso que faz parar antes de atirar valer a pena.
+ */
+export const TACTICAL = {
+  /** Velocidade com a faca na mao; as armas multiplicam por `moveMult`. */
+  speedRun: 6.0,
+  /** Fracao da velocidade andando com Shift (passo silencioso). */
+  walkMult: 0.52,
+  /** Fracao da velocidade agachado. */
+  crouchMult: 0.34,
+  /**
+   * Abaixo disto (m/s) a arma conta como parada. Contra-strafe e' justamente
+   * cair abaixo deste numero rapido.
+   */
+  accurateSpeed: 1.35,
+  /** Multiplicadores da dispersao — ver `Weapon.currentSpread`. */
+  spread: { stand: 0.32, move: 3.4, crouch: 0.72, air: 3.2 },
+  /** Freio por tomar tiro: fracao da velocidade e por quanto tempo. */
+  tagSlow: 0.45,
+  tagTime: 0.45,
+  /** Quanto a mira pula por ponto de dano levado (radianos). */
+  aimPunch: 0.0016,
+} as const;
+
+/** Golpes de faca. */
+export const MELEE = {
+  /** A estocada (botao direito) bate mais forte e demora mais. */
+  heavyMult: 1.65,
+  heavyCooldown: 1.0,
+  /** Pelas costas: dano multiplicado. */
+  backstabMult: 3,
+} as const;
+
+/** Rodadas, tempos e placar. */
+export const COMP = {
+  teamSize: 5,
+  roundsToWin: 7,
+  /** Troca de lado depois desta rodada. */
+  halfRounds: 6,
+  /** Congelamento pra comprar no comeco da rodada. */
+  freezeTime: 9,
+  /** Quanto tempo depois do congelamento a loja ainda abre. */
+  buyTime: 20,
+  /** Raio da area de compra em volta do spawn. */
+  buyRadius: 16,
+  roundTime: 115,
+  bombTime: 40,
+  plantTime: 3.2,
+  defuseTime: 10,
+  defuseTimeKit: 5,
+  /** Distancia maxima da bomba pra desarmar. */
+  defuseRange: 1.6,
+  /** Pausa mostrando quem venceu, antes da proxima rodada. */
+  roundEndDelay: 5,
+  /** Raio da explosao da bomba; dentro dele a morte e' certa no centro. */
+  bombRadius: 22,
+  bombDamage: 500,
+} as const;
+
+/** Dinheiro. */
+export const ECONOMY = {
+  start: 800,
+  max: 16000,
+  winElimination: 3250,
+  winBomb: 3500,
+  winDefuse: 3500,
+  winTime: 3250,
+  lossBase: 1400,
+  lossStep: 500,
+  lossMax: 3400,
+  /** Atacantes que perdem a rodada depois de plantar levam este extra. */
+  plantedLossBonus: 800,
+  plantReward: 300,
+  defuseReward: 300,
+  armor: 650,
+  armorHelmet: 1000,
+  kit: 400,
+} as const;
+
+/** Granadas. */
+export const GRENADES = {
+  throwSpeed: 15,
+  /** Botao direito: arremesso curto, por baixo. */
+  lobSpeed: 7,
+  gravity: 16,
+  bounce: 0.42,
+  friction: 0.55,
+  heFuse: 1.6,
+  flashFuse: 1.5,
+  /** A fumaca so' estoura depois de quase parar, ou passado este tempo. */
+  smokeFuse: 2.6,
+  heRadius: 8,
+  /** Dano maximo no centro (antes do colete). */
+  heDamage: 98,
+  flashRange: 28,
+  /** Segundos de cegueira olhando direto pra flash de perto. */
+  flashMax: 4.2,
+  smokeRadius: 3.6,
+  smokeHeight: 3.2,
+  smokeLife: 17,
+  /** Quanto tempo a nuvem leva pra crescer inteira. */
+  smokeGrow: 0.9,
+} as const;
+
+/**
+ * Regiao do corpo no competitivo. A cabeca e' o que decide trocas de tiro: um
+ * fuzil mata com um tiro nela mesmo com capacete, e e' isso que faz mirar na
+ * altura certa valer mais que atirar primeiro.
+ */
+export const HITGROUPS = {
+  head: 4,
+  chest: 1,
+  stomach: 1.25,
+  legs: 0.75,
+  /** Fracoes da altura do corpo onde cada regiao comeca (de baixo pra cima). */
+  stomachFrom: 0.45,
+  chestFrom: 0.6,
+  headFrom: 0.8,
+} as const;
+
+/**
+ * Bots do competitivo.
+ *
+ * Mira de bot nao e' "acerta ou erra": e' um ERRO que comeca grande quando o
+ * alvo aparece e encolhe com o tempo (`settle`), mais um tempo de reacao antes
+ * do primeiro tiro e uma velocidade maxima pra girar. E' a combinacao que faz o
+ * bot perder pra quem aparece de surpresa e ganhar de quem fica parado na mira.
+ */
+export const BOTS = {
+  viewRange: 80,
+  /** Campo de visao total, em graus. */
+  fovDeg: 140,
+  /** Ate' onde ouvem tiro e passo de corrida. */
+  hearShot: 50,
+  hearStep: 17,
+  /** Intervalo entre "pensadas" (visao, alvo, caminho). */
+  think: 0.1,
+  /** Quanto tempo seguram a mira onde viram o inimigo sumir. */
+  memory: 3.2,
+  levels: {
+    facil: { reaction: 0.6, aimError: 0.12, aimFloor: 0.024, settle: 2.0, turn: 4.5, head: 0.12, spray: 0.3 },
+    normal: { reaction: 0.38, aimError: 0.08, aimFloor: 0.013, settle: 3.0, turn: 7.5, head: 0.32, spray: 0.55 },
+    dificil: { reaction: 0.24, aimError: 0.055, aimFloor: 0.007, settle: 4.3, turn: 11, head: 0.55, spray: 0.8 },
+  },
+} as const;
+
+export type BotLevel = keyof typeof BOTS.levels;

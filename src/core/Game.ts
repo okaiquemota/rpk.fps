@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { PLAYER, WORLD, FIREFIGHT, WAVES } from '../config';
+import { PLAYER, WORLD, FIREFIGHT, WAVES, TACTICAL } from '../config';
 import { AABB, clamp, randRange } from './math';
 import { Input } from './Input';
-import { AudioManager } from './Audio';
+import { AudioManager, type ShotKind } from './Audio';
 import { Level, SUN_DIR } from '../world/Level';
 import { setMaxAnisotropy } from '../world/textures';
 import { PickupManager, type PickupKind } from '../world/Pickups';
@@ -58,8 +58,8 @@ const MODIFIER_HINTS: Record<string, string> = {
   CERCO: 'Atiradores por toda parte — use as coberturas',
 };
 
-/** Que timbre cada arma usa. */
-const SHOT_SOUND: Record<WeaponId, 'pistol' | 'rifle' | 'shotgun' | 'heavy' | 'sniper'> = {
+/** Que timbre cada arma usa. Faca e granada tem som proprio, fora daqui. */
+const SHOT_SOUND: Partial<Record<WeaponId, ShotKind>> = {
   pistol: 'pistol', deagle: 'heavy', smg: 'rifle',
   rifle: 'rifle', shotgun: 'shotgun', sniper: 'sniper',
 };
@@ -808,7 +808,7 @@ export class Game {
       .addScaledVector(_camUp, -0.1);
     this.effects.ejectShell(_ejectAt, _camRight, _camUp);
 
-    this.audio.shot(SHOT_SOUND[weapon.def.id], undefined, weapon.def.id);
+    this.audio.shot(SHOT_SOUND[weapon.def.id] ?? 'pistol', undefined, weapon.def.id);
     if (report.surfaceHits > 0) this.audio.impact();
     this.viewModel.onFire(weapon.def.kickback, 60 / weapon.def.rpm);
     // Mirar segura a arma: o mesmo padrao, com menos amplitude.
@@ -1025,7 +1025,7 @@ export class Game {
 
     this.hud.setEdgeTurn(player.edgeTurnX, player.edgeTurnY);
     this.hud.setCrosshairSpread(
-      weapon.currentSpread(player.adsAmount, player.horizontalSpeed > 1.2, !player.grounded),
+      weapon.currentSpread(player.spreadContext, TACTICAL.spread),
       player.adsAmount,
     );
 
