@@ -699,6 +699,98 @@ Regras que custaram uma partida inteira de teste pra descobrir:
   `grenades.setVisibleForWarmup`, `level.setVisibleForWarmup`). Medido:
   `programs` fica igual do aquecimento ate' a carga explodir.
 
+### Pos-plant e audicao
+
+Relato que originou isto: o defensor desarmou com um atacante do lado, parado,
+"sem ver nem ouvir". Eram tres falhas somadas, e as tres valem lembrar:
+
+- **desarmar nao fazia barulho.** Bot so' ouvia tiro e passo de corrida. Hoje
+  armar e desarmar soam num raio de `BOTS.hearBomb` (`bombNoise`), venha de
+  bot ou do jogador — e o jogador ouve o tique de um bot fazendo isso;
+- **o guarda olhava pra um ponto fixo**, uma entrada. Quem chegava pela outra
+  desarmava fora do campo de visao. Hoje os postos saem de `postosDeGuarda`:
+  celulas com visada pra CARGA, com folga dos dois lados (visada raspando a
+  quina deixava o bot encarando a aresta da parede). A tabela fixa que existia
+  (`POS_PLANT`) saiu: metade dos pontos dela nao enxergava o que segurava;
+- **ouvir so' virava a cabeca**, por 2.5 s, e o olhar voltava pro ponto fixo.
+  Ouvir o desarme agora poe o atacante correndo pra carga MIRANDO nela
+  (`mirarAndando`), e a atencao num barulho dura mais quanto mais perto ele
+  for (`alertNear`/`alertFar`).
+
+Medido com um atacante guardando e um defensor vindo de 18-28 m, 40 vezes
+cada (nivel normal, atacante ja' no posto quando o defensor aparece):
+
+| | antes | depois |
+|---|---|---|
+| atacante ganhou | 15 | 25 |
+| desarmou com o atacante vivo e sem ser visto | 3 | 0 |
+| atacante chegou a ver o defensor | 33 | 40 |
+
+**Olhar so' pra carga era o outro extremo.** Quem vem retomar entra pela
+entrada da area, de lado pra quem olha a carga. Num 3 contra 2 (dois atacantes
+nos postos, tres defensores vindo de 25-45 m, 40 vezes) o defensor via primeiro
+75 vezes contra 30. `olharDoPosto` escolhe a direcao que poe mais coisa a
+menos de 55 graus do centro do olhar: a carga e o ponto onde cada entrada da
+area aparece pra quem esta' ali. Medido de novo: 52 contra 65. E o desarme
+continua notado (0 desarmes com o atacante vivo, no cenario de cima), porque
+ouvir o desarme e' o que vira o bot pra carga.
+
+Nesse mesmo 3 contra 2 a defesa ganha ~33 de 40, mesmo chegando um de cada
+vez (a maioria dos defensores mortos morre sem aliado a 10 m). Agrupar a
+retomada parece a correcao obvia e NAO e': a defesa ja' ganha demais. Meca o
+resultado antes de corrigir a aparencia.
+
+**Espere o guarda chegar no posto antes de medir.** Com o defensor nascendo no
+instante da plantada, o teste mede a CORRIDA ate' o posto (o guarda olhando
+pro caminho) e nao a guarda: dava "defensor ve' primeiro 21 x 4" com o codigo
+ja' corrigido, e parecia que a correcao nao funcionava.
+
+**Censo de uma partida nao compara versoes.** Contar o que cada bot faz a cada
+instante (parado, correndo, em combate) e como cada um morre ajuda a achar
+problema, mas duas partidas de 10 min com o MESMO codigo variam mais que
+muita mudanca: cada rodada sorteia plano, rota e rush. Pra comparar antes e
+depois, monte o cenario e repita.
+
+### Pra onde o bot olha, e onde ele fica
+
+Bot burro na tela raramente e' mira ruim — e' bot olhando pra parede, empilhado
+ou parado onde nao ve' nada. O jeito de achar isso e' um detector: uma partida
+inteira com `g.update(1/60)` em laco, amostrando cada bot 10 vezes por segundo
+e contando episodios — encarando parede (parado, sem alvo, `canSee` falhando a
+2 m na linha do olhar), dois ou mais aliados a menos de 1.5 m, inimigo no campo
+de visao sem reacao, levou tiro e nao virou em 1 s. Por mil amostras:
+
+| | antes | depois |
+|---|---|---|
+| encarando parede | 22 s | 3 s |
+| amontoado | 60 s | 11 s |
+
+O que estava por tras, e as regras que ficaram:
+
+- **Cada atacante espera num lugar seu** (`espalhar`). Todos da mesma rota iam
+  pro MESMO ponto final e ficavam colados ate' 30 s, um bolo so' — o alvo
+  perfeito de uma granada. Celula vizinha basta; o que conta e' nao passar
+  adiante do ponto de espera nem cair do outro lado de um muro.
+- **Posto fixo tem que ENXERGAR o que segura.** Metade dos `HOLDS` nao
+  enxergava: um olhava a entrada atraves de um contentor, outro ficava colado
+  num engradado com caixa por cima. O defensor passava a rodada inteira
+  encarando a parede. Mexeu no mapa ou nos `HOLDS`, confira por script: visada
+  do olho em pe' (1.66 m) ate' o `look` a 1 m, com folga de 0.4 m dos lados.
+- **Agachar atras de engradado cega.** O olho agachado (1.16 m) fica abaixo da
+  borda do engradado (1.25 m): o bot nao via nem era visto. Ele so' agacha onde
+  o olho baixo ainda alcanca o que segura (`conferirVisada`, uma vez por ordem).
+- **O balanco do olhar encolhe perto de parede.** Os +-10 graus de balanco num
+  posto rente a uma quina levavam a visao pra dentro da parede 7 de cada 10 s.
+- **Olhar pra onde o perigo APARECE, nao pra onde ele esta'.** Barulho atras
+  de muro, ou ponto a segurar escondido, viravam o bot de cara pra parede.
+  `pontoDeAparicao` segue o caminho de quem esta' la' ate' o bot e devolve o
+  primeiro trecho que se enxerga — a quina por onde ele vai sair. A visada e'
+  testada na altura da CABECA (1.55 m): testando a 1.2 m, um atirador com so' a
+  cabeca acima do engradado contava como escondido, e o bot que levava tiro
+  virava pra quina errada (15% sem virar, contra 7%).
+- **Dentro da area, o atacante olha pra retomada**, nao pro centro dela: o
+  centro do B e' um contentor, a um metro do nariz de quem chega.
+
 ### Corpo dos bots (`BotBodies.ts`)
 
 Os bots vestem os personagens do Ultimate Modular Men/Women Pack (Quaternius,
