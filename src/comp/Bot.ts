@@ -216,7 +216,7 @@ const _vel = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Menor diferenca entre dois angulos, em [-PI, PI]. */
-function angleDiff(a: number, b: number): number {
+export function angleDiff(a: number, b: number): number {
   let d = b - a;
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
@@ -263,6 +263,38 @@ function trajectoryFree(from: THREE.Vector3, vel: THREE.Vector3, dist: number, l
   return true;
 }
 
+/**
+ * Onde quem esta' em `de` entraria no campo de visao de quem olha de `olho`: o
+ * primeiro ponto do caminho dele ate' la' que se enxerga. Barulho atras de um
+ * muro, ou um ponto a segurar escondido por um contentor, viravam o bot de cara
+ * pra parede; o inimigo aparece e' na quina por onde o caminho passa. Devolve
+ * o ponto na altura do chao, como os outros alvos de olhar.
+ */
+export function pontoDeAparicao(
+  world: Pick<BotWorld, 'level' | 'findPath'>, de: THREE.Vector3, olho: THREE.Vector3, out: THREE.Vector3,
+): boolean {
+  const path = world.findPath(de, _ap.set(olho.x, 0, olho.z));
+  let ax = de.x, az = de.z;
+  let n = 0;
+  for (let k = -1; k < path.length; k++) {
+    const p = k < 0 ? de : path[k]!;
+    const seg = Math.hypot(p.x - ax, p.z - az);
+    const passos = k < 0 ? 1 : Math.max(1, Math.ceil(seg));
+    for (let i = 1; i <= passos; i++) {
+      const t = i / passos;
+      // Altura da cabeca: e' ela que aparece primeiro por cima de um engradado.
+      out.set(ax + (p.x - ax) * t, k < 0 && de.y > 0.5 ? de.y : 1.55, az + (p.z - az) * t);
+      // Chegou perto sem nunca aparecer: nao ha' quina a olhar.
+      if (Math.hypot(out.x - olho.x, out.z - olho.z) < 2) return false;
+      if (world.level.hasLineOfSight(olho, out)) { out.y = 0; return true; }
+      if (++n > 60) return false;
+    }
+    ax = p.x; az = p.z;
+  }
+  return false;
+}
+const _ap = new THREE.Vector3();
+
 export type BotTask = 'none' | 'plant' | 'defuse';
 
 export class Bot implements Agent {
@@ -283,6 +315,23 @@ export class Bot implements Agent {
   crouching = false;
   /** Quanto o corpo esta' agachado (0..1), suavizado pra animacao e caixa. */
   private crouchT = 0;
+  /**
+   * Agachado, o olho do bot desce pra baixo da borda de um engradado (1.25 m).
+   * Atras de cobertura de peito ele nao via nada — nem era visto — e passava a
+   * rodada inteira encarando a caixa. So' agacha onde o olho baixo ainda
+   * alcanca o ponto que segura; a conta e' feita uma vez por ordem.
+   */
+  private agachaVe = true;
+  /**
+   * Quanto o olhar balanca em volta do ponto segurado. Num posto colado numa
+   * quina, o balanco cheio levava a visao pra dentro da parede a maior parte do
+   * tempo; aqui ele encolhe pro que cabe sem bater em nada a 2.5 m.
+   */
+  private balanco = 0.18;
+  /** Pra onde olhar de fato no posto: o `holdLook`, ou onde o perigo dele aparece. */
+  private olharEf = new THREE.Vector3();
+  private visadaOrdem = -1;
+  private ordem = 0;
 
   readonly weapons = new Map<WeaponId, Weapon>();
   current: WeaponId = 'knife';
@@ -319,6 +368,9 @@ export class Bot implements Agent {
   private alertTime = -99;
   /** Quanto dura a atencao no ultimo barulho — mais perto, mais tempo. */
   private alertDur = 2.5;
+  /** Onde quem fez o barulho entraria no campo de visao (ver `pontoDeAparicao`). */
+  private alertLook = new THREE.Vector3();
+  private alertDe = new THREE.Vector3(Infinity, 0, 0);
   private reaction = 0;
   private errYaw = 0;
   private errPitch = 0;
@@ -547,6 +599,7 @@ export class Bot implements Agent {
     this.holdLook = look ? look.clone() : null;
     this.mirarAndando = mirar && look !== null;
     this.orderTime = time;
+    this.ordem++;
   }
 
   stop(): void {
@@ -680,6 +733,12 @@ export class Bot implements Agent {
       }
     }
 
+    if (this.holdLook && this.idle && this.visadaOrdem !== this.ordem) this.conferirVisada(world);
+    if (this.alertPos && world.time - this.alertTime < this.alertDur && this.alertPos.distanceToSquared(this.alertDe) > 2) {
+      this.alertDe.copy(this.alertPos);
+      if (!this.pontoDeAparicao(world, this.alertPos, this.alertLook)) this.alertLook.copy(this.alertPos);
+    }
+
     // Recarrega quando esta' calmo e o pente esta' baixo.
     const w = this.weapon;
     if (!this.targetVisible && w.def.kind === 'gun' && !w.reloading
@@ -689,6 +748,32 @@ export class Bot implements Agent {
     // Sem bala na principal e nenhuma reserva: saca a pistola.
     if (w.def.kind === 'gun' && w.ammoInMag === 0 && !w.canReload) this.equipBest();
     if (!this.pendingThrow && w.def.kind === 'grenade') this.equipBest();
+  }
+
+  /** `pontoDeAparicao` visto do olho deste bot. */
+  private pontoDeAparicao(world: BotWorld, de: THREE.Vector3, out: THREE.Vector3): boolean {
+    return pontoDeAparicao(world, de, this.eye(_eye), out);
+  }
+
+  /** Chegou no posto: pra onde olhar, da' pra agachar, e quanto o olhar balanca? */
+  private conferirVisada(world: BotWorld): void {
+    const look = this.holdLook!;
+    this.visadaOrdem = this.ordem;
+    this.eye(_eye);
+    if (world.level.hasLineOfSight(_eye, _to.set(look.x, look.y + 1.0, look.z))
+      || !this.pontoDeAparicao(world, look, this.olharEf)) this.olharEf.copy(look);
+    const olhar = this.olharEf;
+    _aim.set(this.position.x, this.position.y + BOT_HEIGHT * CROUCH_SCALE - 0.14, this.position.z);
+    _to.set(olhar.x, olhar.y + 1.0, olhar.z);
+    this.agachaVe = !this.crouching || world.level.hasLineOfSight(_aim, _to);
+    if (!this.crouching || !this.agachaVe) _aim.y = this.position.y + BOT_HEIGHT - 0.14;
+    const base = Math.atan2(-(olhar.x - this.position.x), -(olhar.z - this.position.z));
+    const livre = (yaw: number): boolean =>
+      world.level.hasLineOfSight(_aim, _to.set(_aim.x - Math.sin(yaw) * 2.5, _aim.y, _aim.z - Math.cos(yaw) * 2.5));
+    this.balanco = 0;
+    for (const amp of [0.18, 0.09]) {
+      if (livre(base + amp) && livre(base - amp)) { this.balanco = amp; break; }
+    }
   }
 
   private aimPoint(out: THREE.Vector3): THREE.Vector3 | null {
@@ -732,7 +817,8 @@ export class Bot implements Agent {
       wantYaw = Math.atan2(-_to.x, -_to.z);
       wantPitch = Math.atan2(_to.y, Math.hypot(_to.x, _to.z));
     } else if (this.alertPos && world.time - this.alertTime < this.alertDur) {
-      _to.subVectors(this.alertPos, _eye);
+      const ouvido = this.alertPos.distanceToSquared(this.alertDe) <= 2 ? this.alertLook : this.alertPos;
+      _to.subVectors(ouvido, _eye);
       wantYaw = Math.atan2(-_to.x, -_to.z);
       wantPitch = clamp(Math.atan2(_to.y + 1.2, Math.hypot(_to.x, _to.z)), -0.3, 0.3);
       rate *= 0.8;
@@ -746,8 +832,9 @@ export class Bot implements Agent {
       wantYaw = Math.atan2(-(next.x - this.position.x), -(next.z - this.position.z));
       rate *= 0.6;
     } else if (this.holdLook) {
-      _to.subVectors(this.holdLook, _eye);
-      wantYaw = Math.atan2(-_to.x, -_to.z) + Math.sin(world.time * 0.6 + this.id * 1.7) * 0.18;
+      _to.subVectors(this.visadaOrdem === this.ordem ? this.olharEf : this.holdLook, _eye);
+      const balanco = this.visadaOrdem === this.ordem ? this.balanco : 0;
+      wantYaw = Math.atan2(-_to.x, -_to.z) + Math.sin(world.time * 0.6 + this.id * 1.7) * balanco;
       wantPitch = clamp(Math.atan2(_to.y + 1.2, Math.hypot(_to.x, _to.z)), -0.25, 0.25);
       rate *= 0.5;
     }
@@ -989,7 +1076,8 @@ export class Bot implements Agent {
     // o lugar a segurar, e sem esta conta corria o caminho inteiro agachada (a
     // toda velocidade, com a caixa de acerto de quem esta' abaixado).
     const parado = Math.hypot(this.velocity.x, this.velocity.z) < 1.2;
-    const want = (this.crouching && parado) || this.task !== 'none' ? 1 : 0;
+    const agacha = this.crouching && this.agachaVe && this.visadaOrdem === this.ordem;
+    const want = (agacha && parado) || this.task !== 'none' ? 1 : 0;
     this.crouchT = damp(this.crouchT, want, 10, dt);
     if (this.corpo) { this.updateBody(dt); return; }
     const sy = 1 - (1 - CROUCH_SCALE) * this.crouchT;

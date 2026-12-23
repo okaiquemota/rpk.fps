@@ -10,7 +10,7 @@ import type { SiteName, TacticalMap } from '../world/TacticalMap';
 import type { Weapon } from '../weapons/Weapon';
 import { GRENADE_ORDER, WEAPON_DEFS, WEAPON_ORDER, type WeaponDef, type WeaponId } from '../weapons/WeaponDefs';
 import type { AgentHit } from '../weapons/Combat';
-import { Bot, gunGeometry, gunMaterial, type BotSkill, type BotWorld } from './Bot';
+import { angleDiff, Bot, gunGeometry, gunMaterial, pontoDeAparicao, type BotSkill, type BotWorld } from './Bot';
 import type { GrenadeOwner, GrenadeSystem } from './Grenades';
 import { otherTeam, tacticalDamage, TEAM_NAME, type Agent, type HitGroup, type Team } from './types';
 import type { BuyItem, BuyState, CompHUD, ScoreRow } from '../ui/CompHUD';
@@ -87,18 +87,26 @@ const ROTAS: Record<string, { site: SiteName; pts: Cell[]; entry: Cell }> = {
 };
 const ROTAS_DO_SITE: Record<SiteName, string[]> = { A: ['longoA', 'meioA'], B: ['corredorB', 'meioB'] };
 
-/** Onde a defesa segura cada area, olhando pra entrada mais provavel. */
+/**
+ * Onde a defesa segura cada area, olhando pra entrada mais provavel.
+ *
+ * Cada posto precisa ENXERGAR o ponto que segura, de pe', com folga dos dois
+ * lados. Metade da tabela original nao enxergava: um olhava a entrada atraves
+ * de um contentor de 2.6 m, outro colado num engradado com caixa por cima —
+ * o defensor passava a rodada encarando a parede. Mexeu no mapa ou aqui,
+ * confira por script (linha de visada do olho a 1.66 m ate' o `look` a 1 m).
+ */
 const HOLDS: Record<'A' | 'B' | 'M', Hold[]> = {
   A: [
     { at: [8, 9], look: [5, 15] },
-    { at: [4, 5], look: [11, 11] },
+    { at: [2, 6], look: [11, 11] },
     { at: [8, 4], look: [11, 12] },
-    { at: [3, 10], look: [5, 15] },
+    { at: [4, 10], look: [5, 15] },
   ],
   B: [
     { at: [36, 10], look: [42, 14] },
-    { at: [40, 7], look: [30, 11] },
-    { at: [34, 4], look: [30, 11] },
+    { at: [39, 5], look: [30, 11] },
+    { at: [36, 6], look: [30, 11] },
     { at: [42, 9], look: [42, 15] },
   ],
   M: [
@@ -107,22 +115,8 @@ const HOLDS: Record<'A' | 'B' | 'M', Hold[]> = {
   ],
 };
 
-/** Por onde a defesa volta pra retomar, e onde o ataque espera depois de armar. */
+/** Por onde a defesa volta pra retomar. */
 const RETOMADA: Record<SiteName, Cell> = { A: [14, 3], B: [33, 5] };
-const POS_PLANT: Record<SiteName, Hold[]> = {
-  A: [
-    { at: [3, 6], look: [14, 3] },
-    { at: [9, 8], look: [12, 12] },
-    { at: [2, 4], look: [14, 3] },
-    { at: [5, 10], look: [6, 6] },
-  ],
-  B: [
-    { at: [39, 10], look: [33, 5] },
-    { at: [35, 7], look: [30, 11] },
-    { at: [41, 6], look: [33, 5] },
-    { at: [37, 11], look: [38, 8] },
-  ],
-};
 
 /** Granadas da execucao: fumaca na rota de rotacao, flash por cima da area. */
 const UTIL_ATAQUE: Record<SiteName, { smoke: Cell[]; flash: Cell; he: Cell }> = {
@@ -221,6 +215,8 @@ export class Competitive implements BotWorld {
   private bombNoiseTimer = 0;
   /** Onde os atacantes guardam a carga armada (ver `postosDeGuarda`). */
   private postos: THREE.Vector3[] = [];
+  /** Pra onde cada posto olha (`olharDoPosto`), na mesma ordem de `postos`. */
+  private postosOlhar: THREE.Vector3[] = [];
 
   // ---- plano do time ----
   private atkSite: SiteName = 'A';
@@ -1186,21 +1182,29 @@ export class Competitive implements BotWorld {
     // O lobo solitario nunca e' o portador: a carga tem que ir com o time.
     const semCarga = atkBots.filter((b) => !b.carrying);
     const lobo = this.atkStyle === 'default' && atkBots.length >= 3 ? semCarga[semCarga.length - 1] : undefined;
+    const rotas = atkBots.map((b, i) => {
+      if (b === lobo) return pick(ROTAS_DO_SITE[outroSite]);
+      return this.atkStyle === 'split' && i % 2 === 1 ? secundaria : principal;
+    });
+    // Cada um espera num lugar seu: com o mesmo ponto final pra todo mundo da
+    // rota, os cinco ficavam colados um no outro ate' 30 s, um bolo so'.
+    const espera = new Map<string, THREE.Vector3[]>();
+    for (const rota of new Set(rotas)) {
+      const R = ROTAS[rota]!;
+      const n = rotas.filter((x) => x === rota).length;
+      espera.set(rota, this.espalhar(this.cellPt(R.pts[R.pts.length - 1]!), n, this.cellPt(R.entry)));
+    }
     atkBots.forEach((b, i) => {
-      let rota = principal;
-      if (this.atkStyle === 'split' && i % 2 === 1) rota = secundaria;
-      if (b === lobo) {
-        // O lobo solitario: vai fazer barulho do outro lado.
-        rota = pick(ROTAS_DO_SITE[outroSite]);
-        b.role = 'lurk';
-      } else {
-        b.role = 'stage';
-      }
+      const rota = rotas[i]!;
+      // O lobo solitario: vai fazer barulho do outro lado.
+      b.role = b === lobo ? 'lurk' : 'stage';
       const R = ROTAS[rota]!;
       const pts = R.pts.map((c) => this.cellPt(c));
       if (this.atkStyle === 'rush') {
         pts.push(this.cellPt(R.entry), this.map.randomNear(this.map.sites[this.atkSite].center, 2));
         b.role = 'exec';
+      } else {
+        pts[pts.length - 1] = espera.get(rota)!.shift()!;
       }
       b.goTo(pts, false, this.cellPt(R.entry), this.time);
       b.plan = rota;
@@ -1235,8 +1239,41 @@ export class Competitive implements BotWorld {
       const R = ROTAS[ROTAS_DO_SITE[this.atkSite][0]!]!;
       b.role = 'stage';
       b.plan = ROTAS_DO_SITE[this.atkSite][0]!;
-      b.goTo(R.pts.map((c) => this.cellPt(c)), false, this.cellPt(R.entry), this.time);
+      const pts = R.pts.map((c) => this.cellPt(c));
+      // Um lugar de espera que nao esteja ocupado por um aliado.
+      const livres = this.espalhar(pts[pts.length - 1]!, 5, this.cellPt(R.entry));
+      const livre = livres.find((p) => !this.bots.some((o) => o !== b && o.alive && o.team === 'atk' && o.position.distanceTo(p) < 1.5));
+      if (livre) pts[pts.length - 1] = livre;
+      b.goTo(pts, false, this.cellPt(R.entry), this.time);
     }
+  }
+
+  /**
+   * `n` lugares distintos perto de `centro`, pra um grupo esperar sem virar um
+   * bolo. Celula vizinha a 2 m basta pra separar; o que conta e' nao passar
+   * adiante do ponto de espera (mais perto da `frente`, a entrada da area, e'
+   * mais exposto) nem cair do outro lado de um muro.
+   */
+  private espalhar(centro: THREE.Vector3, n: number, frente: THREE.Vector3): THREE.Vector3[] {
+    const nav = this.map.nav;
+    const { c: c0, r: r0 } = nav.cellOf(centro.x, centro.z);
+    const dFrente = Math.hypot(centro.x - frente.x, centro.z - frente.z);
+    const de = _a.set(centro.x, 1.6, centro.z);
+    const ate = _b;
+    const cand: { p: THREE.Vector3; nota: number }[] = [];
+    for (let r = r0 - 2; r <= r0 + 2; r++) {
+      for (let c = c0 - 2; c <= c0 + 2; c++) {
+        if (!nav.walkable(c, r)) continue;
+        const p = nav.center(c, r);
+        if (!this.level.hasLineOfSight(de, ate.set(p.x, 1.6, p.z))) continue;
+        const adiante = dFrente - Math.hypot(p.x - frente.x, p.z - frente.z);
+        cand.push({ p, nota: Math.hypot(p.x - centro.x, p.z - centro.z) + Math.max(0, adiante) * 1.5 });
+      }
+    }
+    cand.sort((a, b) => a.nota - b.nota);
+    const out = cand.slice(0, n).map((k) => k.p);
+    while (out.length < n) out.push(centro.clone());
+    return out;
   }
 
   private teamBrain(): void {
@@ -1284,7 +1321,9 @@ export class Competitive implements BotWorld {
         const rota = ROTAS[b.plan] ?? ROTAS[ROTAS_DO_SITE[this.atkSite][0]!]!;
         const entrada = rota.site === this.atkSite ? this.cellPt(rota.entry) : this.cellPt(ROTAS[ROTAS_DO_SITE[this.atkSite][0]!]!.entry);
         const destino = this.map.randomNear(site.center, 3);
-        b.goTo([entrada, destino], false, site.center, this.time);
+        // Dentro da area, de olho em quem vem retomar — e nao no centro dela,
+        // que no B e' um contentor a um metro do nariz.
+        b.goTo([entrada, destino], false, this.cellPt(RETOMADA[this.atkSite]), this.time);
         b.role = 'exec';
         // Granadas da entrada.
         if (fumacas < util.smoke.length && b.grenades('smoke') > 0) {
@@ -1320,11 +1359,11 @@ export class Competitive implements BotWorld {
       // Lobo: fica no lugar ate' um tempo depois da execucao e volta pro time.
       if (b.role === 'lurk' && this.executed && this.liveElapsed > this.executeAt + 10) {
         b.role = 'exec';
-        b.goTo([this.map.randomNear(site.center, 3)], false, site.center, this.time);
+        b.goTo([this.map.randomNear(site.center, 3)], false, this.cellPt(RETOMADA[this.atkSite]), this.time);
       }
       // Chegou e nao ha' nada: anda pela area em vez de virar estatua.
       if (b.role === 'exec' && b.idle && !b.targetVisible && Math.random() < 0.08) {
-        b.goTo([this.map.randomNear(site.center, 3)], true, site.center, this.time);
+        b.goTo([this.map.randomNear(site.center, 3)], true, this.cellPt(RETOMADA[this.atkSite]), this.time);
       }
       // Granada de oportunidade: inimigo lembrado e escondido, perto.
       this.maybeNadeLastKnown(b);
@@ -1391,6 +1430,7 @@ export class Competitive implements BotWorld {
     const { c: bc, r: br } = nav.cellOf(this.bombPos.x, this.bombPos.z);
     const cand: { p: THREE.Vector3; nota: number }[] = [];
     const olho = new THREE.Vector3();
+    const lado = new THREE.Vector3();
     for (let r = br - 9; r <= br + 9; r++) {
       for (let c = bc - 9; c <= bc + 9; c++) {
         if (!nav.walkable(c, r)) continue;
@@ -1399,6 +1439,12 @@ export class Competitive implements BotWorld {
         if (d < 5 || d > 18) continue;
         olho.set(p.x, 1.6, p.z);
         if (!this.level.hasLineOfSight(olho, alvo)) continue;
+        // Visada raspando a quina nao serve: com o balanco do olhar, o bot
+        // passava metade do tempo encarando a aresta da parede. Exige folga
+        // dos dois lados.
+        const px = -(alvo.z - p.z) / d * 0.4, pz = (alvo.x - p.x) / d * 0.4;
+        if (!this.level.hasLineOfSight(lado.set(p.x + px, 1.6, p.z + pz), alvo)) continue;
+        if (!this.level.hasLineOfSight(lado.set(p.x - px, 1.6, p.z - pz), alvo)) continue;
         let cobertura = 0;
         if (!nav.walkable(c + 1, r)) cobertura++;
         if (!nav.walkable(c - 1, r)) cobertura++;
@@ -1420,15 +1466,51 @@ export class Competitive implements BotWorld {
 
   /** Manda o atacante pro posto livre mais perto, olhando pra carga. */
   private guardarCarga(b: Bot): void {
-    let melhor: THREE.Vector3 | null = null;
+    let melhor = -1;
     let md = Infinity;
-    for (const p of this.postos) {
+    this.postos.forEach((p, i) => {
       const d = p.distanceTo(b.position);
-      if (d < md) { md = d; melhor = p; }
-    }
+      if (d < md) { md = d; melhor = i; }
+    });
     b.role = 'post';
     b.task = 'none';
-    b.goTo([melhor ?? this.map.randomNear(this.bombPos, 4)], false, this.bombPos, this.time);
+    if (melhor < 0) b.goTo([this.map.randomNear(this.bombPos, 4)], false, this.bombPos, this.time);
+    else b.goTo([this.postos[melhor]!], false, this.postosOlhar[melhor]!, this.time);
+  }
+
+  /**
+   * Pra onde um posto pos-plant olha. Olhando so' a carga, a retomada entrava
+   * pelo lado, fora do campo de visao: num 3 contra 2 medido, o defensor via
+   * primeiro 75 vezes contra 30. A direcao escolhida e' a que poe mais coisa a
+   * menos de 55 graus do centro do olhar — a carga e o ponto onde cada entrada
+   * da area aparece pra quem esta' no posto. Ouvir o desarme continua virando
+   * o bot pra carga (`postPlantBrain`).
+   */
+  private olharDoPosto(p: THREE.Vector3, site: SiteName): THREE.Vector3 {
+    const olho = new THREE.Vector3(p.x, 1.66, p.z);
+    const alvos: { x: number; z: number; peso: number }[] = [{ x: this.bombPos.x, z: this.bombPos.z, peso: 1.5 }];
+    const entradas: [Cell, number][] = [[RETOMADA[site], 2]];
+    for (const R of Object.values(ROTAS)) if (R.site === site) entradas.push([R.entry, 1]);
+    const ap = new THREE.Vector3();
+    for (const [cel, peso] of entradas) {
+      if (pontoDeAparicao(this, this.cellPt(cel), olho, ap)) alvos.push({ x: ap.x, z: ap.z, peso });
+    }
+    const meia = 55 * Math.PI / 180;
+    const paraCarga = Math.atan2(this.bombPos.x - p.x, this.bombPos.z - p.z);
+    let melhor = paraCarga, nota = -Infinity;
+    for (let i = 0; i < 36; i++) {
+      const a = i * Math.PI / 18;
+      let n = 0;
+      for (const t of alvos) if (Math.abs(angleDiff(a, Math.atan2(t.x - p.x, t.z - p.z))) <= meia) n += t.peso;
+      n -= Math.abs(angleDiff(a, paraCarga)) * 0.01; // desempate: o mais perto da carga
+      if (n > nota) { nota = n; melhor = a; }
+    }
+    // Um ponto nessa direcao que se enxergue, pro olhar ter onde pousar.
+    for (const d of [10, 7, 5, 3]) {
+      const q = new THREE.Vector3(p.x + Math.sin(melhor) * d, 0, p.z + Math.cos(melhor) * d);
+      if (this.level.hasLineOfSight(olho, _b.set(q.x, 1.5, q.z))) return q;
+    }
+    return this.bombPos.clone();
   }
 
   private planPostPlant(): void {
@@ -1436,11 +1518,13 @@ export class Competitive implements BotWorld {
     const site = this.bombSite;
     const atk = this.bots.filter((b) => b.team === 'atk' && b.alive);
     this.postos = this.postosDeGuarda(Math.max(atk.length, 3));
+    this.postosOlhar = this.postos.map((p) => this.olharDoPosto(p, site));
     atk.forEach((b, i) => {
-      const at = this.postos[i] ?? this.cellPt(POS_PLANT[site][i % POS_PLANT[site].length]!.at);
+      // Faltando posto (area apertada), um lugar livre perto da carga.
+      const at = this.postos[i] ?? this.map.randomNear(this.bombPos, 3);
       b.role = 'post';
       b.task = 'none';
-      b.goTo([at], false, this.bombPos, this.time);
+      b.goTo([at], false, this.postosOlhar[i] ?? this.bombPos, this.time);
     });
     const def = this.bots.filter((b) => b.team === 'def' && b.alive);
     def.forEach((b) => {
