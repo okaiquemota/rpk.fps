@@ -49,57 +49,57 @@ export interface Upgrade {
 
 export const UPGRADES: Upgrade[] = [
   {
-    id: 'damage', name: 'MUNICAO PESADA', maxStacks: 5,
+    id: 'damage', name: 'Municao pesada', maxStacks: 5,
     description: '+18% de dano com todas as armas',
     apply: (s) => { s.damageMult *= 1.18; },
   },
   {
-    id: 'firerate', name: 'GATILHO LEVE', maxStacks: 4,
+    id: 'firerate', name: 'Gatilho leve', maxStacks: 4,
     description: '+15% de cadencia de tiro',
     apply: (s) => { s.fireRateMult *= 1.15; },
   },
   {
-    id: 'reload', name: 'MAOS RAPIDAS', maxStacks: 3,
+    id: 'reload', name: 'Maos rapidas', maxStacks: 3,
     description: 'Recarga 25% mais rapida',
     apply: (s) => { s.reloadMult *= 0.75; },
   },
   {
-    id: 'mag', name: 'PENTE ESTENDIDO', maxStacks: 3,
+    id: 'mag', name: 'Pente estendido', maxStacks: 3,
     description: '+40% de balas no carregador',
     apply: (s) => { s.magSizeMult *= 1.4; },
   },
   {
-    id: 'accuracy', name: 'CANO RAIADO', maxStacks: 3,
+    id: 'accuracy', name: 'Cano raiado', maxStacks: 3,
     description: '25% menos dispersao',
     apply: (s) => { s.spreadMult *= 0.75; },
   },
   {
-    id: 'speed', name: 'BOTAS LEVES', maxStacks: 3,
+    id: 'speed', name: 'Botas leves', maxStacks: 3,
     description: '+12% de velocidade de movimento',
     apply: (s) => { s.moveSpeedMult *= 1.12; },
   },
   {
-    id: 'health', name: 'COLETE REFORCADO', maxStacks: 4,
+    id: 'health', name: 'Colete reforcado', maxStacks: 4,
     description: '+30 de vida maxima, e cura na hora',
     apply: (s) => { s.maxHealthBonus += 30; },
   },
   {
-    id: 'lifesteal', name: 'ADRENALINA', maxStacks: 4,
+    id: 'lifesteal', name: 'Adrenalina', maxStacks: 4,
     description: '+6 de vida a cada abate',
     apply: (s) => { s.lifestealPerKill += 6; },
   },
   {
-    id: 'armor', name: 'PLACAS BALISTICAS', maxStacks: 3,
+    id: 'armor', name: 'Placas balisticas', maxStacks: 3,
     description: '+35 de colete no comeco de cada onda',
     apply: (s) => { s.armorPerWave += 35; },
   },
   {
-    id: 'headshot', name: 'MIRA CIRURGICA', maxStacks: 3,
+    id: 'headshot', name: 'Mira cirurgica', maxStacks: 3,
     description: '+35% de dano em acerto na cabeca',
     apply: (s) => { s.headshotMult *= 1.35; },
   },
   {
-    id: 'scavenger', name: 'CATADOR', maxStacks: 3,
+    id: 'scavenger', name: 'Catador', maxStacks: 3,
     description: 'Cada abate devolve 15% do carregador',
     apply: (s) => { s.ammoOnKill += 0.15; },
   },

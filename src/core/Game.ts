@@ -8,6 +8,7 @@ import { setMaxAnisotropy } from '../world/textures';
 import { PickupManager, type PickupKind } from '../world/Pickups';
 import { Player } from '../player/Player';
 import { ViewModel } from '../weapons/ViewModel';
+import { descartarArmasDeFora, prepararArmasDeFora } from '../weapons/armasDeFora';
 import { CombatSystem } from '../weapons/Combat';
 import { GRENADE_ORDER, WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs';
 import type { WeaponModel } from '../weapons/WeaponModels';
@@ -23,7 +24,9 @@ import { PerfMeter } from '../ui/PerfMeter';
 import { createRenderer } from './gpu';
 import { Minimap } from '../ui/Minimap';
 import { Compass } from '../ui/Compass';
-import { Screens, type Settings } from '../ui/Screens';
+import { Screens, type FimDePartida, type Settings } from '../ui/Screens';
+import { XP, type GanhoDeXp } from '../ui/Perfil';
+import type { Slot } from '../ui/HUD';
 import { rollUpgrades, UPGRADES, type Upgrade } from '../player/Stats';
 import { ShootingRange } from '../modes/ShootingRange';
 import { GrenadeSystem } from '../comp/Grenades';
@@ -32,6 +35,7 @@ import { disposeBotGeometries } from '../comp/Bot';
 import { disposeBotBodies } from '../comp/BotBodies';
 import { CompHUD } from '../ui/CompHUD';
 import type { Weapon } from '../weapons/Weapon';
+import { Vitrine } from './Vitrine';
 
 type GameState = 'menu' | 'playing' | 'paused' | 'dead' | 'upgrading';
 
@@ -67,9 +71,9 @@ const THROW_RELEASE = 0.16;
 const MUZZLE_WORLD_DISTANCE = 0.85;
 /** Uma linha explicando cada tempero de onda, na hora que ele aparece. */
 const MODIFIER_HINTS: Record<string, string> = {
-  HORDA: 'Muitos, rapidos e fracos — nao deixe cercar',
-  ELITE: 'Poucos e duros, mas valem bem mais pontos',
-  CERCO: 'Atiradores por toda parte — use as coberturas',
+  HORDA: 'Muitos, rapidos e fracos. Nao se deixe cercar.',
+  ELITE: 'Poucos e duros, mas valem bem mais pontos.',
+  CERCO: 'Atiradores por toda parte. Use as coberturas.',
 };
 
 
@@ -118,12 +122,14 @@ export class Game {
    * menos a coisa que esta' na frente dos olhos o tempo todo.
    */
   private armaKey!: THREE.DirectionalLight;
-  private compass = new Compass();
+  private compass = new Compass(this.hud.bussolaSlot);
   private perf = new PerfMeter(document.getElementById('perf')!);
   private screens = new Screens();
   private grenades: GrenadeSystem;
   private compHud = new CompHUD();
   private comp: Competitive;
+  /** O cenario vivo atras do menu. */
+  private vitrine: Vitrine;
   /** Loja do competitivo aberta: o mouse fica solto DE PROPOSITO, sem pausar. */
   private pointerFree = false;
   /** Granada no meio do gesto: sai da mao quando o timer zera. */
@@ -131,7 +137,16 @@ export class Game {
   /** Depois de lancar: tempo ate' sacar a proxima arma. */
   private afterThrow = -1;
 
-  private state: GameState = 'menu';
+  private _state: GameState = 'menu';
+  private get state(): GameState { return this._state; }
+  private set state(s: GameState) {
+    this._state = s;
+    // Fora da partida o teclado e' da pagina: Tab anda pelos botoes, espaco
+    // aperta. Jogando, as mesmas teclas sao placar e pulo.
+    this.input.emJogo = s === 'playing' || s === 'dead';
+    // O cursor some so' enquanto se joga (o CSS le' esta classe).
+    document.body.classList.toggle('playing', s === 'playing' && !this.pointerFree);
+  }
   private mode: GameMode = 'waves';
   private range: ShootingRange;
   private lastTime = 0;
@@ -161,6 +176,8 @@ export class Game {
     renderer?: THREE.WebGLRenderer,
   ) {
     this.viewModel = new ViewModel(models);
+    // Antes de nascer o primeiro boneco: ele ja' pega a arma pronta.
+    prepararArmasDeFora(models);
     // ---------- renderer ----------
     // Vem pronto do `main.ts` quando existe: ele precisa nascer antes dos
     // modelos, pra que o carregador saiba que texturas comprimidas esta GPU
@@ -259,7 +276,7 @@ export class Game {
     this.range.group.visible = false;
     this.scene.add(this.range.group);
 
-    this.minimap = new Minimap(this.level);
+    this.minimap = new Minimap(this.level, this.hud.radarSlot);
 
     // ---------- competitivo ----------
     // A granada vive fora do competitivo (o campo de tiro tambem lanca), entao
@@ -289,6 +306,7 @@ export class Game {
       audio: this.audio,
       grenades: this.grenades,
       ui: this.compHud,
+      hud: this.hud,
       onMatchEnd: (won, us, them) => this.finishComp(won, us, them),
       setPointerFree: (free) => this.setPointerFree(free),
       showDamage: (point, damage, head, killed) => this.markers.showDamage(point, damage, head, killed),
@@ -296,6 +314,9 @@ export class Game {
     this.scene.add(this.comp.group);
     this.compHud.onBuy = (item) => {
       if (this.comp.buy(item)) this.compHud.refreshBuy(this.comp.buyState());
+    };
+    this.compHud.onBuyQuick = () => {
+      if (this.comp.comprarSugestao()) this.compHud.refreshBuy(this.comp.buyState());
     };
 
     // ---------- camera da arma ----------
@@ -345,14 +366,21 @@ export class Game {
       e.returnValue = '';
     });
 
-    this.screens.onPlay = () => this.startRun('waves');
-    this.screens.onPlayRange = () => this.startRun('range');
-    this.screens.onPlayFight = () => this.startRun('firefight');
-    this.screens.onPlayComp = () => this.startRun('comp');
+    this.vitrine = new Vitrine(this.level, this.range, this.comp);
+    this.scene.add(this.vitrine.group);
+    this.screens.onPlay = (modo) => this.startRun(modo);
+    this.screens.onModeFocus = (modo) => { if (this.state === 'menu') this.vitrine.mostrar(modo); };
+    this.screens.onQuit = () => this.voltarPraMenu();
+    this.screens.onClick = () => {
+      // Primeiro gesto da pessoa na pagina: e' quando o som pode nascer.
+      this.audio.init();
+      this.audio.resume();
+      this.audio.clique();
+    };
     this.screens.onResume = () => this.resume();
     this.screens.onRestart = () => this.startRun(this.mode);
     this.screens.onSettingsChange = (s) => this.applySettings(s);
-    this.screens.onFullscreen = () => { this.requestFullscreen(); this.resume(); };
+    this.screens.onFullscreen = () => this.toggleFullscreen();
     this.screens.onUpgradePicked = (u) => this.applyUpgrade(u);
     this.applySettings(this.screens.save.settings);
 
@@ -366,7 +394,7 @@ export class Game {
     // Som gravado, se houver: baixa agora, decodifica quando o contexto nascer.
     void this.audio.preloadShotSamples();
 
-    this.screens.hideLoading();
+    this.onResize();
     this.screens.showStart();
     this.lastTime = performance.now();
     requestAnimationFrame(this.loop);
@@ -468,10 +496,8 @@ export class Game {
    * fazer, que serve nos dois casos.
    */
   private announceFallback(): void {
-    this.hud.showToast(
-      'MOUSE SOLTO',
-      'Nao consegui capturar o cursor. Clique na tela ou tecle F para tela cheia e tentar de novo — enquanto isso, empurre o mouse na borda para girar',
-    );
+    this.hud.showToast('O navegador nao prendeu o mouse',
+      'Clique na tela, ou aperte F pra tela cheia. Ate\' la\', encoste o mouse na borda pra girar.');
   }
 
   private applySettings(s: Settings): void {
@@ -481,6 +507,8 @@ export class Game {
     this.player.camera.fov = s.fov;
     this.player.camera.updateProjectionMatrix();
     this.audio.volume = s.volume;
+    this.hud.setMira(s.mira);
+    this.markers.numeros = s.damageNumbers;
     this.resolution = s.resolution;
     this.applyResolution();
   }
@@ -501,6 +529,7 @@ export class Game {
     this.mode = mode;
     this.audio.init();
     this.audio.resume();
+    this.vitrine.sair();
 
     if (this.comp.active) this.comp.stopMatch();
     this.grenades.clear();
@@ -538,17 +567,15 @@ export class Game {
     if (mode === 'comp') {
       const t = this.level.tactical;
       this.minimap.rebuild(
-        (['A', 'B'] as const).map((n) => ({ x: t.sites[n].center.x, z: t.sites[n].center.z, text: n })),
+        (['A', 'B'] as const).map((n) => ({ x: t.sites[n].center.x, z: t.sites[n].center.z, area: n })),
         [t.sites.A, t.sites.B],
       );
     } else {
       this.minimap.rebuild();
     }
-    this.minimap.setLabel(
-      mode === 'range' ? 'CAMPO DE TIRO' : mode === 'firefight' ? 'CONFRONTO'
-        : mode === 'comp' ? 'ESTALEIRO' : 'ARENA',
-    );
-    this.hud.useCompSlots(mode === 'comp');
+    this.hud.setModo(mode);
+    // A cor do time tinge pecas do HUD; fora do competitivo nao ha' time.
+    if (mode !== 'comp') delete this.hud.root.dataset.time;
 
     if (mode === 'range') {
       // No campo de tiro voce chega com tudo na mao: o proposito e' comparar
@@ -572,12 +599,11 @@ export class Game {
 
     if (mode === 'comp') {
       this.comp.skillLevel = this.screens.save.settings.botLevel;
-      this.comp.startMatch();
+      this.comp.startMatch(this.screens.save.perfil.nome);
     }
 
     this.viewModel.setWeapon(this.player.currentWeaponId);
     this.state = 'playing';
-    document.body.classList.add('playing');
     this.screens.hideAll();
     this.hud.show();
     this.input.resetPointerIdle();
@@ -585,20 +611,44 @@ export class Game {
     this.requestFullscreen();
     this.input.requestLock(true);
     if (mode === 'range') {
-      this.hud.showToast('CAMPO DE TIRO', 'Todas as armas liberadas · municao infinita · L limpa a parede');
+      this.hud.showToast('Campo de tiro', 'Todas as armas, e a municao nao acaba.');
     } else if (mode === 'firefight') {
-      this.hud.showToast('CONFRONTO', `Eles atiram de volta · ${FIREFIGHT.killTarget} abates vence`);
+      this.hud.showToast('Confronto', `Eles atiram de volta. Vence quem fizer ${FIREFIGHT.killTarget} abates.`);
     } else if (mode === 'comp') {
       // O competitivo anuncia a rodada com o banner proprio.
     } else {
-      this.hud.showToast('SOBREVIVA', 'A primeira onda chega em instantes');
+      this.hud.showToast('Sobreviva', 'A primeira onda chega em instantes.');
     }
+  }
+
+  /** Encerra o que estiver em curso e devolve o menu, com o cenario do ultimo modo. */
+  private voltarPraMenu(): void {
+    this.encerrar();
+    this.audio.resume();
+    this.screens.showStart();
+  }
+
+  /** O que toda saida de partida precisa desfazer, seja pelo fim ou pela pausa. */
+  private encerrar(): void {
+    this.pointerFree = false;
+    this.pendingThrow = null;
+    this.state = 'menu';
+    this.input.releaseLock();
+    if (this.comp.active) this.comp.stopMatch();
+    this.enemies.reset();
+    this.projectiles.clear();
+    this.pickups.clear();
+    this.grenades.clear();
+    this.effects.clear();
+    this.markers.clear();
+    this.hud.reset();
+    this.hud.hide();
+    this.vitrine.mostrar(this.mode);
   }
 
   private pause(): void {
     if (this.state !== 'playing') return;
     this.state = 'paused';
-    document.body.classList.remove('playing');
     this.input.releaseLock();
     this.audio.suspend();
     this.screens.showPause();
@@ -607,7 +657,6 @@ export class Game {
   private resume(): void {
     if (this.state !== 'paused') return;
     this.state = 'playing';
-    document.body.classList.add('playing');
     this.screens.hideAll();
     this.audio.resume();
     this.input.resetPointerIdle();
@@ -618,7 +667,7 @@ export class Game {
     if (locked) {
       if (this.wasInFallback) {
         this.wasInFallback = false;
-        this.hud.showToast('MOUSE CAPTURADO', 'Mira normal de FPS');
+        this.hud.showToast('Mouse preso', 'Pode mirar sem medo da borda.');
       }
       return;
     }
@@ -632,13 +681,9 @@ export class Game {
   private setPointerFree(free: boolean): void {
     if (free === this.pointerFree) return;
     this.pointerFree = free;
-    if (free) {
-      document.body.classList.remove('playing');
-      this.input.releaseLock();
-    } else if (this.state === 'playing') {
-      document.body.classList.add('playing');
-      this.input.requestLock(true);
-    }
+    this.state = this._state;   // reavalia o cursor
+    if (free) this.input.releaseLock();
+    else if (this.state === 'playing') this.input.requestLock(true);
   }
 
   private onPlayerDeath(): void {
@@ -651,7 +696,6 @@ export class Game {
       return;
     }
     this.state = 'dead';
-    document.body.classList.remove('playing');
     this.deathTimer = 0;
     this.audio.playerDeath();
     this.effects.addShake(0.8);
@@ -683,65 +727,100 @@ export class Game {
       if (perto > maiorDistancia) { maiorDistancia = perto; melhor = ponto; }
     }
     this.player.position.set(melhor.x, 0.05, melhor.z);
-    this.hud.showToast('EM CAMPO', '');
+    this.hud.showToast('De volta', '');
   }
 
   private finishComp(won: boolean, us: number, them: number): void {
-    this.state = 'menu';
-    document.body.classList.remove('playing');
-    this.pointerFree = false;
-    this.input.releaseLock();
+    // Tudo que a tela final mostra sai daqui ANTES de desmontar a partida.
     const st = this.comp.playerStats;
-    this.comp.stopMatch();
-    this.hud.hide();
-    this.screens.showGameOver({
-      wave: st.deaths,
-      kills: st.kills,
-      score: st.assists,
-      shotsFired: this.shotsFired,
-      shotsHit: this.shotsHit,
-    }, [], {
-      titulo: `${won ? 'VITORIA' : 'DERROTA'} ${us} x ${them}`,
-      vitoria: won,
-      rotulo: 'MORTES',
-      semRecorde: 'ESTALEIRO · COMPETITIVO 5v5',
+    const placar = this.comp.placar();
+    const time = this.comp.playerTeam;
+    this.encerrar();
+
+    const p = this.screens.save.perfil;
+    p.partidas++;
+    if (won) p.vitorias++;
+    p.abates += st.kills;
+    p.mortes += st.deaths;
+    p.cabecas += st.cabecas;
+    p.destaques += st.mvps;
+
+    const xp: GanhoDeXp[] = [];
+    const conta = (n: number, cada: number, um: string, varios: string): void => {
+      if (n > 0) xp.push({ de: n === 1 ? `1 ${um}` : `${n} ${varios}`, valor: Math.round(n * cada) });
+    };
+    conta(st.kills, XP.abate, 'abate', 'abates');
+    conta(st.cabecas, XP.cabeca, 'tiro na cabeca', 'tiros na cabeca');
+    conta(st.assists, XP.assistencia, 'assistencia', 'assistencias');
+    conta(st.armou, XP.armar, 'carga armada', 'cargas armadas');
+    conta(st.desarmou, XP.desarmar, 'carga desarmada', 'cargas desarmadas');
+    conta(st.mvps, XP.destaque, 'vez destaque', 'vezes destaque');
+    conta(us, XP.rodada, 'rodada vencida', 'rodadas vencidas');
+    if (won) xp.push({ de: 'Vitoria', valor: XP.vitoria });
+
+    this.screens.showEnd({
+      titulo: won ? 'Vitoria' : 'Derrota',
+      sub: won ? `${us} a ${them} pro seu time.` : `${them} a ${us} pro outro lado.`,
+      vitoria: won, time, placar, xp,
     });
-    // O painel final reaproveita o da sobrevivencia: "pontos" la' sao as
-    // assistencias aqui. Troca so' o rotulo.
-    const rotuloPontos = document.querySelector('#go-score + span');
-    if (rotuloPontos) rotuloPontos.textContent = 'ASSIST.';
   }
 
   private finishRun(): void {
-    const rotuloPontos = document.querySelector('#go-score + span');
-    if (rotuloPontos) rotuloPontos.textContent = 'PONTOS';
-    this.hud.hide();
-    const taken = [...this.player.upgradesTaken.entries()]
+    const fim = this.mode === 'firefight' ? this.fimDoConfronto() : this.fimDaSobrevivencia();
+    this.screens.save.perfil.abates += this.kills;
+    this.encerrar();
+    this.screens.showEnd(fim);
+  }
+
+  private get precisao(): string {
+    return this.shotsFired > 0 ? `${Math.round((this.shotsHit / this.shotsFired) * 100)}%` : '0%';
+  }
+
+  private fimDaSobrevivencia(): FimDePartida {
+    const onda = Math.max(1, this.enemies.waveIndex);
+    const save = this.screens.save;
+    const recorde = onda > save.bestWave || (onda === save.bestWave && this.score > save.bestScore);
+    const antes = save.bestWave;
+    if (recorde) { save.bestWave = onda; save.bestScore = this.score; }
+    const melhorias = [...this.player.upgradesTaken.entries()]
       .map(([id, count]) => ({ name: UPGRADES.find((u) => u.id === id)?.name ?? id, count }))
-      .sort((a, b) => b.count - a.count);
+      .sort((x, y) => y.count - x.count);
+    return {
+      titulo: `Voce caiu na onda ${onda}`,
+      sub: recorde ? 'Novo recorde seu.' : `Seu recorde e' a onda ${antes}.`,
+      vitoria: recorde,
+      numeros: [
+        ['pontos', this.score.toLocaleString('pt-BR')], ['abates', String(this.kills)],
+        ['de precisao', this.precisao], [onda === 2 ? 'onda vencida' : 'ondas vencidas', String(onda - 1)],
+      ],
+      melhorias,
+      xp: [{ de: 'Pontos da partida', valor: Math.round(this.score * XP.porPonto) }].filter((x) => x.valor > 0),
+    };
+  }
 
-    // No confronto a partida acaba de tres jeitos, e so' um deles e' morrer.
-    // Sem isto, bater o alvo de abates anunciava "VOCE MORREU" pra quem tinha
-    // acabado de vencer — e o painel mostrava "ONDAS 1", que ali nao quer dizer
-    // nada. No lugar da onda vao os tombos, que e' o outro lado do placar.
-    const fim = this.mode === 'firefight'
-      ? {
-        titulo: this.kills >= FIREFIGHT.killTarget ? 'RODADA VENCIDA'
-          : this.kills > this.enemyScore ? 'TEMPO ESGOTADO — VOCE VENCEU'
-          : this.kills === this.enemyScore ? 'TEMPO ESGOTADO — EMPATE'
-          : 'TEMPO ESGOTADO — VOCE PERDEU',
-        vitoria: this.kills >= FIREFIGHT.killTarget || this.kills > this.enemyScore,
-        rotulo: 'TOMBOS',
-      }
-      : undefined;
-
-    this.screens.showGameOver({
-      wave: this.mode === 'firefight' ? this.enemyScore : Math.max(1, this.enemies.waveIndex),
-      kills: this.kills,
-      score: this.score,
-      shotsFired: this.shotsFired,
-      shotsHit: this.shotsHit,
-    }, taken, fim);
+  /**
+   * No confronto a partida acaba de tres jeitos, e so' um deles e' cair. Sem
+   * separar, bater o alvo de abates anunciava derrota pra quem tinha vencido.
+   */
+  private fimDoConfronto(): FimDePartida {
+    const alvo = this.kills >= FIREFIGHT.killTarget;
+    const saldo = this.kills - this.enemyScore;
+    const vitoria = alvo || saldo > 0;
+    const xp: GanhoDeXp[] = [];
+    if (this.kills > 0) xp.push({ de: this.kills === 1 ? '1 abate' : `${this.kills} abates`, valor: this.kills * XP.abateConfronto });
+    if (vitoria) xp.push({ de: 'Vitoria', valor: XP.vitoriaConfronto });
+    return {
+      titulo: vitoria ? 'Vitoria' : saldo === 0 ? 'Empate' : 'Derrota',
+      sub: alvo ? `Voce fez ${FIREFIGHT.killTarget} abates primeiro.`
+        : saldo > 0 ? 'O tempo acabou com voce na frente.'
+          : saldo === 0 ? 'O tempo acabou com tudo igual.' : 'O tempo acabou com eles na frente.',
+      vitoria,
+      numeros: [
+        ['abates', String(this.kills)], [this.enemyScore === 1 ? 'queda' : 'quedas', String(this.enemyScore)],
+        ['de precisao', this.precisao], ['pontos', this.score.toLocaleString('pt-BR')],
+      ],
+      xp,
+    };
   }
 
   // ==================================================================
@@ -754,7 +833,7 @@ export class Game {
 
     const mod = this.enemies.modifierLabel;
     this.hud.showToast(
-      mod ? `ONDA ${index} · ${mod}` : `ONDA ${index}`,
+      mod ? `Onda ${index}: ${mod.toLowerCase()}` : `Onda ${index}`,
       mod ? MODIFIER_HINTS[mod] ?? '' : this.waveSubtitle(index),
     );
 
@@ -770,9 +849,9 @@ export class Game {
 
   private waveSubtitle(index: number): string {
     const arma = WEAPON_ORDER.find((id) => WEAPON_DEFS[id].unlockWave === index);
-    if (arma) return `${WEAPON_DEFS[arma].name} apareceu na arena`;
-    if (index === 5) return 'Cuidado: brutamontes';
-    if (index % 5 === 0) return 'Brutamontes a caminho';
+    if (arma) return `${WEAPON_DEFS[arma].name} caiu perto do centro.`;
+    if (index === 5) return 'Cuidado com os brutamontes.';
+    if (index % 5 === 0) return 'Brutamontes a caminho.';
     return '';
   }
 
@@ -792,7 +871,7 @@ export class Game {
     this.audio.waveClear();
     const bonus = index * 100;
     this.score += bonus;
-    this.hud.showToast('ONDA LIMPA', `+${bonus} pontos`);
+    this.hud.showToast('Onda limpa', `${bonus} pontos de bonus`);
     // Agenda em vez de abrir: ver WAVES.upgradeDelay.
     this.upgradeTimer = WAVES.upgradeDelay;
     this.upgradeWave = index;
@@ -813,7 +892,6 @@ export class Game {
     if (options.length === 0) return; // tudo no maximo: segue o jogo
 
     this.state = 'upgrading';
-    document.body.classList.remove('playing');
     this.input.releaseLock();
     this.screens.showUpgrades(wave, options, this.player.upgradesTaken);
   }
@@ -824,7 +902,6 @@ export class Game {
     this.hud.showToast(upgrade.name, upgrade.description);
 
     this.state = 'playing';
-    document.body.classList.add('playing');
     this.screens.hideAll();
     this.input.resetPointerIdle();
     this.input.requestLock(true);
@@ -854,7 +931,7 @@ export class Game {
       case 'health': {
         const healed = this.player.heal(30);
         this.audio.pickup('health');
-        if (healed > 0) this.hud.showToast('', `+${Math.round(healed)} VIDA`);
+        if (healed > 0) this.hud.showToast('', `${Math.round(healed)} de vida`);
         break;
       }
       case 'armor':
@@ -877,7 +954,7 @@ export class Game {
         if (!w.unlocked) {
           w.unlocked = true;
           this.player.switchWeapon(id);
-          this.hud.showToast(WEAPON_DEFS[id].name, 'Nova arma adquirida');
+          this.hud.showToast(WEAPON_DEFS[id].name, 'Agora ela e\' sua.');
         } else {
           w.addAmmo(Math.round(w.def.reserveMax * 0.4));
         }
@@ -1055,9 +1132,16 @@ export class Game {
     }
     for (const enemy of report.kills) {
       this.enemies.killEnemy(enemy);
-      this.hud.addKillfeed(enemy.def.name, false, weapon.def.id);
-      this.hud.showKillBanner(enemy.def.name, false);
+      this.anunciarAbate(enemy.def.name, weapon.def.id, false);
     }
+  }
+
+  /** Abate fora do competitivo: feed, medalha e som. A sequencia e' a do combo. */
+  private anunciarAbate(vitima: string, arma: WeaponId, cabeca: boolean): void {
+    this.hud.feed({ quem: this.screens.save.perfil.nome, arma, cabeca, vitima, eu: true });
+    const sequencia = Math.max(1, this.combo - 1);
+    this.hud.showKill({ vitima, arma, cabeca, sequencia });
+    this.audio.abate(sequencia, cabeca);
   }
 
   private fireShot(): void {
@@ -1145,8 +1229,7 @@ export class Game {
 
     for (const enemy of report.kills) {
       this.enemies.killEnemy(enemy);
-      this.hud.addKillfeed(enemy.def.name, report.headshots > 0, weapon.def.id);
-      this.hud.showKillBanner(enemy.def.name, report.headshots > 0);
+      this.anunciarAbate(enemy.def.name, weapon.def.id, report.headshots > 0);
     }
   }
 
@@ -1172,6 +1255,8 @@ export class Game {
       }
     } else if (this.state === 'playing' || this.state === 'dead') {
       this.update(dt);
+    } else if (this.state === 'menu') {
+      this.vitrine.update(dt);
     }
     this.render();
     this.input.endFrame();
@@ -1213,11 +1298,15 @@ export class Game {
       }
 
       if (this.mode === 'comp') {
+        let digito = -1;
+        for (let i = 0; i <= 9; i++) if (this.input.wasPressed(`Digit${i}`)) digito = i;
         this.comp.update(dt, {
           use: this.input.isDown('KeyE'),
           buy: this.input.wasPressed('KeyB'),
           score: this.input.isDown('Tab'),
           click: this.input.wasMousePressed(0),
+          digito,
+          rapida: this.input.wasPressed('KeyR'),
         });
         // A partida pode ter acabado dentro do update.
         if (this.state !== 'playing') return;
@@ -1231,7 +1320,6 @@ export class Game {
       if (this.mode === 'firefight') {
         if (this.deathTimer > FIREFIGHT.respawnDelay) this.respawnIntoFight();
       } else if (this.deathTimer > 2.2) {
-        this.state = 'menu';
         this.finishRun();
         return;
       }
@@ -1255,7 +1343,6 @@ export class Game {
     if (this.mode === 'firefight' && this.state === 'playing') {
       this.roundTime = Math.max(0, this.roundTime - dt);
       if (this.kills >= FIREFIGHT.killTarget || this.roundTime <= 0) {
-        this.state = 'menu';
         this.finishRun();
         return;
       }
@@ -1268,7 +1355,7 @@ export class Game {
       if (this.input.wasPressed('KeyL')) {
         this.range.clearPattern();
         this.effects.clearDecals();
-        this.hud.showToast('', 'PAREDE LIMPA');
+        this.hud.showToast('', 'Parede limpa');
       }
     } else if (this.mode !== 'comp') {
       this.enemies.update(dt, player.position, player.alive);
@@ -1335,57 +1422,58 @@ export class Game {
     this.compHud.update(dt);
     // Assistindo um aliado, o painel mostra a vida e a arma DELE.
     const assistido = this.mode === 'comp' ? this.comp.playerSpectating : null;
+    const eq = this.mode === 'comp' ? this.comp.equipamento : null;
     if (assistido) {
       const w = assistido.weapon;
-      this.hud.setHealth(Math.max(0, assistido.health), assistido.armor, 100);
-      this.hud.setAmmo(w.ammoInMag, w.reserve, w.hasInfiniteReserve, `${assistido.name} · ${w.def.name}`,
-        false, w.magSize, w.def.id);
+      this.hud.setHealth(Math.max(0, assistido.health), assistido.armor, 100, eq?.helmet, eq?.kit, eq?.carga);
+      this.hud.setAmmo(w.ammoInMag, w.reserve, w.hasInfiniteReserve, w.def.name, false, w.magSize, w.def.id);
     } else {
-      this.hud.setHealth(player.health, player.armor, player.maxHealth);
+      this.hud.setHealth(player.health, player.armor, player.maxHealth, eq?.helmet, eq?.kit, eq?.carga);
       this.hud.setAmmo(
         weapon.ammoInMag, weapon.reserve, weapon.hasInfiniteReserve,
         weapon.def.name, weapon.canReload, weapon.magSize, weapon.def.id,
       );
     }
-    // So' o topo da tela muda entre os modos. Mira, giro de borda e slots de
-    // arma valem nos dois — e no campo de tiro a mira abrindo com o recuo e'
-    // justamente o que se quer observar.
+    // So' o topo da tela muda entre os modos (quem escolhe e' o CSS, por
+    // `data-modo`). Mira, giro de borda e lista de armas valem em todos.
     if (this.mode === 'firefight') {
-      // O placar BL x GR do HUD existia sem uso desde o comeco; e' aqui que ele
-      // serve: seus abates de um lado, os seus tombos do outro.
       const m = Math.floor(this.roundTime / 60);
       const seg = Math.floor(this.roundTime % 60);
       this.hud.setTeamScore(this.kills, this.enemyScore, `${m}:${String(seg).padStart(2, '0')}`);
-    } else {
-      this.hud.setTeamScore(null);
-    }
-    if (this.mode === 'range') {
+    } else if (this.mode === 'range') {
       this.hud.setRangeStats(this.range.stats);
-      this.hud.setWave(0, 0, 'TREINO');
-    } else {
-      this.hud.setRangeStats(null);
-      // No confronto quem ocupa o topo e' o placar; a linha de onda nao tem o
-      // que dizer, mas pontos e abates continuam valendo.
-      if (this.mode !== 'firefight' && this.mode !== 'comp') {
-        this.hud.setWave(
-          Math.max(1, this.enemies.waveIndex), this.enemies.remainingInWave,
-          this.enemies.modifierLabel,
-        );
-      }
-      this.hud.setScore(this.score, this.kills, this.combo);
+    } else if (this.mode === 'waves') {
+      this.hud.setWave(
+        Math.max(1, this.enemies.waveIndex), this.enemies.remainingInWave,
+        this.enemies.modifierLabel,
+      );
     }
+    if (this.mode === 'waves' || this.mode === 'firefight') this.hud.setScore(this.score, this.kills, this.combo);
 
     this.hud.setEdgeTurn(player.edgeTurnX, player.edgeTurnY);
     this.hud.setCrosshairSpread(
       weapon.currentSpread(player.spreadContext, TACTICAL.spread),
       player.adsAmount,
     );
+    this.hud.setWeaponSlots(this.armasNaMao(), player.currentWeaponId);
+  }
 
+  /**
+   * O que a lista do canto mostra, com a tecla de cada um. As teclas mudam com o
+   * modo: no competitivo sao por categoria (1 principal, 2 pistola, 3 faca, 4
+   * granadas); nos outros, cada arma tem o numero dela e as granadas ficam no G.
+   */
+  private armasNaMao(): Slot[] {
+    const comp = this.mode === 'comp';
+    const p = this.player;
     // `available`, nao `unlocked`: granada sem carga nao e' arma na mao.
-    const unlocked = new Set<WeaponId>(
-      WEAPON_ORDER.filter((id) => player.weapons.get(id)!.available),
-    );
-    this.hud.setWeaponSlots(unlocked, player.currentWeaponId);
+    const tem = WEAPON_ORDER.filter((id) => p.weapons.get(id)!.available);
+    const itens = tem.map((id): Slot => {
+      const def = WEAPON_DEFS[id];
+      if (def.kind === 'grenade') return { id, tecla: comp ? '4' : 'G', qtd: p.weapons.get(id)!.ammoInMag };
+      return { id, tecla: String(comp ? def.compSlot : def.slot) };
+    });
+    return itens.sort((a, b) => Number(a.qtd !== undefined) - Number(b.qtd !== undefined) || a.tecla.localeCompare(b.tecla));
   }
 
   private render(): void {
@@ -1395,6 +1483,10 @@ export class Game {
     this.perf.sample(this.lastFrameDt, this.renderer.info, alvo.x, alvo.y);
 
     this.renderer.clear();
+    if (this.state === 'menu') {
+      this.renderer.render(this.scene, this.vitrine.camera);
+      return;
+    }
     this.renderer.render(this.scene, this.player.camera);
 
     // O sol do mundo, levado pro espaco da camera: a cena da arma vive ali, com
@@ -1412,8 +1504,11 @@ export class Game {
 
   private onResize = (): void => {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // `applyResolution`, e nao o `devicePixelRatio` cru: entrar em tela cheia
+    // passa por aqui, e jogava fora a resolucao escolhida nos ajustes.
+    this.applyResolution();
     this.player.onResize();
+    this.vitrine.onResize();
     this.minimap.onResize();
     this.compass.onResize();
     this.viewCamera.aspect = window.innerWidth / window.innerHeight;
@@ -1431,6 +1526,7 @@ export class Game {
     this.range.dispose();
     this.grenades.dispose();
     disposeBotGeometries();
+    descartarArmasDeFora();
     disposeBotBodies();
     for (const e of this.warmupKeepAlive) e.dispose();
     disposeEnemyGeometries();

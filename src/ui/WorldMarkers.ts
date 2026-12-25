@@ -33,6 +33,8 @@ const _v = new THREE.Vector3();
  * nao dispara layout. O custo e' projetar alguns pontos por frame.
  */
 export class WorldMarkers {
+  /** Mostrar os numeros de dano? (ajuste do jogador; as barras seguem sempre) */
+  numeros = true;
   private root: HTMLElement;
   private numbers: DamageNumber[] = [];
   private bars: HealthBar[] = [];
@@ -66,6 +68,7 @@ export class WorldMarkers {
 
   /** Numero saltando do ponto do acerto. */
   showDamage(worldPos: THREE.Vector3, amount: number, headshot: boolean, killed: boolean): void {
+    if (!this.numeros) return;
     const n = this.numbers.find((x) => x.life <= 0);
     if (!n) return;
     n.position.copy(worldPos);

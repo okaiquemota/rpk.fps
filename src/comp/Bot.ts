@@ -6,6 +6,7 @@ import { moveCharacter } from '../world/Physics';
 import type { Level } from '../world/Level';
 import { Weapon, type SpreadContext } from '../weapons/Weapon';
 import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs';
+import { armaDeFora } from '../weapons/armasDeFora';
 import { BASE_STATS } from '../player/Stats';
 import type { Agent, Team } from './types';
 import { makeBotBody, type BotBody, type Empunhadura } from './BotBodies';
@@ -86,17 +87,9 @@ interface SharedBotGeo {
   body: Record<Team, THREE.BufferGeometry>;
   leg: Record<Team, THREE.BufferGeometry>;
   pack: THREE.BufferGeometry;
-  guns: Map<WeaponId, THREE.BufferGeometry>;
   mat: THREE.MeshStandardMaterial;
-  gunMat: THREE.MeshStandardMaterial;
 }
 let shared: SharedBotGeo | null = null;
-
-// Comprimento da arma na mao: o que importa e' a silhueta dizer "fuzil" ou
-// "pistola" de longe.
-const GUN_LENGTH: Partial<Record<WeaponId, number>> = {
-  rifle: 0.8, smg: 0.5, shotgun: 0.82, sniper: 1.05, pistol: 0.22, deagle: 0.27, knife: 0.26,
-};
 
 function sharedGeo(): SharedBotGeo {
   if (shared) return shared;
@@ -139,63 +132,35 @@ function sharedGeo(): SharedBotGeo {
   const pack = mergeGeometries(packParts, false)!;
   for (const g of packParts) g.dispose();
 
-  const guns = new Map<WeaponId, THREE.BufferGeometry>();
-  for (const id of WEAPON_ORDER) {
-    const len = gunLength(id);
-    const fino = id === 'knife' ? 0.025 : 0.07;
-    const alto = id === 'knife' ? 0.05 : WEAPON_DEFS[id].kind === 'grenade' ? 0.1 : 0.12;
-    guns.set(id, new THREE.BoxGeometry(fino, alto, len).translate(0, 0, -len / 2 + 0.06));
-  }
-
   shared = {
-    body, leg, pack, guns,
+    body, leg, pack,
     mat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.08 }),
-    gunMat: new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.45, metalness: 0.55 }),
   };
   return shared;
-}
-
-/** A arma solta no chao usa a mesma peca da mao do bot. */
-export function gunGeometry(id: WeaponId): THREE.BufferGeometry {
-  return sharedGeo().guns.get(id)!;
-}
-export function gunMaterial(): THREE.Material {
-  return sharedGeo().gunMat;
 }
 
 export function disposeBotGeometries(): void {
   if (!shared) return;
   for (const g of Object.values(shared.body)) g.dispose();
   for (const g of Object.values(shared.leg)) g.dispose();
-  for (const g of shared.guns.values()) g.dispose();
   shared.pack.dispose();
   shared.mat.dispose();
-  shared.gunMat.dispose();
   shared = null;
 }
 
-/** Comprimento da arma desenhada, em metros. */
-function gunLength(id: WeaponId): number {
-  return GUN_LENGTH[id] ?? 0.1;
-}
-
 /**
- * Onde a arma fica em relacao ao peito da pose (no espaco do bot: X direita,
- * Y cima, -Z frente), e onde as maos pegam nela (no espaco da arma, cujo zero
- * fica 6 cm a` frente da coronha). A mao esquerda vai a uma FRACAO do
- * comprimento: a telha de um fuzil fica mais longe que a de uma submetralhadora.
+ * Onde o PUNHO da arma fica em relacao ao peito da pose (no espaco do bot: X
+ * direita, Y cima, -Z frente). A mao direita vai ate' ele, e a esquerda ate' a
+ * telha da propria arma (ver `armasDeFora`).
  */
-const PEGADA: Record<Empunhadura, {
-  arma: [number, number, number];
-  punho: [number, number, number];
-  telha: [number, number, number];
-  telhaFracao: number;
-}> = {
-  longa: { arma: [0.11, 0.07, -0.02], punho: [0, -0.06, -0.13], telha: [0, -0.05, 0], telhaFracao: 0.42 },
-  curta: { arma: [0.05, 0.05, -0.36], punho: [0, -0.06, 0], telha: [-0.03, -0.06, 0.02], telhaFracao: 0 },
-  faca: { arma: [0.2, -0.3, -0.22], punho: [0, 0, 0.02], telha: [0, 0, 0], telhaFracao: 0 },
-  granada: { arma: [0.22, 0.25, 0.05], punho: [0, 0, 0], telha: [0, 0, 0], telhaFracao: 0 },
+const PEGADA: Record<Empunhadura, [number, number, number]> = {
+  longa: [0.11, 0.02, -0.17],
+  curta: [0.05, 0.02, -0.36],
+  faca: [0.2, -0.3, -0.24],
+  granada: [0.22, 0.25, 0.05],
 };
+/** Em descanso a arma longa cruza o corpo, com o cano pra baixo e pra esquerda. */
+const DESCANSO = { arma: [0.1, -0.2, -0.24], giro: [-0.5, 1.02] } as const;
 /** O centro da mochila da carga fica isto abaixo do peito (a geometria nasce em y=1.2). */
 const PACK_ALTURA = 1.32;
 
@@ -296,6 +261,8 @@ export function pontoDeAparicao(
 const _ap = new THREE.Vector3();
 
 export type BotTask = 'none' | 'plant' | 'defuse';
+/** Como o boneco fica no menu: de mira feita, com a arma baixa, ou agachado. */
+export type JeitoDePosar = 'mirando' | 'descanso' | 'agachado';
 
 export class Bot implements Agent {
   readonly group = new THREE.Group();
@@ -429,8 +396,9 @@ export class Bot implements Agent {
       atk.raiz.visible = team === 'atk';
       def.raiz.visible = team === 'def';
     }
-    this.gunMesh = new THREE.Mesh(g.guns.get('rifle')!, g.gunMat);
-    this.gunMesh.position.set(0.06, 1.27, -0.2);
+    const arma = armaDeFora('rifle');
+    this.gunMesh = new THREE.Mesh(arma.geo, arma.mat);
+    this.gunMesh.position.set(0.06, 1.21, -0.33);
     this.gunMesh.castShadow = true;
     this.group.add(this.gunMesh);
     this.packMesh = new THREE.Mesh(g.pack, g.mat);
@@ -538,9 +506,15 @@ export class Bot implements Agent {
     if (this.current === id || !this.weapons.get(id)!.available) return;
     this.weapon.cancelReload();
     this.current = id;
-    this.gunMesh.geometry = sharedGeo().guns.get(id)!;
+    this.vestirArma(id);
     this.drawTime = id === 'knife' ? 0.3 : 0.55;
     this.burstLeft = 0;
+  }
+
+  private vestirArma(id: WeaponId): void {
+    const arma = armaDeFora(id);
+    this.gunMesh.geometry = arma.geo;
+    this.gunMesh.material = arma.mat;
   }
 
   equipBest(): void {
@@ -578,6 +552,7 @@ export class Bot implements Agent {
     this.role = '';
     if (!this.weapons.get('knife')!.unlocked) this.weapons.get('knife')!.unlocked = true;
     this.current = 'knife';
+    this.vestirArma('knife');
     this.equipBest();
     this.drawTime = 0;
     this.syncBoxes();
@@ -1095,6 +1070,13 @@ export class Bot implements Agent {
     this.gunMesh.visible = this.weapon.def.kind !== 'grenade' || this.pendingThrow !== null;
   }
 
+  /** So' pro menu: anima parado onde esta', sem pensar, mirar nem colidir. */
+  posar(dt: number, jeito: JeitoDePosar, cabeca: number): void {
+    this.velocity.set(0, 0, 0);
+    this.crouchT = jeito === 'agachado' ? 1 : 0;
+    if (this.corpo) this.updateBody(dt, jeito === 'descanso', cabeca);
+  }
+
   die(): void {
     this.alive = false;
     this.deathT = 0;
@@ -1113,7 +1095,7 @@ export class Bot implements Agent {
    * pra balancar junto com o passo — e e' a mira, nao a clipe, que diz pra onde
    * ela aponta.
    */
-  private updateBody(dt: number): void {
+  private updateBody(dt: number, descanso = false, cabeca = 0): void {
     const corpo = this.corpo!;
     this.group.position.copy(this.position);
     this.group.rotation.set(0, this.yaw, 0);
@@ -1130,16 +1112,16 @@ export class Bot implements Agent {
       : def.kind === 'grenade' ? 'granada'
         : def.compSlot === 2 ? 'curta' : 'longa';
     const pitch = clamp(this.pitch, -0.9, 0.9);
-    corpo.animar(dt, { frente, lado, agachado: this.crouchT, pitch, empunhadura });
+    corpo.animar(dt, { frente, lado, agachado: this.crouchT, pitch, empunhadura, descanso, cabeca });
 
-    const pega = PEGADA[empunhadura];
+    const pega = descanso ? DESCANSO.arma : PEGADA[empunhadura];
     const peito = corpo.peito(_peito);
-    this.gunMesh.position.set(peito.x + pega.arma[0], peito.y + pega.arma[1], peito.z + pega.arma[2]);
-    this.gunMesh.rotation.set(empunhadura === 'faca' ? pitch * 0.3 - 0.5 : pitch, 0, 0);
+    this.gunMesh.position.set(peito.x + pega[0], peito.y + pega[1], peito.z + pega[2]);
+    if (descanso) this.gunMesh.rotation.set(DESCANSO.giro[0], DESCANSO.giro[1], 0, 'YXZ');
+    else this.gunMesh.rotation.set(empunhadura === 'faca' ? pitch * 0.3 - 0.5 : pitch, 0, 0, 'XYZ');
     this.gunMesh.visible = !this.povHidden && (def.kind !== 'grenade' || this.pendingThrow !== null);
-    const len = gunLength(this.current);
-    _telha.set(pega.telha[0], pega.telha[1], pega.telha[2] - len * pega.telhaFracao);
-    _punho.set(pega.punho[0], pega.punho[1], pega.punho[2]);
+    _telha.copy(armaDeFora(this.current).telha);
+    _punho.set(0, 0, 0);
     corpo.bracos({ frente, lado, agachado: this.crouchT, pitch, empunhadura, arma: this.gunMesh, punho: _punho, telha: _telha });
 
     this.packMesh.position.set(peito.x, peito.y - PACK_ALTURA, peito.z - 0.02);
@@ -1177,24 +1159,6 @@ export class Bot implements Agent {
 
   /** Ponto de onde o tracer sai: a ponta da arma desenhada. */
   muzzle(out: THREE.Vector3): THREE.Vector3 {
-    if (this.corpo) {
-      out.set(0, 0, 0.06 - gunLength(this.current));
-      return this.gunMesh.localToWorld(out);
-    }
-    const len = (sharedGeo().guns.get(this.current)!.boundingBox?.min.z ?? -0.7);
-    out.set(0.06, 1.27 * (1 - (1 - CROUCH_SCALE) * this.crouchT), -0.2 + len);
-    out.applyAxisAngle(UP, this.yaw);
-    return out.add(this.position);
+    return this.gunMesh.localToWorld(out.copy(armaDeFora(this.current).boca));
   }
-}
-
-/** Precisa existir no aquecimento: compila o material e sobe a geometria. */
-export function botWarmupMeshes(): THREE.Object3D {
-  const g = sharedGeo();
-  const grupo = new THREE.Group();
-  for (const [id, geo] of g.guns) {
-    geo.computeBoundingBox();
-    if (id === 'rifle') grupo.add(new THREE.Mesh(geo, g.gunMat));
-  }
-  return grupo;
 }

@@ -90,7 +90,7 @@ export interface ModelSpec {
 export const SPECS: Partial<Record<WeaponId, ModelSpec>> = {
   pistol: { url: pistolUrl, length: 0.26, offset: [-0.02, 0.01, 0.05], adsOffset: [0, 0, 0], yaw: -Math.PI / 2 },
   deagle: { url: deagleUrl, length: 0.3, offset: [-0.02, 0.01, 0.05], adsOffset: [0, 0, 0], yaw: Math.PI / 2 },
-  smg: { url: smgUrl, length: 0.44, offset: [-0.03, 0.02, 0.04], adsOffset: [0, 0, 0], yaw: -Math.PI / 2 },
+  smg: { url: smgUrl, length: 0.44, offset: [-0.03, 0.02, 0.04], adsOffset: [0, 0, 0], yaw: Math.PI / 2 },
   // Fuzil: modelo do wburton (ver CREDITS.md), com esqueleto e animacoes.
   //
   // Ja' vem com o cano no -Z, entao nao gira. Isso custou caro pra descobrir, e

@@ -34,6 +34,11 @@ export class Input {
   private buttonsPressed = new Set<number>();
 
   locked = false;
+  /**
+   * Ha' uma partida na tela? Fora dela Tab, espaco e setas pertencem a` pagina:
+   * e' com elas que se anda pelo menu sem mouse.
+   */
+  emJogo = false;
   /** Sem pointer lock AGORA: mira pelo movimento do mouse solto + setas. */
   fallback = false;
   private failedLockAttempts = 0;
@@ -82,13 +87,13 @@ export class Input {
     // strafe nenhum enquanto agachava. Fora da partida (menu, pausa) os
     // atalhos do navegador seguem valendo — Ctrl+R, Ctrl+T e companhia.
     if (e.ctrlKey && e.code !== 'ControlLeft' && e.code !== 'ControlRight') {
-      if (!this.active) return;
+      if (!this.active || !this.emJogo) return;
       // Ctrl+S (salvar), Ctrl+D (favorito), Ctrl+A (selecionar tudo)...
       // Ctrl+W o navegador nao deixa cancelar: quem segura esse e' o aviso de
       // saida (`beforeunload`) e o bloqueio de teclado da tela cheia, no Game.
       e.preventDefault();
     }
-    if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab') e.preventDefault();
+    if (this.emJogo && (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab')) e.preventDefault();
     this.keys.add(e.code);
     this.pressedThisFrame.add(e.code);
   };

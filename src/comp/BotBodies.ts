@@ -401,6 +401,10 @@ export interface PoseDoCorpo {
   /** Mira vertical, radianos (positivo olha pra cima). */
   pitch: number;
   empunhadura: Empunhadura;
+  /** Arma baixa, cruzada na frente do corpo: o tronco nao gira pra encaixar a coronha. */
+  descanso?: boolean;
+  /** Giro extra da cabeca, em radianos, pra quem olha em volta. */
+  cabeca?: number;
   /** A arma, ja' posicionada: os bracos vao ate' estes dois pontos dela. */
   arma: THREE.Object3D;
   /** Onde a mao direita e a esquerda pegam, no espaco da arma. */
@@ -649,7 +653,7 @@ export class BotBody {
     // Tronco: gira pra encaixar a arma e acompanha a mira em pitch.
     const direita = _direita.set(1, 0, 0).applyQuaternion(raizDoBot.getWorldQuaternion(_q2));
     const empunhando = pose.empunhadura === 'longa' || pose.empunhadura === 'curta';
-    const giro = pose.empunhadura === 'longa' ? GIRO_EMPUNHANDO : 0;
+    const giro = pose.empunhadura === 'longa' && !pose.descanso ? GIRO_EMPUNHANDO : 0;
     const inclina = AGACHA_TRONCO * ag;
     for (const [osso, f] of [[o.abdomen, 0.3], [o.torso, 0.35], [o.chest, 0.35]] as const) {
       if (giro !== 0) girarNoMundo(osso, _q.setFromAxisAngle(_eixoY, giro * f));
@@ -657,7 +661,8 @@ export class BotBody {
       if (pitch !== 0) girarNoMundo(osso, _q.setFromAxisAngle(direita, pitch));
     }
     // Cabeca olha pra frente mesmo com o tronco girado, e segue o resto da mira.
-    if (giro !== 0) girarNoMundo(o.neck, _q.setFromAxisAngle(_eixoY, -giro * 0.7));
+    const pescoco = (pose.cabeca ?? 0) - giro * 0.7;
+    if (pescoco !== 0) girarNoMundo(o.neck, _q.setFromAxisAngle(_eixoY, pescoco));
     girarNoMundo(o.head, _q.setFromAxisAngle(direita, pose.pitch * MIRA_CABECA + inclina * 0.5));
   }
 
