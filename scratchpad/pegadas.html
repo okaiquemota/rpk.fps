@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pegadas: onde a mao segura cada arma</title>
+<style>body{margin:0;background:#cfd6da;font:13px system-ui}canvas{display:block}</style>
+<canvas id="c"></canvas>
+<script type="module">
+// Mostra cada arma de lado (e de cima), na escala do viewmodel, com uma grade em
+// centimetros cuja origem e' o RIG. E' daqui que saem `punho` e `telha` da
+// tabela PEGADAS em src/weapons/pegadas.ts: a coordenada lida na grade e' o
+// numero que vai pra la'.
+import * as THREE from 'three';
+import { loadWeaponModels, SPECS } from '/src/weapons/WeaponModels.ts';
+import { PEGADAS } from '/src/weapons/pegadas.ts';
+
+const W = 1500, LINHA = 330;
+const ids = Object.keys(SPECS);
+const canvas = document.getElementById('c');
+const r = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+r.setSize(W, LINHA * ids.length);
+r.setClearColor(0xcfd6da);
+r.setScissorTest(true);
+const modelos = await loadWeaponModels();
+const over = document.createElement('canvas');
+over.width = W; over.height = LINHA * ids.length;
+over.style.cssText = 'position:absolute;left:0;top:0';
+document.body.append(over);
+const g = over.getContext('2d');
+
+ids.forEach((id, i) => {
+  const m = modelos.get(id);
+  if (!m) return;
+  const cena = new THREE.Scene();
+  cena.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 5), m.object);
+  const sol = new THREE.DirectionalLight(0xffffff, 6); sol.position.set(2, 3, 1); cena.add(sol);
+  m.animator?.update(0, 0, true);
+  m.object.updateMatrixWorld(true);
+  // Lado: camera em +X olhando pra -X. A direita da tela e' -Z (o cano).
+  const mostrar = (x0, larg, dir, up, rotulo) => {
+    const alt = SPECS[id].length < 0.35 ? 0.1 : 0.13;
+    const meia = larg / LINHA * alt;
+    const cam = new THREE.OrthographicCamera(-meia, meia, alt, -alt, 0.01, 10);
+    m.animator || 0;
+    const cx = new THREE.Box3().setFromObject(m.object).getCenter(new THREE.Vector3());
+    const alvo = new THREE.Vector3(0, cx.y, cx.z);
+    cam.up.set(...up);
+    cam.position.copy(alvo).addScaledVector(new THREE.Vector3(...dir), 2);
+    cam.lookAt(alvo);
+    cam.updateMatrixWorld(true);
+    const y = (ids.length - 1 - i) * LINHA;
+    r.setViewport(x0, y, larg, LINHA); r.setScissor(x0, y, larg, LINHA);
+    r.render(cena, cam);
+    const tela = (p) => { const v = p.clone().project(cam); return [x0 + (v.x * .5 + .5) * larg, i * LINHA + (-v.y * .5 + .5) * LINHA]; };
+    g.save(); g.beginPath(); g.rect(x0, i * LINHA, larg, LINHA); g.clip();
+    for (let k = -60; k <= 40; k++) {
+      const forte = k % 5 === 0;
+      g.strokeStyle = forte ? 'rgba(160,30,0,.45)' : 'rgba(0,0,0,.09)'; g.lineWidth = 1;
+      const v = k / 100;
+      let a = tela(new THREE.Vector3(0, -1, v)), b = tela(new THREE.Vector3(0, 1, v));
+      if (up[1] === 0) { a = tela(new THREE.Vector3(-1, 0, v)); b = tela(new THREE.Vector3(1, 0, v)); }
+      g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+      if (forte) { g.fillStyle = '#7a1a00'; g.fillText('z ' + k, a[0] + 2, i * LINHA + LINHA - 4); }
+      const h = up[1] === 0 ? [new THREE.Vector3(v, 0, -1), new THREE.Vector3(v, 0, 1)] : [new THREE.Vector3(0, v, -1), new THREE.Vector3(0, v, 1)];
+      a = tela(h[0]); b = tela(h[1]);
+      g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+      if (forte) { g.fillStyle = '#00406a'; g.fillText((up[1] === 0 ? 'x ' : 'y ') + k, x0 + 3, a[1] - 2); }
+    }
+    const pg = PEGADAS[id];
+    for (const [nome, cor] of [['punho', '#d1006c'], ['telha', '#0a58d0'], ['alca', '#0a8a2a'], ['massa', '#0a8a2a']]) {
+      const v = pg?.[nome]; if (!v) continue;
+      const [px, py] = tela(new THREE.Vector3(...v));
+      g.fillStyle = cor; g.beginPath(); g.arc(px, py, 5, 0, 7); g.fill(); g.fillText(nome, px + 7, py - 5);
+    }
+    g.fillStyle = '#000'; g.font = 'bold 14px system-ui'; g.fillText(id + ' ' + rotulo, x0 + 8, i * LINHA + 18); g.font = '11px system-ui';
+    g.restore();
+  };
+  mostrar(0, 980, [1, 0, 0], [0, 1, 0], 'lado direito');
+  mostrar(980, 520, [0, 1, 0], [-1, 0, 0], 'de cima');
+});
+window.__pronto = true;
+</script>

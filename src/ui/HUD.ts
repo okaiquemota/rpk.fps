@@ -1,244 +1,403 @@
 import { clamp } from '../core/math';
-import { PLAYER } from '../config';
-import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs';
+import type { Team } from '../comp/types';
+import { WEAPON_DEFS, type WeaponId } from '../weapons/WeaponDefs';
 import { weaponIcon } from './weaponIcons';
+import { ICONE } from './icones';
+import { MIRA_PADRAO, montarMira, vestirMira, type MiraConfig } from './mira';
+import { el, escrever, frase, pt } from './texto';
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`elemento #${id} nao existe no HTML`);
-  return el as T;
-};
+export type ModoDoHud = 'waves' | 'range' | 'firefight' | 'comp';
+
+/** Uma arma na lista do canto: a tecla dela e, se for granada, quantas. */
+export interface Slot { id: WeaponId; tecla: string; qtd?: number }
+
+export interface Abate {
+  vitima: string;
+  arma: WeaponId;
+  cabeca: boolean;
+  /** Quantos abates ja' sao nesta sequencia (rodada ou janela de combo). */
+  sequencia: number;
+}
+
+export interface LinhaDoFeed {
+  quem: string;
+  time?: Team | null;
+  arma: WeaponId;
+  cabeca: boolean;
+  vitima: string;
+  timeVitima?: Team | null;
+  /** O jogador esta' na linha: ela ganha destaque. */
+  eu?: boolean;
+}
+
+/** Nome da sequencia: do segundo abate em diante ela merece um. */
+const SEQUENCIA = ['', '', 'Dobradinha', 'Trinca', 'Quadra', 'Fez a limpa'];
 
 /**
  * HUD em DOM, nao em canvas. Muito mais simples de estilizar, e o custo e' zero
- * enquanto os valores nao mudam — por isso todo setter aqui compara antes de escrever.
+ * enquanto os valores nao mudam — por isso todo setter aqui compara antes de
+ * escrever: eles rodam todo quadro.
+ *
+ * A marcacao e' montada aqui, e nao no `index.html`: assim cada peca nasce junto
+ * de quem a atualiza, e o texto passa pelo `pt()` (ver `texto.ts`).
  */
 export class HUD {
-  private root = $('hud');
-  private crosshair = $('crosshair');
-  private hitmarker = $('hitmarker');
-  private healthValue = $('health-value');
-  private healthFill = $('health-fill');
-  private armorFill = $('armor-fill');
-  private armorValue = $('armor-value');
-  private ammoMag = $('ammo-mag');
-  private ammoReserve = $('ammo-reserve');
-  private weaponName = $('weapon-name');
-  private reloadHint = $('reload-hint');
-  private waveValue = $('wave-value');
-  private waveMod = $('wave-mod');
-  private weaponIconEl = $<HTMLImageElement>('weapon-icon');
-  private killBanner = $('kill-banner');
-  private scoreboard = $('scoreboard');
-  private waveLine = $('wave-line');
-  private scoreLeft = $('score-left');
-  private scoreRight = $('score-right');
-  private roundTimer = $('round-timer');
-  private scope = $('scope');
-  private rangePanel = $('range-panel');
-  private rpHits = $('rp-hits');
-  private rpHead = $('rp-head');
-  private rpShots = $('rp-shots');
-  private rpGroup = $('rp-group');
-  private scopeOn = false;
-  private enemiesValue = $('enemies-value');
-  private scoreValue = $('score-value');
-  private killsValue = $('kills-value');
-  private comboLabel = $('combo-label');
-  private comboValue = $('combo-value');
-  private damageVignette = $('damage-vignette');
-  private lowHpVignette = $('low-hp-vignette');
-  private toast = $('center-toast');
-  private killfeed = $('killfeed');
-  private wheel = $('weapon-wheel');
-  private edgeL = document.querySelector<HTMLElement>('.e-l')!;
-  private edgeR = document.querySelector<HTMLElement>('.e-r')!;
-  private edgeT = document.querySelector<HTMLElement>('.e-t')!;
-  private edgeB = document.querySelector<HTMLElement>('.e-b')!;
-  private hitDirs: { el: HTMLElement; life: number }[] = [];
+  readonly root = document.getElementById('hud')!;
 
-  private slots = new Map<WeaponId, HTMLElement>();
+  private crosshair = el('div');
+  private acerto = el('div', 'h-acerto');
+  private luneta = el('div', 'h-luneta hidden');
+  private direcoes: { el: HTMLElement; life: number }[] = [];
+  private bordas: HTMLElement[] = [];
+  private dano = el('div', 'h-dano');
+  private fraco = el('div', 'h-fraco');
+
+  /** Onde o radar e a bussola penduram o canvas deles. */
+  readonly radarSlot = el('div', 'h-radar');
+  readonly bussolaSlot = el('div');
+  private regiao = el('div', 'h-regiao');
+
+  private onda = el('b');
+  private restam = el('span');
+  private tempero = el('em');
+  private placarVoce = el('div', 'lado');
+  private placarEles = el('div', 'lado');
+  private relogio = el('b', 'h-num');
+  private pontos = el('b', 'h-num');
+  private abates = el('span');
+  private combo = el('em', 'h-num hidden');
+  private feedEl = el('div', 'h-feed');
+
+  private vida = el('div', 'h-vida');
+  private calado = el('div', 'calado');
+  private hp = el('div', 'hp h-num');
+  private colete = el('div', 'h-colete');
+  private coleteN = el('span', 'h-num');
+
+  private arma = el('div', 'h-arma');
+  private armaNome = el('div', 'nome');
+  private pente = el('span', 'pente-n h-num');
+  private reserva = el('span', 'reserva h-num');
+  private balas = el('div', 'balas');
+  private recarga = el('div', 'h-recarga hidden');
+  private slots = el('div', 'h-slots');
+
+  private abateEl = el('div', 'h-abate');
+  private medalha = el('div', 'medalha');
+  private seqEl = el('div', 'sequencia');
+  private abateQuem = el('div', 'quem');
+
+  private aviso = el('div', 'h-aviso hidden');
+  private treino = el('div', 'h-treino');
+  private treinoN: HTMLElement[] = [];
+
+  private mira: MiraConfig = MIRA_PADRAO;
+  private scopeOn = false;
+  private danoT = 0;
+  private abateT = 0;
   private last = {
-    health: -1, armor: -1, mag: -1, reserve: -999, weapon: '' as string,
-    wave: -1, enemies: -1, score: -1, kills: -1, combo: -1, reloadable: false, lowHp: false,
-    modifier: '' as string,
-    weaponId: '' as string,
+    hp: -1, colete: '', mag: -1, magSize: -1, reserva: '', nome: '', arma: '', recarga: false,
+    onda: -1, restam: -1, tempero: '', pontos: -1, abates: -1, combo: -1, slots: '', regiao: '',
+    spread: -1, opacidade: -1, treino: '',
   };
-  private damageTimer = 0;
-  private hitmarkerTimer = 0;
 
   constructor() {
-    // Setas de "levei dano daquele lado", giradas em torno da mira.
-    const dirRoot = document.getElementById('hit-dirs');
+    const r = this.root;
+    r.replaceChildren();
+    el('div', 'h-canto e', r);
+    el('div', 'h-canto d', r);
+
+    // ---- por cima da cena ----
+    r.append(this.dano, this.fraco, this.luneta);
+    for (let i = 0; i < 5; i++) el('i', '', this.luneta);
+    const borda = el('div', 'h-borda', r);
+    for (let i = 0; i < 4; i++) this.bordas.push(el('i', '', borda));
     for (let i = 0; i < 6; i++) {
-      const el = document.createElement('div');
-      el.className = 'hit-dir';
-      el.style.opacity = '0';
-      dirRoot?.appendChild(el);
-      this.hitDirs.push({ el, life: 0 });
+      const d = el('div', 'h-direcao', r);
+      // Um arco em volta da mira, com uma ponta dizendo o lado.
+      d.innerHTML = '<svg viewBox="-100 -100 200 200"><path fill="currentColor" d="M-27-84A88 88 0 0 1 27-84L22-73A76 76 0 0 0 5-76L0-68-5-76A76 76 0 0 0-22-73Z"/></svg>';
+      this.direcoes.push({ el: d, life: 0 });
     }
 
-    for (const id of WEAPON_ORDER) {
-      const el = document.createElement('div');
-      el.className = 'wslot locked';
-      el.textContent = `${WEAPON_DEFS[id].slot}  ${WEAPON_DEFS[id].name}`;
-      this.wheel.appendChild(el);
-      this.slots.set(id, el);
-    }
-  }
+    // ---- mira ----
+    this.crosshair.id = 'crosshair';
+    montarMira(this.crosshair);
+    vestirMira(this.crosshair, this.mira);
+    for (let i = 0; i < 4; i++) el('i', '', this.acerto);
+    r.append(this.crosshair, this.acerto);
 
-  /**
-   * No competitivo as teclas sao por CATEGORIA (1 primaria, 2 secundaria,
-   * 3 faca, 4 granadas), nao uma por arma: a lista mostra o numero certo.
-   */
-  useCompSlots(on: boolean): void {
-    for (const [id, el] of this.slots) {
-      const def = WEAPON_DEFS[id];
-      const tecla = on ? def.compSlot : def.slot;
-      el.textContent = `${tecla || ''}  ${def.name}`;
+    // ---- radar ----
+    r.append(this.radarSlot);
+    this.radarSlot.append(this.regiao);
+
+    // ---- topo ----
+    const topo = el('div', 'h-topo', r);
+    el('div', 'h-onda', topo).append(this.onda, this.restam, this.tempero);
+    const placar = el('div', 'placar', topo);
+    this.placarVoce.style.cssText = '--time:var(--cal);--time-tinta:var(--casco)';
+    this.placarEles.style.cssText = '--time:var(--zarcao);--time-tinta:#fff';
+    const meio = el('div', 'meio');
+    meio.append(this.relogio);
+    placar.append(this.placarVoce, meio, this.placarEles);
+    topo.append(this.bussolaSlot);
+
+    const pts = el('div', 'h-pontos', r);
+    pts.append(this.pontos, this.abates, el('br'), this.combo);
+    r.append(this.feedEl);
+
+    // ---- vida ----
+    el('div', 'agua rastro', this.calado);
+    el('div', 'agua', this.calado);
+    const valores = el('div', 'valores');
+    valores.append(this.colete, this.hp);
+    this.vida.append(this.calado, valores);
+
+    // ---- arma ----
+    const conta = el('div', 'conta');
+    conta.append(this.pente, this.reserva);
+    this.arma.append(this.armaNome, this.balas, conta);
+    this.recarga.innerHTML = `<kbd>R</kbd> ${pt('recarregar')}`;
+    r.append(this.vida, this.slots, this.arma, this.recarga);
+
+    // ---- abate e aviso ----
+    this.medalha.innerHTML = desenhoDaMedalha();
+    this.abateEl.append(this.medalha, this.seqEl, this.abateQuem);
+    r.append(this.abateEl, this.aviso);
+
+    // ---- campo de tiro ----
+    for (const nome of ['Alvos', 'Na cabeca', 'Tiros', 'Agrupamento']) {
+      const linha = el('div', '', this.treino);
+      el('span', '', linha, nome);
+      this.treinoN.push(el('b', 'h-num', linha, '0'));
     }
+    el('p', '', this.treino).innerHTML = '<kbd>L</kbd> limpa a parede';
+    r.append(this.treino);
+
+    const perf = el('div', 'hidden', r);
+    perf.id = 'perf';
   }
 
   show(): void { this.root.classList.remove('hidden'); }
   hide(): void { this.root.classList.add('hidden'); }
 
-  setHealth(health: number, armor: number, maxHealth: number): void {
-    const h = Math.ceil(health);
-    if (h !== this.last.health) {
-      this.last.health = h;
-      this.healthValue.textContent = String(h);
-      const pct = clamp(health / maxHealth, 0, 1) * 100;
-      this.healthFill.style.width = `${pct}%`;
-      const low = health <= maxHealth * 0.35 && health > 0;
-      this.healthFill.classList.toggle('low', low);
+  /** Cada modo mostra um conjunto de pecas (o CSS escolhe por `data-modo`). */
+  setModo(modo: ModoDoHud): void { this.root.dataset.modo = modo; }
 
-      if (low !== this.last.lowHp) {
-        this.last.lowHp = low;
-        this.lowHpVignette.style.opacity = low ? '1' : '0';
-      }
+  setMira(m: MiraConfig): void {
+    this.mira = m;
+    vestirMira(this.crosshair, m);
+    this.last.spread = -1;
+  }
+
+  // ------------------------------------------------------------------
+  // vida e colete
+  // ------------------------------------------------------------------
+
+  setHealth(health: number, armor: number, maxHealth: number, capacete = false, kit = false, carga = false): void {
+    const h = Math.ceil(health);
+    if (h !== this.last.hp) {
+      this.last.hp = h;
+      this.hp.textContent = String(h);
+      this.calado.style.setProperty('--nivel', String(clamp(health / maxHealth, 0, 1)));
+      const fraca = health <= maxHealth * 0.3;
+      this.vida.classList.toggle('fraca', fraca);
+      this.fraco.classList.toggle('on', fraca && health > 0);
     }
     const a = Math.ceil(armor);
-    if (a !== this.last.armor) {
-      this.last.armor = a;
-      this.armorFill.style.width = `${clamp(armor / PLAYER.maxArmor, 0, 1) * 100}%`;
-      this.armorValue.textContent = String(a);
+    const chave = `${a}|${capacete}|${kit}|${carga}`;
+    if (chave !== this.last.colete) {
+      this.last.colete = chave;
+      this.coleteN.textContent = String(a);
+      this.colete.innerHTML = capacete && a > 0 ? ICONE.capacete : ICONE.colete;
+      this.colete.append(this.coleteN);
+      if (kit) el('span', 'item-kit', this.colete).innerHTML = ICONE.kit;
+      if (carga) el('span', 'item-carga', this.colete).innerHTML = ICONE.carga;
+      // Sem colete o zero fica apagado, mas so' ele: o kit e a carga importam.
+      this.colete.classList.toggle('sem', a <= 0 && !kit && !carga);
+      this.coleteN.style.opacity = a <= 0 ? '0.45' : '';
     }
   }
+
+  // ------------------------------------------------------------------
+  // arma
+  // ------------------------------------------------------------------
 
   setAmmo(
     mag: number, reserve: number, infinite: boolean,
     weaponName: string, canReload: boolean, magSize: number, weaponId: WeaponId,
   ): void {
-    if (mag !== this.last.mag) {
-      this.last.mag = mag;
-      this.ammoMag.textContent = String(mag);
-      this.ammoMag.classList.toggle('empty', mag === 0);
+    const L = this.last;
+    const def = WEAPON_DEFS[weaponId];
+    if (weaponId !== L.arma) {
+      L.arma = weaponId;
+      this.arma.classList.toggle('sem-municao', def.kind !== 'gun');
     }
-    const r = infinite ? -1 : reserve;
-    if (r !== this.last.reserve) {
-      this.last.reserve = r;
-      this.ammoReserve.textContent = infinite ? '∞' : String(reserve);
+    if (weaponName !== L.nome) {
+      L.nome = weaponName;
+      escrever(this.armaNome, weaponName);
     }
-    if (weaponName !== this.last.weapon) {
-      this.last.weapon = weaponName;
-      this.weaponName.textContent = weaponName;
+    if (mag !== L.mag || magSize !== L.magSize) {
+      this.desenharBalas(mag, magSize);
+      L.mag = mag;
+      L.magSize = magSize;
+      this.pente.textContent = String(mag);
+      this.arma.classList.toggle('acabando', def.kind === 'gun' && mag <= Math.max(1, Math.floor(magSize * 0.25)));
     }
-    if (weaponId !== this.last.weaponId) {
-      this.last.weaponId = weaponId;
-      this.weaponIconEl.src = weaponIcon(weaponId);
+    const r = infinite ? '\u221e' : String(reserve);
+    if (r !== L.reserva) {
+      L.reserva = r;
+      this.reserva.textContent = r;
     }
-    const showHint = canReload && mag <= Math.max(1, Math.floor(magSize * 0.25));
-    if (showHint !== this.last.reloadable) {
-      this.last.reloadable = showHint;
-      this.reloadHint.classList.toggle('hidden', !showHint);
+    const dica = canReload && mag <= Math.max(1, Math.floor(magSize * 0.2));
+    if (dica !== L.recarga) {
+      L.recarga = dica;
+      this.recarga.classList.toggle('hidden', !dica);
     }
   }
 
-  /** `wave` 0 esconde o numero: o campo de tiro nao tem ondas. */
+  /** So' mexe nas balas que mudaram: numa automatica isto roda doze vezes por segundo. */
+  private desenharBalas(mag: number, magSize: number): void {
+    const b = this.balas;
+    if (magSize !== this.last.magSize) {
+      while (b.childElementCount < magSize) el('i', '', b);
+      while (b.childElementCount > magSize) b.lastElementChild!.remove();
+      b.classList.toggle('poucas', magSize <= 10);
+      this.last.mag = -1;
+    }
+    const antes = this.last.mag;
+    const de = antes < 0 ? 0 : Math.min(antes, mag);
+    const ate = antes < 0 ? magSize : Math.max(antes, mag);
+    // A bala gasta e' a da esquerda: o que resta fica junto do numero.
+    for (let i = de; i < ate && i < magSize; i++) b.children[magSize - 1 - i]!.classList.toggle('gasta', i >= mag);
+  }
+
+  setWeaponSlots(itens: Slot[], ativa: WeaponId): void {
+    const chave = itens.map((s) => `${s.id}${s.tecla}${s.qtd ?? ''}`).join() + ativa;
+    if (chave === this.last.slots) return;
+    this.last.slots = chave;
+    this.slots.replaceChildren();
+    // Granadas moram na mesma tecla: uma linha so', lado a lado.
+    const granadas = itens.filter((s) => s.qtd !== undefined);
+    for (const s of itens) {
+      if (s.qtd !== undefined) continue;
+      this.linhaDeSlot([s], ativa);
+    }
+    if (granadas.length > 0) this.linhaDeSlot(granadas, ativa);
+  }
+
+  private linhaDeSlot(itens: Slot[], ativa: WeaponId): void {
+    const linha = el('div', 'h-slot', this.slots);
+    if (itens.some((s) => s.id === ativa)) linha.classList.add('ativa');
+    if (itens.length > 1 || itens[0]!.qtd !== undefined) linha.classList.add('grupo');
+    for (const s of itens) {
+      const img = el('img', '', linha);
+      img.src = weaponIcon(s.id);
+      img.alt = '';
+      if (itens.length > 1 && s.id !== ativa) img.style.opacity = '0.6';
+      if ((s.qtd ?? 0) > 1) el('b', '', linha, String(s.qtd));
+    }
+    el('span', '', linha, itens[0]!.tecla);
+  }
+
+  // ------------------------------------------------------------------
+  // topo dos modos sem rodada
+  // ------------------------------------------------------------------
+
   setWave(wave: number, enemiesLeft: number, modifier: string): void {
-    this.waveLine.classList.toggle('label-only', wave <= 0);
-    if (wave !== this.last.wave) {
-      this.last.wave = wave;
-      this.waveValue.textContent = wave > 0 ? String(wave) : '';
+    const L = this.last;
+    if (wave !== L.onda) { L.onda = wave; this.onda.textContent = `Onda ${wave}`; }
+    if (enemiesLeft !== L.restam) {
+      L.restam = enemiesLeft;
+      escrever(this.restam, enemiesLeft === 0 ? 'Proxima a caminho'
+        : enemiesLeft === 1 ? '1 inimigo' : `${enemiesLeft} inimigos`);
     }
-    if (enemiesLeft !== this.last.enemies) {
-      this.last.enemies = enemiesLeft;
-      this.enemiesValue.textContent = String(enemiesLeft);
+    if (modifier !== L.tempero) {
+      L.tempero = modifier;
+      this.tempero.textContent = frase(modifier || ' ').trim();
+      this.tempero.classList.toggle('hidden', !modifier);
     }
-    if (modifier !== this.last.modifier) {
-      this.last.modifier = modifier;
-      this.waveMod.textContent = modifier;
-    }
+  }
+
+  setTeamScore(voce: number, eles: number, timer: string): void {
+    escrever(this.placarVoce, String(voce));
+    escrever(this.placarEles, String(eles));
+    escrever(this.relogio, timer);
   }
 
   setScore(score: number, kills: number, combo: number): void {
-    if (score !== this.last.score) {
-      this.last.score = score;
-      this.scoreValue.textContent = String(score);
-    }
-    if (kills !== this.last.kills) {
-      this.last.kills = kills;
-      this.killsValue.textContent = String(kills);
-    }
-    if (combo !== this.last.combo) {
-      this.last.combo = combo;
-      this.comboValue.textContent = String(combo);
-      this.comboLabel.classList.toggle('hidden', combo < 2);
+    const L = this.last;
+    if (score !== L.pontos) { L.pontos = score; this.pontos.textContent = score.toLocaleString('pt-BR'); }
+    if (kills !== L.abates) { L.abates = kills; this.abates.textContent = kills === 1 ? '1 abate' : `${kills} abates`; }
+    if (combo !== L.combo) {
+      L.combo = combo;
+      this.combo.textContent = `x${combo}`;
+      this.combo.classList.toggle('hidden', combo < 2);
     }
   }
 
-  setWeaponSlots(unlocked: Set<WeaponId>, active: WeaponId): void {
-    for (const [id, el] of this.slots) {
-      el.classList.toggle('locked', !unlocked.has(id));
-      el.classList.toggle('active', id === active);
-    }
+  setRegiao(nome: string): void {
+    if (nome === this.last.regiao) return;
+    this.last.regiao = nome;
+    this.regiao.textContent = nome ? frase(nome) : '';
   }
 
-  /**
-   * Painel do campo de tiro. `null` esconde — o modo de ondas nao usa.
-   * O agrupamento so' aparece com amostra suficiente pra significar algo.
-   */
+  /** O agrupamento so' aparece com amostra suficiente pra significar algo. */
   setRangeStats(s: {
-    acertos: number; headshots: number; tiros: number;
-    agrupamentoCm: number; amostras: number;
-  } | null): void {
-    this.rangePanel.classList.toggle('hidden', s === null);
-    if (!s) return;
-    this.rpHits.textContent = String(s.acertos);
-    this.rpHead.textContent = String(s.headshots);
-    this.rpShots.textContent = String(s.tiros);
-    this.rpGroup.textContent = s.amostras >= 3 ? `${s.agrupamentoCm} cm` : '--';
+    acertos: number; headshots: number; tiros: number; agrupamentoCm: number; amostras: number;
+  }): void {
+    const v = [s.acertos, s.headshots, s.tiros, s.amostras >= 3 ? `${s.agrupamentoCm} cm` : '\u2013'];
+    const chave = v.join();
+    if (chave === this.last.treino) return;
+    this.last.treino = chave;
+    v.forEach((x, i) => { this.treinoN[i]!.textContent = String(x); });
   }
+
+  // ------------------------------------------------------------------
+  // mira
+  // ------------------------------------------------------------------
 
   /** Liga a mira telescopica e esconde a mira comum. */
   setScope(on: boolean): void {
     if (on === this.scopeOn) return;
     this.scopeOn = on;
-    this.scope.classList.toggle('hidden', !on);
+    this.luneta.classList.toggle('hidden', !on);
     this.crosshair.style.display = on ? 'none' : '';
   }
 
   /** `spread` em radianos vira abertura da mira em pixels. */
   setCrosshairSpread(spread: number, ads: number): void {
-    const px = clamp(spread * 620, 2, 34);
-    this.crosshair.style.setProperty('--spread', `${px}px`);
-    this.crosshair.style.opacity = String(1 - ads * 0.75);
+    const px = this.mira.dinamica ? Math.round(clamp(spread * 620, 0, 34) * 2) / 2 : 0;
+    if (px !== this.last.spread) {
+      this.last.spread = px;
+      this.crosshair.style.setProperty('--spread', `${px}px`);
+    }
+    // Mirando, quem aponta e' o ferro da arma.
+    const op = Math.round((1 - ads) * 20) / 20;
+    if (op !== this.last.opacidade) {
+      this.last.opacidade = op;
+      this.crosshair.style.opacity = String(op);
+    }
   }
 
   showHitmarker(kill: boolean, headshot: boolean): void {
-    this.hitmarker.classList.remove('hit', 'kill');
-    void this.hitmarker.offsetWidth; // reinicia a animacao CSS
-    this.hitmarker.classList.add(kill || headshot ? 'kill' : 'hit');
-    this.hitmarkerTimer = 0.3;
+    this.acerto.className = 'h-acerto';
+    void this.acerto.offsetWidth; // reinicia a animacao CSS
+    this.acerto.className = `h-acerto on${kill ? ' abate' : headshot ? ' cabeca' : ''}`;
   }
 
   /** Acende a borda para a qual a camera esta' girando sozinha. */
   setEdgeTurn(x: number, y: number): void {
-    this.edgeL.style.opacity = x < 0 ? String(-x) : '0';
-    this.edgeR.style.opacity = x > 0 ? String(x) : '0';
-    this.edgeT.style.opacity = y < 0 ? String(-y) : '0';
-    this.edgeB.style.opacity = y > 0 ? String(y) : '0';
+    const v = [x < 0 ? -x : 0, x > 0 ? x : 0, y < 0 ? -y : 0, y > 0 ? y : 0];
+    v.forEach((o, i) => {
+      const s = String(Math.round(o * 20) / 20);
+      const b = this.bordas[i]!;
+      if (b.style.opacity !== s) b.style.opacity = s;
+    });
   }
+
+  // ------------------------------------------------------------------
+  // dano levado
+  // ------------------------------------------------------------------
 
   /**
    * Aponta de onde veio o dano.
@@ -246,112 +405,106 @@ export class HUD {
    */
   showHitDirection(angle: number): void {
     // Reaproveita a seta mais gasta quando todas estao em uso.
-    let slot = this.hitDirs.find((d) => d.life <= 0);
-    if (!slot) slot = this.hitDirs.reduce((a, b) => (a.life <= b.life ? a : b));
+    const slot = this.direcoes.find((d) => d.life <= 0)
+      ?? this.direcoes.reduce((a, b) => (a.life <= b.life ? a : b));
     slot.life = 1.5;
     slot.el.style.transform = `rotate(${angle}rad)`;
     slot.el.style.opacity = '1';
   }
 
   flashDamage(): void {
-    this.damageVignette.classList.add('on');
-    this.damageTimer = 0.09;
+    this.dano.classList.add('on');
+    this.danoT = 0.09;
   }
 
-  addKillfeed(victim: string, headshot: boolean, weapon: WeaponId): void {
-    const el = document.createElement('div');
-    el.className = headshot ? 'kf head' : 'kf';
+  // ------------------------------------------------------------------
+  // abates e avisos
+  // ------------------------------------------------------------------
 
-    const icon = document.createElement('img');
-    icon.src = weaponIcon(weapon);
-    icon.alt = '';
-    const name = document.createElement('span');
-    name.className = 'victim';
-    name.textContent = headshot ? `${victim} ☠` : victim;
-    el.append(icon, name);
-
-    this.killfeed.appendChild(el);
+  feed(l: LinhaDoFeed): void {
+    const linha = el('div', l.eu ? 'feed-linha eu' : 'feed-linha', this.feedEl);
+    const a = el('span', 'quem', linha, l.quem);
+    if (l.time) a.dataset.time = l.time;
+    const img = el('img', '', linha);
+    img.src = weaponIcon(l.arma);
+    img.alt = WEAPON_DEFS[l.arma].name;
+    if (l.cabeca) linha.insertAdjacentHTML('beforeend', ICONE.cabeca);
+    const v = el('span', 'quem', linha, l.vitima);
+    if (l.timeVitima) v.dataset.time = l.timeVitima;
     // O CSS ja' faz o fade; so' limpamos o no' depois.
-    setTimeout(() => el.remove(), 2700);
-    while (this.killfeed.childElementCount > 6) this.killfeed.firstElementChild?.remove();
+    setTimeout(() => linha.remove(), 6500);
+    while (this.feedEl.childElementCount > 6) this.feedEl.firstElementChild?.remove();
   }
 
-  /** Aviso central de abate, no estilo "voce eliminou X". */
-  showKillBanner(victim: string, headshot: boolean): void {
-    this.killBanner.replaceChildren();
-
-    const verb = document.createElement('span');
-    verb.className = 'verb';
-    verb.textContent = 'ELIMINOU';
-    const who = document.createElement('span');
-    who.className = 'who';
-    who.textContent = victim;
-    this.killBanner.append(verb, who);
-
-    if (headshot) {
-      const tag = document.createElement('span');
-      tag.className = 'tag';
-      tag.textContent = 'HEADSHOT';
-      this.killBanner.appendChild(tag);
-    }
-
-    this.killBanner.classList.remove('on');
-    void this.killBanner.offsetWidth; // reinicia a animacao
-    this.killBanner.classList.add('on');
-  }
-
-  /**
-   * Placar de equipes no topo. Passar `null` esconde o placar e mostra a linha
-   * da onda — os dois modos usam o mesmo espaco.
-   */
-  setTeamScore(left: number | null, right = 0, timer = ''): void {
-    const teamMode = left !== null;
-    this.scoreboard.classList.toggle('hidden', !teamMode);
-    this.waveLine.classList.toggle('hidden', teamMode);
-    if (!teamMode) return;
-    this.scoreLeft.textContent = String(left);
-    this.scoreRight.textContent = String(right);
-    this.roundTimer.textContent = timer;
+  /** Voce abateu alguem: a medalha acende mais um setor e diz o nome. */
+  showKill(a: Abate): void {
+    const n = Math.max(1, a.sequencia);
+    this.medalha.classList.toggle('cabeca', a.cabeca);
+    this.medalha.querySelectorAll('.setor').forEach((s, i) => s.classList.toggle('on', i < n));
+    this.medalha.querySelector('.icone')!.innerHTML = a.cabeca ? ICONE.cabeca : ICONE.caveira;
+    this.seqEl.textContent = n < 2 ? '' : SEQUENCIA[n] ?? `${n} seguidos`;
+    this.seqEl.classList.toggle('hidden', n < 2);
+    this.abateQuem.replaceChildren(pt('Voce eliminou '), el('b', '', null, a.vitima));
+    this.abateEl.classList.remove('on');
+    void this.abateEl.offsetWidth; // reinicia a animacao
+    this.abateEl.classList.add('on');
+    this.abateT = 2.3;
   }
 
   showToast(main: string, sub = ''): void {
-    this.toast.classList.remove('hidden');
-    this.toast.innerHTML = sub ? `${main}<span class="sub">${sub}</span>` : main;
-    void this.toast.offsetWidth;
-    this.toast.style.animation = 'none';
-    void this.toast.offsetWidth;
-    this.toast.style.animation = '';
+    this.aviso.replaceChildren();
+    if (main) el('b', '', this.aviso, main);
+    if (sub) el('span', '', this.aviso, sub);
+    this.aviso.classList.add('hidden');
+    void this.aviso.offsetWidth;
+    this.aviso.classList.remove('hidden');
   }
 
+  // ------------------------------------------------------------------
+
   update(dt: number): void {
-    for (const d of this.hitDirs) {
+    for (const d of this.direcoes) {
       if (d.life <= 0) continue;
       d.life -= dt;
       // Fica cheia um instante e some devagar: da' tempo de ler a direcao.
       d.el.style.opacity = String(clamp(d.life / 0.9, 0, 1));
-      if (d.life <= 0) d.el.style.opacity = '0';
     }
-
-    if (this.damageTimer > 0) {
-      this.damageTimer -= dt;
-      if (this.damageTimer <= 0) this.damageVignette.classList.remove('on');
+    if (this.danoT > 0) {
+      this.danoT -= dt;
+      if (this.danoT <= 0) this.dano.classList.remove('on');
     }
-    if (this.hitmarkerTimer > 0) this.hitmarkerTimer -= dt;
+    if (this.abateT > 0) {
+      this.abateT -= dt;
+      if (this.abateT <= 0) this.abateEl.classList.remove('on');
+    }
   }
 
   reset(): void {
-    this.last.health = this.last.armor = this.last.mag = -1;
-    this.last.reserve = -999;
-    this.last.wave = this.last.enemies = this.last.score = this.last.kills = this.last.combo = -1;
-    this.last.weapon = '';
-    this.last.modifier = '';
-    this.waveMod.textContent = '';
-    for (const d of this.hitDirs) { d.life = 0; d.el.style.opacity = '0'; }
+    const L = this.last;
+    L.hp = L.mag = L.magSize = L.onda = L.restam = L.pontos = L.abates = L.combo = -1;
+    L.colete = L.reserva = L.nome = L.arma = L.slots = L.regiao = L.treino = '';
+    L.tempero = '?';
+    L.recarga = false;
+    this.recarga.classList.add('hidden');
+    this.regiao.textContent = '';
+    for (const d of this.direcoes) { d.life = 0; d.el.style.opacity = '0'; }
     this.setScope(false);
-    this.killfeed.replaceChildren();
-    this.killBanner.classList.remove('on');
-    this.toast.classList.add('hidden');
-    this.damageVignette.classList.remove('on');
-    this.lowHpVignette.style.opacity = '0';
+    this.feedEl.replaceChildren();
+    this.abateEl.classList.remove('on');
+    this.aviso.classList.add('hidden');
+    this.dano.classList.remove('on');
+    this.fraco.classList.remove('on');
   }
+}
+
+/** Cinco setores em volta do disco, um por abate, cortados pela linha d'agua. */
+function desenhoDaMedalha(): string {
+  let setores = '';
+  for (let i = 0; i < 5; i++) {
+    const a0 = ((-90 + i * 72 + 5) * Math.PI) / 180;
+    const a1 = ((-90 + (i + 1) * 72 - 5) * Math.PI) / 180;
+    const p = (a: number): string => `${(50 + Math.cos(a) * 43).toFixed(1)} ${(50 + Math.sin(a) * 43).toFixed(1)}`;
+    setores += `<path class="setor" d="M${p(a0)}A43 43 0 0 1 ${p(a1)}"/>`;
+  }
+  return `<svg viewBox="0 0 100 100"><circle class="miolo" cx="50" cy="50" r="33"/>${setores}</svg><div class="icone"></div>`;
 }

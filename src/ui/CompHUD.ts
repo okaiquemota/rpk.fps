@@ -1,8 +1,11 @@
 import { clamp } from '../core/math';
-import { TEAM_NAME, type Team } from '../comp/types';
+import type { Team } from '../comp/types';
 import { WEAPON_DEFS, type WeaponId } from '../weapons/WeaponDefs';
-import { ECONOMY } from '../config';
+import { COMP, ECONOMY, GRENADES } from '../config';
 import { weaponIcon } from './weaponIcons';
+import { ICONE } from './icones';
+import { ICONE_DO_TIME, montarPlacar, type DadosDoPlacar } from './Placar';
+import { dinheiro, el, escrever, pt } from './texto';
 
 /** O que a loja vende: as armas pelo id, mais colete, colete+capacete e kit. */
 export type BuyItem = WeaponId | 'vest' | 'vesthelm' | 'kit';
@@ -15,180 +18,178 @@ export interface BuyState {
   /** Por que nao da' pra comprar agora (vazio quando da'). */
   reason: string;
   grenades: { he: number; flash: number; smoke: number };
+  /** O que a compra rapida levaria com este dinheiro. */
+  sugestao: BuyItem[];
 }
 
-export interface ScoreRow {
-  name: string;
-  team: Team;
-  isPlayer: boolean;
-  alive: boolean;
-  kills: number;
-  deaths: number;
-  assists: number;
-  /** Dinheiro so' aparece pros aliados — `null` pros adversarios. */
-  money: number | null;
-  weapon: WeaponId | null;
-  carrying: boolean;
-}
+/** Um retrato no topo: `vida` 0..1 (0 = fora), so' de verdade pros aliados. */
+export interface Vivo { vida: number; eu?: boolean }
 
-type Tone = 'win' | 'loss' | 'neutral';
+export interface Destaque { nome: string; motivo: string }
+
+export interface FichaDaMorte {
+  quem: string; time: Team | null; arma: WeaponId; cabeca: boolean;
+  /** O que voce tinha tirado dele nesta rodada. */
+  causado: number;
+}
 
 /** Colunas da loja. A ordem dentro de cada uma e' a ordem de preco. */
 const LOJA: { title: string; items: BuyItem[] }[] = [
-  { title: 'PISTOLAS', items: ['pistol', 'deagle'] },
-  { title: 'PESADAS', items: ['shotgun', 'smg'] },
-  { title: 'FUZIS', items: ['rifle', 'sniper'] },
-  { title: 'EQUIPAMENTO', items: ['vest', 'vesthelm', 'kit'] },
-  { title: 'GRANADAS', items: ['flash', 'smoke', 'he'] },
+  { title: 'Pistolas', items: ['pistol', 'deagle'] },
+  { title: 'Curta distancia', items: ['shotgun', 'smg'] },
+  { title: 'Fuzis', items: ['rifle', 'sniper'] },
+  { title: 'Protecao', items: ['vest', 'vesthelm', 'kit'] },
+  { title: 'Granadas', items: ['flash', 'smoke', 'he'] },
 ];
 
-const NOME_ITEM: Record<'vest' | 'vesthelm' | 'kit', string> = {
-  vest: 'COLETE',
-  vesthelm: 'COLETE + CAPACETE',
-  kit: 'KIT DE DESARME',
+const EQUIPAMENTO = {
+  vest: { nome: 'Colete', icone: ICONE.colete },
+  vesthelm: { nome: 'Colete e capacete', icone: ICONE.capacete },
+  kit: { nome: 'Kit de desarme', icone: ICONE.kit },
+} as const;
+
+/** O que cada coisa faz por voce, dito de um jeito que ajude a escolher. */
+const PRA_QUE: Record<BuyItem, string> = {
+  pistol: 'A que vem de graca. Certeira no primeiro tiro.',
+  deagle: 'Na cabeca derruba com um tiro, mesmo de capacete.',
+  shotgun: 'De perto resolve num disparo. De longe, quase nada.',
+  smg: 'Boa de atirar andando, e paga o dobro por abate.',
+  rifle: 'Na cabeca derruba com um tiro. O padrao da partida.',
+  sniper: 'Um tiro no peito basta. Pesada e ruim de perto.',
+  knife: 'Correr com ela na mao e\' mais rapido.',
+  vest: 'Segura parte do dano no tronco.',
+  vesthelm: 'Protege o tronco e a cabeca.',
+  kit: `Desarma a carga em ${COMP.defuseTimeKit} segundos, em vez de ${COMP.defuseTime}.`,
+  flash: 'Cega quem estiver olhando. Cabem duas.',
+  smoke: `Fecha a visao por ${GRENADES.smokeLife} segundos.`,
+  he: `Machuca quem estiver a ate ${GRENADES.heRadius} metros.`,
 };
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement, text?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  parent?.appendChild(e);
-  return e;
-}
+export const nomeDoItem = (item: BuyItem): string =>
+  (item in EQUIPAMENTO ? EQUIPAMENTO[item as keyof typeof EQUIPAMENTO].nome : WEAPON_DEFS[item as WeaponId].name);
 
-function dinheiro(v: number): string {
-  return '$' + Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-}
+/** Cabeca e ombros, pro retrato de cada jogador no topo. */
+const RETRATO = '<svg viewBox="0 0 24 26" aria-hidden="true"><path fill="currentColor" d="M12 3.500c3.300 0 5.300 2.300 5.300 5.400 0 1.300-.2 2.300-.7 3.300l.9.3-.3 1.900-2 .5c-.4.700-.9 1.300-1.400 1.700v1.300c4.500 1 7.700 3.200 7.700 6.600V26H2.500v-1.500c0-3.400 3.200-5.600 7.700-6.600v-1.300c-.5-.4-1-1-1.400-1.700l-2-.5-.3-1.900.9-.3c-.5-1-.7-2-.7-3.300 0-3.100 2-5.400 5.300-5.400Z"/></svg>';
 
 /**
- * HUD do modo competitivo. Fica por cima do HUD normal (vida, municao e mira
- * continuam sendo dele) e esconde o que nao serve aqui: placar de onda,
- * pontuacao, killfeed de horda.
+ * HUD do modo competitivo. Fica por cima do HUD normal (vida, municao, mira,
+ * feed e radar continuam sendo dele) e soma o que so' existe em rodada: placar
+ * de times, dinheiro, loja, carga, espectador.
  *
- * Tudo e' criado em codigo, dentro do `#hud`, pra nao inchar o `index.html` com
- * um modo que so' existe quando escolhido. Os setters comparam antes de
+ * Tudo e' criado em codigo, dentro do `#hud`. Os setters comparam antes de
  * escrever, como no HUD: sao chamados todo quadro.
  */
 export class CompHUD {
-  /** Chamado ao clicar num item da loja. */
+  /** Chamado ao escolher um item da loja. */
   onBuy: (item: BuyItem) => void = () => {};
+  onBuyQuick: () => void = () => {};
 
   private hud = document.getElementById('hud')!;
-  private root = el('div', 'c-root hidden');
+  private root = el('div', 'hidden');
 
   // topo
-  private top = el('div', 'c-top');
-  private pipsUs = el('div', 'c-pips us');
-  private scoreUs = el('div', 'c-score us');
-  private clock = el('div', 'c-clock');
-  private clockTime = el('div', 'c-time');
-  private clockSub = el('div', 'c-clock-sub');
-  private scoreThem = el('div', 'c-score them');
-  private pipsThem = el('div', 'c-pips them');
+  private vivosNos = el('div', 'c-vivos nosso');
+  private vivosEles = el('div', 'c-vivos');
+  private pontosNos = el('div', 'lado');
+  private pontosEles = el('div', 'lado');
+  private meio = el('div', 'meio');
 
   // esquerda
-  private money = el('div', 'c-money');
-  private moneyFx = el('div', 'c-money-fx');
-  private equip = el('div', 'c-equip');
-  private region = el('div', 'c-region');
+  private money = el('b', 'h-num');
+  private extrato = el('div', 'c-extrato');
   private radioBox = el('div', 'c-radio');
 
-  // direita
-  private feed = el('div', 'c-feed');
-
   // centro
-  private bannerEl = el('div', 'c-banner hidden');
-  private bannerTitle = el('div', 'c-banner-title');
-  private bannerSub = el('div', 'c-banner-sub');
-  private hint = el('div', 'c-hint hidden');
-  private buyHint = el('div', 'c-buyhint hidden');
-  private progress = el('div', 'c-progress hidden');
-  private progressLabel = el('div', 'c-progress-label');
-  private progressFill = el('div', 'c-progress-fill');
-  private spectate = el('div', 'c-spectate hidden');
+  private faixa = el('div', 'c-faixa hidden');
+  private dica = el('div', 'c-dica hidden');
+  private dicaLoja = el('div', 'c-dica-loja hidden');
+  private progresso = el('div', 'c-progresso hidden');
+  private progIcone = el('span');
+  private progRotulo = el('span');
+  private progSeg = el('span', 'h-num');
+  private progBarra = el('i');
+  private assistindo = el('div', 'c-assistindo hidden');
+  private morte = el('div', 'c-morte hidden');
 
   // telas
-  private flash = el('div', 'c-flash');
-  private smoke = el('div', 'c-smoke');
-  private board = el('div', 'c-board hidden');
-  private shop = el('div', 'c-shop hidden');
-  private shopMoney = el('div', 'c-shop-money');
-  private shopReason = el('div', 'c-shop-reason');
-  private shopButtons = new Map<BuyItem, { btn: HTMLButtonElement; price: HTMLElement; tag: HTMLElement }>();
+  private clarao = el('div', 'c-clarao');
+  private fumaca = el('div', 'c-fumaca');
+  private geral = el('div', 'c-geral hidden');
+  private loja = el('div', 'c-loja hidden');
+  private lojaDinheiro = el('b', 'h-num');
+  private lojaAviso = el('p');
+  private lojaColunas: HTMLElement[] = [];
+  private lojaFicha = el('div', 'ficha');
+  private rapida = el('button', 'rapida');
+  private botoes = new Map<BuyItem, { btn: HTMLButtonElement; preco: HTMLElement; tem: HTMLElement }>();
+  private coluna = -1;
+  private estado: BuyState | null = null;
 
-  private bannerTimer = 0;
-  private hintTimer = 0;
+  private faixaT = 0;
+  private dicaT = 0;
+  private morteT = 0;
   private open = false;
   private last = {
-    top: '', money: -1, equip: '', region: '', buyHint: '', progress: '', flash: -1, smoke: -1,
-    board: '', spect: '',
+    topo: '', money: -1, dicaLoja: '', prog: '', clarao: -1, fumaca: -1, geral: '', assist: '', dica: '', loja: '', bipe: '',
   };
 
   constructor() {
-    this.hud.appendChild(this.root);
-    // Telas de cegueira por baixo de tudo, pra mira e numeros continuarem por cima? Nao:
-    // flash cega de verdade, entao fica POR CIMA do HUD inteiro.
-    this.root.append(this.smoke);
+    const r = this.root;
+    this.hud.appendChild(r);
+    // A fumaca fica por baixo dos numeros; o clarao cega de verdade, entao vai
+    // por cima do HUD inteiro.
+    r.append(this.fumaca);
 
     // ---- topo ----
-    this.clock.append(this.clockTime, this.clockSub);
-    this.top.append(this.pipsUs, this.scoreUs, this.clock, this.scoreThem, this.pipsThem);
-    this.root.appendChild(this.top);
+    const topo = el('div', 'c-topo', r);
+    const placar = el('div', 'placar');
+    placar.append(this.pontosNos, this.meio, this.pontosEles);
+    topo.append(this.vivosNos, placar, this.vivosEles);
 
     // ---- esquerda ----
-    const left = el('div', 'c-left', this.root);
-    left.append(this.region, this.radioBox);
-    const wallet = el('div', 'c-wallet', this.root);
-    wallet.append(this.moneyFx, this.money, this.equip);
-
-    // ---- direita ----
-    this.root.appendChild(this.feed);
+    const carteira = el('div', 'c-carteira', r);
+    carteira.append(this.extrato, this.money);
+    r.append(this.radioBox);
 
     // ---- centro ----
-    this.bannerEl.append(this.bannerTitle, this.bannerSub);
-    const bar = el('div', 'c-progress-bar');
-    bar.appendChild(this.progressFill);
-    this.progress.append(this.progressLabel, bar);
-    this.root.append(this.bannerEl, this.hint, this.buyHint, this.progress, this.spectate);
+    const rotulo = el('div', 'rotulo', this.progresso);
+    rotulo.append(this.progIcone, this.progRotulo, this.progSeg);
+    el('div', 'barra', this.progresso).append(this.progBarra);
+    r.append(this.faixa, this.dica, this.dicaLoja, this.progresso, this.morte, this.assistindo);
 
     // ---- telas ----
-    this.root.append(this.board, this.shop, this.flash);
+    r.append(this.geral, this.clarao, this.loja);
     this.buildShop();
   }
 
   show(on: boolean): void {
     this.root.classList.toggle('hidden', !on);
-    this.hud.classList.toggle('comp', on);
   }
 
   reset(): void {
-    this.feed.replaceChildren();
+    this.extrato.replaceChildren();
     this.radioBox.replaceChildren();
     this.hideBanner();
     this.hideScoreboard();
     this.closeBuy();
-    this.setProgress(null, 0);
-    this.setSpectate(null);
+    this.setProgress(null, 0, 1);
+    this.setSpectate(null, 'atk');
+    this.hideDeath();
     this.setFlash(0);
     this.setSmoke(0);
-    this.hint.classList.add('hidden');
-    this.hintTimer = 0;
+    this.dica.classList.add('hidden');
+    this.dicaT = 0;
     for (const k of Object.keys(this.last) as (keyof typeof this.last)[]) {
       const v = this.last[k];
-      (this.last as Record<string, string | number>)[k] = typeof v === 'number' ? -1 : '';
+      (this.last as Record<string, string | number>)[k] = typeof v === 'number' ? -1 : '?';
     }
   }
 
   /** Relogio dos avisos temporarios. Chamado uma vez por quadro. */
   update(dt: number): void {
-    if (this.bannerTimer > 0) {
-      this.bannerTimer -= dt;
-      if (this.bannerTimer <= 0) this.bannerEl.classList.add('hidden');
-    }
-    if (this.hintTimer > 0) {
-      this.hintTimer -= dt;
-      if (this.hintTimer <= 0) this.hint.classList.add('hidden');
-    }
+    if (this.faixaT > 0 && (this.faixaT -= dt) <= 0) this.faixa.classList.add('hidden');
+    if (this.dicaT > 0 && (this.dicaT -= dt) <= 0) this.dica.classList.add('hidden');
+    if (this.morteT > 0 && (this.morteT -= dt) <= 0) this.morte.classList.add('hidden');
   }
 
   // ------------------------------------------------------------------
@@ -196,33 +197,52 @@ export class CompHUD {
   // ------------------------------------------------------------------
 
   setTopBar(us: number, them: number, team: Team, timer: string, planted: boolean, freeze: boolean,
-    aliveUs: boolean[], aliveThem: boolean[]): void {
-    const chave = `${us}|${them}|${team}|${timer}|${planted}|${freeze}|${aliveUs.join()}|${aliveThem.join()}`;
-    if (chave === this.last.top) return;
-    this.last.top = chave;
+    nos: Vivo[], eles: Vivo[]): void {
+    const v = (l: Vivo[]): string => l.map((x) => `${Math.round(x.vida * 20)}${x.eu ? 'e' : ''}`).join();
+    const chave = `${us}|${them}|${team}|${timer}|${planted}|${freeze}|${v(nos)}|${v(eles)}`;
+    if (chave === this.last.topo) return;
+    this.last.topo = chave;
     const outro: Team = team === 'atk' ? 'def' : 'atk';
-    this.scoreUs.textContent = String(us);
-    this.scoreThem.textContent = String(them);
-    this.scoreUs.dataset.team = team;
-    this.scoreThem.dataset.team = outro;
-    this.pipsUs.dataset.team = team;
-    this.pipsThem.dataset.team = outro;
-    this.pips(this.pipsUs, aliveUs);
-    this.pips(this.pipsThem, aliveThem);
-    this.clock.classList.toggle('planted', planted);
-    this.clock.classList.toggle('freeze', freeze);
-    this.clockTime.textContent = planted ? 'CARGA' : timer;
-    this.clockSub.textContent = planted ? 'ARMADA' : freeze ? 'COMPRA' : `${TEAM_NAME[team]}`;
+    this.hud.dataset.time = team;
+    for (const [e, t] of [[this.pontosNos, team], [this.vivosNos, team], [this.pontosEles, outro], [this.vivosEles, outro]] as const) {
+      e.dataset.time = t;
+    }
+    escrever(this.pontosNos, String(us));
+    escrever(this.pontosEles, String(them));
+    this.retratos(this.vivosNos, nos);
+    this.retratos(this.vivosEles, eles);
+
+    this.meio.classList.toggle('carga', planted);
+    this.meio.classList.toggle('compra', freeze);
+    this.meio.replaceChildren();
+    if (planted) this.meio.innerHTML = ICONE.carga;
+    else {
+      el('b', 'h-num', this.meio, timer);
+      if (freeze) el('small', '', this.meio, 'Tempo de compra');
+    }
   }
 
-  private pips(root: HTMLElement, vivos: boolean[]): void {
-    while (root.childElementCount < vivos.length) el('i', '', root);
-    while (root.childElementCount > vivos.length) root.lastElementChild!.remove();
-    vivos.forEach((v, i) => root.children[i]!.classList.toggle('dead', !v));
+  /** A carga no topo pisca no ritmo do bipe: e' o relogio que o jogador nao ve'. */
+  setBipe(intervalo: number): void {
+    const s = `${intervalo.toFixed(1)}s`;
+    if (s === this.last.bipe) return;
+    this.last.bipe = s;
+    this.meio.style.setProperty('--bipe', s);
+  }
+
+  private retratos(root: HTMLElement, l: Vivo[]): void {
+    while (root.childElementCount < l.length) el('div', 'c-vivo', root).innerHTML = RETRATO;
+    while (root.childElementCount > l.length) root.lastElementChild!.remove();
+    l.forEach((x, i) => {
+      const e = root.children[i] as HTMLElement;
+      e.classList.toggle('morto', x.vida <= 0);
+      e.classList.toggle('eu', x.eu === true);
+      e.style.setProperty('--vida', String(clamp(x.vida, 0, 1)));
+    });
   }
 
   // ------------------------------------------------------------------
-  // dinheiro, equipamento, regiao
+  // dinheiro e radio
   // ------------------------------------------------------------------
 
   setMoney(n: number): void {
@@ -232,172 +252,152 @@ export class CompHUD {
   }
 
   moneyDelta(delta: number, reason: string): void {
-    const linha = el('div', delta >= 0 ? 'c-delta up' : 'c-delta down', this.moneyFx);
-    linha.textContent = `${delta >= 0 ? '+' : '-'}${dinheiro(Math.abs(delta))}${reason ? ' ' + reason : ''}`;
+    const linha = el('div', delta >= 0 ? 'mais' : 'menos', this.extrato,
+      `${delta >= 0 ? '+' : '\u2212'}${dinheiro(Math.abs(delta))}${reason ? ' ' + reason : ''}`);
     setTimeout(() => linha.remove(), 3200);
-    while (this.moneyFx.childElementCount > 4) this.moneyFx.firstElementChild?.remove();
+    while (this.extrato.childElementCount > 4) this.extrato.firstElementChild?.remove();
   }
 
-  setEquipment(armor: number, helmet: boolean, kit: boolean, bomb: boolean): void {
-    const chave = `${armor > 0}|${helmet}|${kit}|${bomb}`;
-    if (chave === this.last.equip) return;
-    this.last.equip = chave;
-    this.equip.replaceChildren();
-    if (armor > 0) el('span', 'c-tag', this.equip, helmet ? 'COLETE+CAPACETE' : 'COLETE');
-    if (kit) el('span', 'c-tag kit', this.equip, 'KIT');
-    if (bomb) el('span', 'c-tag bomb', this.equip, 'CARGA');
+  setBuyHint(segundos: number | null): void {
+    const chave = segundos === null ? '' : String(segundos);
+    if (chave === this.last.dicaLoja) return;
+    this.last.dicaLoja = chave;
+    this.dicaLoja.classList.toggle('hidden', segundos === null);
+    if (segundos !== null) this.dicaLoja.innerHTML = `<kbd>B</kbd> abre a loja <span class="h-num">${segundos}</span>`;
   }
 
-  setRegion(text: string): void {
-    if (text === this.last.region) return;
-    this.last.region = text;
-    this.region.textContent = text;
-  }
-
-  setBuyHint(text: string): void {
-    if (text === this.last.buyHint) return;
-    this.last.buyHint = text;
-    this.buyHint.textContent = text;
-    this.buyHint.classList.toggle('hidden', !text);
+  radio(name: string, text: string, team: Team): void {
+    const linha = el('div', '', this.radioBox);
+    linha.dataset.time = team;
+    if (name) el('b', '', linha, name);
+    linha.append(pt(text));
+    setTimeout(() => linha.remove(), 5200);
+    while (this.radioBox.childElementCount > 5) this.radioBox.firstElementChild?.remove();
   }
 
   // ------------------------------------------------------------------
   // avisos
   // ------------------------------------------------------------------
 
-  banner(title: string, sub: string, tone: Tone, seconds: number): void {
-    this.bannerTitle.textContent = title;
-    this.bannerSub.textContent = sub;
-    this.bannerEl.className = `c-banner ${tone}`;
-    void this.bannerEl.offsetWidth; // reinicia a animacao de entrada
-    this.bannerEl.classList.add('on');
-    this.bannerTimer = seconds;
+  /** Faixa atravessando a tela. `time` e' de quem e' a noticia: da' cor e brasao. */
+  banner(title: string, sub: string, time: Team, seconds: number, destaque?: Destaque | null, icone?: string): void {
+    const f = this.faixa;
+    f.replaceChildren();
+    f.dataset.time = time;
+    el('div', 'selo', f).innerHTML = icone ?? ICONE_DO_TIME[time];
+    const d = el('div', 'dizer', f);
+    el('b', '', d, title);
+    el('span', '', d, sub);
+    if (destaque) {
+      const m = el('div', 'destaque', f);
+      const n = el('b', '', m);
+      n.innerHTML = ICONE.estrela;
+      n.append(destaque.nome);
+      el('span', '', m, destaque.motivo);
+    }
+    f.classList.remove('hidden', 'on');
+    void f.offsetWidth; // reinicia a animacao de entrada
+    f.classList.add('on');
+    this.faixaT = seconds;
   }
 
   hideBanner(): void {
-    this.bannerEl.classList.add('hidden');
-    this.bannerTimer = 0;
+    this.faixa.classList.add('hidden');
+    this.faixaT = 0;
   }
 
+  /** `texto` pode trazer uma tecla entre colchetes: '[E] segure pra armar'. */
   setHint(text: string, seconds: number): void {
-    if (this.hint.textContent !== text) this.hint.textContent = text;
-    this.hint.classList.remove('hidden');
-    this.hintTimer = seconds;
-  }
-
-  radio(name: string, text: string, team: Team): void {
-    const linha = el('div', 'c-radio-line', this.radioBox);
-    linha.dataset.team = team;
-    if (name) el('b', '', linha, name);
-    el('span', '', linha, text);
-    setTimeout(() => linha.remove(), 5200);
-    while (this.radioBox.childElementCount > 5) this.radioBox.firstElementChild?.remove();
-  }
-
-  killfeed(killer: string, killerTeam: Team | null, victim: string, victimTeam: Team, weapon: WeaponId,
-    head: boolean, involvesPlayer: boolean, playerTeam: Team): void {
-    const linha = el('div', 'c-kf', this.feed);
-    if (involvesPlayer) linha.classList.add('me');
-    const k = el('span', 'who', linha, killer);
-    k.dataset.team = killerTeam ?? '';
-    const img = el('img', '', linha);
-    img.src = weaponIcon(weapon);
-    img.alt = '';
-    if (head) el('span', 'hs', linha, 'HS');
-    const v = el('span', 'who', linha, victim);
-    v.dataset.team = victimTeam;
-    void playerTeam;
-    setTimeout(() => linha.remove(), 6500);
-    while (this.feed.childElementCount > 6) this.feed.firstElementChild?.remove();
-  }
-
-  setProgress(label: string | null, frac: number): void {
-    const chave = label === null ? '' : `${label}|${Math.round(frac * 200)}`;
-    if (chave === this.last.progress) return;
-    this.last.progress = chave;
-    this.progress.classList.toggle('hidden', label === null);
-    if (label === null) return;
-    this.progressLabel.textContent = label;
-    this.progressFill.style.width = `${clamp(frac, 0, 1) * 100}%`;
-  }
-
-  setSpectate(name: string | null): void {
-    const chave = name ?? '';
-    if (chave === this.last.spect) return;
-    this.last.spect = chave;
-    this.spectate.classList.toggle('hidden', name === null);
-    if (name !== null) {
-      this.spectate.replaceChildren();
-      el('span', '', this.spectate, 'ASSISTINDO ');
-      el('b', '', this.spectate, name);
-      el('small', '', this.spectate, 'clique para trocar');
+    if (text !== this.last.dica) {
+      this.last.dica = text;
+      this.dica.innerHTML = pt(text).replace(/\[(\w+)\]/g, '<kbd>$1</kbd>');
     }
+    this.dica.classList.remove('hidden');
+    this.dicaT = seconds;
+  }
+
+  setProgress(label: string | null, frac: number, total: number): void {
+    const chave = label === null ? '' : `${label}|${Math.round(frac * 200)}`;
+    if (chave === this.last.prog) return;
+    this.last.prog = chave;
+    this.progresso.classList.toggle('hidden', label === null);
+    if (label === null) return;
+    const icone = label.startsWith('Desarmando') ? ICONE.kit : ICONE.carga;
+    if (this.progIcone.innerHTML !== icone) this.progIcone.innerHTML = icone;
+    escrever(this.progRotulo, label);
+    this.progSeg.textContent = Math.max(0, total * (1 - frac)).toFixed(1).replace('.', ',');
+    this.progBarra.style.transform = `scaleX(${clamp(frac, 0, 1)})`;
+  }
+
+  setSpectate(name: string | null, team: Team): void {
+    const chave = name === null ? '' : `${name}|${team}`;
+    if (chave === this.last.assist) return;
+    this.last.assist = chave;
+    this.assistindo.classList.toggle('hidden', name === null);
+    if (name === null) return;
+    this.assistindo.dataset.time = team;
+    this.assistindo.innerHTML = ICONE.olho;
+    el('b', '', this.assistindo, name);
+    el('span', '', this.assistindo, 'clique para trocar');
+  }
+
+  showDeath(f: FichaDaMorte): void {
+    const m = this.morte;
+    m.replaceChildren();
+    if (f.time) m.dataset.time = f.time; else delete m.dataset.time;
+    const t = el('div', 'texto', m);
+    const arma = WEAPON_DEFS[f.arma].name;
+    if (f.time === null) {
+      el('b', '', t, 'Voce foi pego na explosao');
+    } else {
+      el('b', '', t, `${f.quem} te eliminou`);
+      el('span', '', t, `${arma}${f.cabeca ? ', tiro na cabeca' : ''}. `
+        + (f.causado > 0 ? `Voce tinha tirado ${f.causado} de vida.` : 'Voce nao acertou nenhum tiro.'));
+      const img = el('img', '', m);
+      img.src = weaponIcon(f.arma);
+      img.alt = arma;
+    }
+    m.classList.remove('hidden');
+    this.morteT = 5;
+  }
+
+  hideDeath(): void {
+    this.morte.classList.add('hidden');
+    this.morteT = 0;
   }
 
   setFlash(alpha: number): void {
     const a = Math.round(clamp(alpha, 0, 1) * 100) / 100;
-    if (a === this.last.flash) return;
-    this.last.flash = a;
-    this.flash.style.opacity = String(a);
+    if (a === this.last.clarao) return;
+    this.last.clarao = a;
+    this.clarao.style.opacity = String(a);
   }
 
   setSmoke(alpha: number): void {
     const a = Math.round(clamp(alpha, 0, 1) * 100) / 100;
-    if (a === this.last.smoke) return;
-    this.last.smoke = a;
-    this.smoke.style.opacity = String(a * 0.92);
+    if (a === this.last.fumaca) return;
+    this.last.fumaca = a;
+    this.fumaca.style.opacity = String(a * 0.92);
   }
 
   // ------------------------------------------------------------------
   // placar (Tab)
   // ------------------------------------------------------------------
 
-  showScoreboard(rows: ScoreRow[], us: number, them: number, round: number, playerTeam: Team): void {
-    this.board.classList.remove('hidden');
-    const chave = `${us}|${them}|${round}|` + rows.map((r) =>
-      `${r.name},${r.team},${r.alive},${r.kills},${r.deaths},${r.assists},${r.money},${r.weapon},${r.carrying}`).join(';');
-    if (chave === this.last.board) return;
-    this.last.board = chave;
-
-    this.board.replaceChildren();
-    const head = el('div', 'c-board-head', this.board);
-    el('span', '', head, `RODADA ${round}`);
-    el('span', '', head, 'ESTALEIRO · PRIMEIRO A 7');
-
-    const outro: Team = playerTeam === 'atk' ? 'def' : 'atk';
-    for (const [team, placar] of [[playerTeam, us], [outro, them]] as const) {
-      const sec = el('div', 'c-board-team', this.board);
-      sec.dataset.team = team;
-      const titulo = el('div', 'c-board-title', sec);
-      el('b', '', titulo, String(placar));
-      el('span', '', titulo, `${TEAM_NAME[team]} · ${team === 'atk' ? 'ATAQUE' : 'DEFESA'}`);
-      const tabela = el('div', 'c-board-rows', sec);
-      const cab = el('div', 'c-board-row cab', tabela);
-      for (const t of ['NOME', '', 'DINHEIRO', 'A', 'AS', 'M']) el('span', '', cab, t);
-      const daquele = rows.filter((r) => r.team === team).sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-      for (const r of daquele) {
-        const linha = el('div', 'c-board-row', tabela);
-        if (!r.alive) linha.classList.add('dead');
-        if (r.isPlayer) linha.classList.add('me');
-        const nome = el('span', 'nome', linha, r.name);
-        if (r.carrying) el('i', 'c-bomb-dot', nome);
-        const arma = el('span', 'arma', linha);
-        if (r.weapon) {
-          const img = el('img', '', arma);
-          img.src = weaponIcon(r.weapon);
-          img.alt = '';
-        }
-        el('span', '', linha, r.money === null ? '' : dinheiro(r.money));
-        el('span', '', linha, String(r.kills));
-        el('span', '', linha, String(r.assists));
-        el('span', '', linha, String(r.deaths));
-      }
-    }
+  showScoreboard(d: DadosDoPlacar): void {
+    this.geral.classList.remove('hidden');
+    this.hud.classList.add('com-placar');
+    const chave = `${d.us}|${d.them}|${d.historico.length}|` + d.rows.map((r) =>
+      `${r.name},${r.team},${r.alive},${r.kills},${r.deaths},${r.assists},${r.mvps},${Math.round(r.damage)},${r.money},${r.weapon},${r.carrying}`).join(';');
+    if (chave === this.last.geral) return;
+    this.last.geral = chave;
+    montarPlacar(this.geral, d);
   }
 
   hideScoreboard(): void {
-    if (this.board.classList.contains('hidden')) return;
-    this.board.classList.add('hidden');
+    if (this.geral.classList.contains('hidden')) return;
+    this.geral.classList.add('hidden');
+    this.hud.classList.remove('com-placar');
   }
 
   // ------------------------------------------------------------------
@@ -410,82 +410,159 @@ export class CompHUD {
 
   openBuy(state: BuyState): void {
     this.open = true;
-    this.shop.classList.remove('hidden');
+    this.loja.classList.remove('hidden');
+    this.hud.classList.add('com-loja');
+    this.last.loja = '';
+    this.escolherColuna(-1);
     this.refreshBuy(state);
+    this.mostrarFicha(state.sugestao[0] ?? 'rifle');
   }
 
   closeBuy(): void {
     if (!this.open) return;
     this.open = false;
-    this.shop.classList.add('hidden');
+    this.loja.classList.add('hidden');
+    this.hud.classList.remove('com-loja');
+  }
+
+  /**
+   * Comprar sem tirar a mao do teclado: um numero escolhe a coluna, o seguinte
+   * o item. Zero volta.
+   */
+  teclaDaLoja(n: number): void {
+    if (!this.open) return;
+    if (this.coluna < 0) {
+      if (n >= 1 && n <= LOJA.length) this.escolherColuna(n - 1);
+      return;
+    }
+    const item = n > 0 ? LOJA[this.coluna]!.items[n - 1] : undefined;
+    if (item) { this.mostrarFicha(item); this.onBuy(item); }
+    this.escolherColuna(-1);
+  }
+
+  private escolherColuna(i: number): void {
+    this.coluna = i;
+    this.lojaColunas.forEach((c, k) => c.classList.toggle('escolhida', k === i));
   }
 
   refreshBuy(state: BuyState): void {
     if (!this.open) return;
-    this.shopMoney.textContent = dinheiro(state.money);
-    this.shopReason.textContent = state.reason;
-    for (const [item, ui] of this.shopButtons) {
-      const preco = precoNaLoja(item, state);
+    this.estado = state;
+    const chave = `${state.money}|${[...state.owned].join()}|${state.canBuy}|${state.reason}|${Object.values(state.grenades).join()}|${state.sugestao.join()}`;
+    if (chave === this.last.loja) return;
+    this.last.loja = chave;
+    this.lojaDinheiro.textContent = dinheiro(state.money);
+    escrever(this.lojaAviso, state.reason || 'A arma antiga do mesmo tipo cai no chao.');
+    for (const [item, ui] of this.botoes) {
+      const preco = precoNaLoja(item, state.owned.has('vest') ? 100 : 0, state.owned.has('vesthelm'));
       const owned = state.owned.has(item) || (item === 'vest' && state.owned.has('vesthelm'));
       let cheio = false;
+      let tem = owned ? 'na mao' : '';
+      if (item in EQUIPAMENTO && owned) tem = 'vestido';
       if (item === 'he' || item === 'flash' || item === 'smoke') {
-        const max = item === 'flash' ? 2 : 1;
+        const n = state.grenades[item];
         const total = state.grenades.he + state.grenades.flash + state.grenades.smoke;
-        cheio = state.grenades[item] >= max || total >= 4;
-        ui.tag.textContent = state.grenades[item] > 0 ? `x${state.grenades[item]}` : '';
-      } else {
-        ui.tag.textContent = owned ? 'EQUIPADO' : '';
+        cheio = n >= (item === 'flash' ? 2 : 1) || total >= 4;
+        tem = n > 0 ? `${n} no cinto` : '';
       }
-      const soDefesa = item === 'kit' && state.team !== 'def';
-      ui.btn.classList.toggle('hidden', soDefesa);
-      const pode = state.canBuy && !owned && !cheio && state.money >= preco;
-      ui.btn.disabled = !pode;
-      ui.btn.classList.toggle('owned', owned || cheio);
-      ui.btn.classList.toggle('poor', !owned && !cheio && state.money < preco);
-      const txt = dinheiro(preco);
-      if (ui.price.textContent !== txt) ui.price.textContent = txt;
+      escrever(ui.tem, tem);
+      ui.btn.classList.toggle('hidden', item === 'kit' && state.team !== 'def');
+      ui.btn.disabled = !(state.canBuy && !owned && !cheio && state.money >= preco);
+      ui.btn.classList.toggle('tenho', owned || cheio);
+      ui.btn.classList.toggle('caro', !owned && !cheio && state.money < preco);
+      escrever(ui.preco, dinheiro(preco));
+    }
+
+    const s = state.sugestao;
+    this.rapida.disabled = s.length === 0 || !state.canBuy;
+    this.rapida.replaceChildren();
+    el('b', '', this.rapida).innerHTML = s.length > 0 ? `${pt('Compra rapida')} <kbd>R</kbd>` : pt('Guarde o dinheiro');
+    el('span', '', this.rapida, s.length > 0
+      ? listar(s.map(nomeDoItem))
+      : 'Junte pra comprar um fuzil na proxima rodada.');
+  }
+
+  /** Compara antes de comprar: numeros da arma sob o cursor (ou sob a tecla). */
+  private mostrarFicha(item: BuyItem): void {
+    const f = this.lojaFicha;
+    f.replaceChildren();
+    const r = el('div', 'resumo', f);
+    el('b', '', r, nomeDoItem(item));
+    el('p', '', r, PRA_QUE[item]);
+    if (item in EQUIPAMENTO) return;
+    const d = WEAPON_DEFS[item as WeaponId];
+    if (d.kind !== 'gun') return;
+    const medidas: [string, number][] = [
+      ['Dano', (d.compDamage * d.pellets) / 120],
+      ['Cadencia', d.rpm / 950],
+      ['Precisao', 1 - Math.sqrt(d.spreadAds / 0.05)],
+      ['Perfuracao', d.armorPen],
+      ['Mobilidade', (d.moveMult - 0.7) / 0.3],
+      ['Por abate', d.killReward / 900],
+    ];
+    for (const [nome, v] of medidas) {
+      const m = el('div', 'medida', f);
+      el('span', '', m, nome);
+      el('i', '', m).style.setProperty('--v', String(clamp(v, 0.04, 1)));
     }
   }
 
   private buildShop(): void {
-    const painel = el('div', 'c-shop-panel', this.shop);
-    const cab = el('div', 'c-shop-head', painel);
-    el('span', 'c-shop-title', cab, 'LOJA');
-    cab.append(this.shopReason, this.shopMoney);
-    const colunas = el('div', 'c-shop-cols', painel);
-    for (const col of LOJA) {
-      const c = el('div', 'c-shop-col', colunas);
-      el('div', 'c-shop-coltitle', c, col.title);
-      for (const item of col.items) {
-        const btn = el('button', 'c-item', c);
+    const painel = el('div', 'loja', this.loja);
+    const cab = el('header', '', painel);
+    const titulo = el('div', '', cab);
+    el('h2', '', titulo, 'Loja');
+    titulo.append(this.lojaAviso);
+    cab.append(this.lojaDinheiro);
+
+    const colunas = el('div', 'colunas', painel);
+    LOJA.forEach((col, ci) => {
+      const c = el('div', 'coluna', colunas);
+      this.lojaColunas.push(c);
+      el('h3', '', c).innerHTML = `<kbd>${ci + 1}</kbd> ${pt(col.title)}`;
+      col.items.forEach((item, i) => {
+        const btn = el('button', 'item', c);
         btn.type = 'button';
-        const icone = el('div', 'c-item-icon', btn);
-        if (item === 'vest' || item === 'vesthelm' || item === 'kit') {
-          icone.classList.add('txt');
-          icone.textContent = item === 'kit' ? '[+]' : item === 'vest' ? '[#]' : '[#^]';
+        el('span', 'tecla', btn, String(i + 1));
+        if (item in EQUIPAMENTO) {
+          el('div', 'desenho', btn).innerHTML = EQUIPAMENTO[item as keyof typeof EQUIPAMENTO].icone;
         } else {
-          const img = el('img', '', icone);
-          img.src = weaponIcon(item);
+          const img = el('img', '', btn);
+          img.src = weaponIcon(item as WeaponId);
           img.alt = '';
         }
-        const nome = item === 'vest' || item === 'vesthelm' || item === 'kit' ? NOME_ITEM[item] : WEAPON_DEFS[item].name;
-        el('div', 'c-item-name', btn, nome);
-        const price = el('div', 'c-item-price', btn);
-        const tag = el('div', 'c-item-tag', btn);
-        btn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          this.onBuy(item);
-        });
-        this.shopButtons.set(item, { btn, price, tag });
-      }
-    }
-    el('div', 'c-shop-foot', painel, 'Clique pra comprar · B ou Esc fecha · a arma velha do mesmo tipo cai no chao');
+        el('span', 'nome', btn, nomeDoItem(item));
+        const preco = el('span', 'preco h-num', btn);
+        const tem = el('span', 'tem', btn);
+        btn.addEventListener('click', (ev) => { ev.stopPropagation(); this.onBuy(item); });
+        btn.addEventListener('pointerenter', () => this.mostrarFicha(item));
+        btn.addEventListener('focus', () => this.mostrarFicha(item));
+        this.botoes.set(item, { btn, preco, tem });
+      });
+    });
+
+    const rodape = el('div', 'rodape', painel);
+    this.rapida.type = 'button';
+    this.rapida.addEventListener('click', (ev) => { ev.stopPropagation(); this.onBuyQuick(); });
+    rodape.append(this.lojaFicha, this.rapida);
+  }
+
+  /** Ainda ha' algo pra sugerir? (a tecla R so' age com a loja aberta) */
+  get podeCompraRapida(): boolean {
+    return this.open && !!this.estado && this.estado.sugestao.length > 0;
   }
 }
 
-function precoNaLoja(item: BuyItem, s: BuyState): number {
+/** 'Fuzil, colete e flash'. */
+function listar(nomes: string[]): string {
+  const n = nomes.map((x, i) => (i === 0 ? x : x.charAt(0).toLowerCase() + x.slice(1)));
+  return n.length < 2 ? n[0] ?? '' : `${n.slice(0, -1).join(', ')} e ${n[n.length - 1]}`;
+}
+
+/** Preco na hora: quem ja' tem o colete inteiro so' paga a diferenca do capacete. */
+export function precoNaLoja(item: BuyItem, armor: number, helmet: boolean): number {
   if (item === 'vest') return ECONOMY.armor;
-  if (item === 'vesthelm') return s.owned.has('vest') ? ECONOMY.armorHelmet - ECONOMY.armor : ECONOMY.armorHelmet;
+  if (item === 'vesthelm') return armor >= 100 && !helmet ? ECONOMY.armorHelmet - ECONOMY.armor : ECONOMY.armorHelmet;
   if (item === 'kit') return ECONOMY.kit;
   return WEAPON_DEFS[item].price;
 }

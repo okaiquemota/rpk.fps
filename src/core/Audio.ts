@@ -528,6 +528,28 @@ export class AudioManager {
     this.blip(head ? 1750 : 1250, head ? 1500 : 1150, 0.03, head ? 0.15 : 0.1, 'square');
   }
 
+  /**
+   * Abate seu: um baque curto e uma nota de sino, que sobe a cada abate da
+   * sequencia. E' informacao, como o acerto: seco e colado no ouvido, pra
+   * atravessar o tiroteio sem precisar ser alto.
+   */
+  abate(sequencia: number, cabeca: boolean): void {
+    const degraus = [0, 3, 7, 10, 12, 15];
+    const f = 523 * Math.pow(2, degraus[Math.min(sequencia, degraus.length) - 1]! / 12);
+    this.blip(170, 60, 0.12, 0.3, 'sine', { drive: 1.6 });
+    this.burst(0.02, 0.14, 'bandpass', 2300, 1.4);
+    // Parciais de sino: nao sao multiplos inteiros, e' o que soa como metal.
+    this.blip(f, f, 0.5, 0.15, 'sine', { delay: 0.02, reverb: 0.12 });
+    this.blip(f * 2.76, f * 2.75, 0.22, 0.06, 'sine', { delay: 0.02 });
+    if (cabeca) this.blip(f * 4.07, f * 4.05, 0.34, 0.075, 'sine', { delay: 0.05, reverb: 0.15 });
+  }
+
+  /** Toque de botao do menu: trinco de porta de conteiner, baixo. */
+  clique(): void {
+    this.burst(0.02, 0.09, 'bandpass', 2100, 2.2);
+    this.blip(320, 210, 0.05, 0.07, 'triangle');
+  }
+
   enemyDeath(at?: SoundPos): void {
     this.blip(240, 55, 0.45, 0.22, 'sawtooth', { at, reverb: 0.4, drive: 1.6 });
     this.burst(0.35, 0.16, 'lowpass', 620, 0.8, { at, reverb: 0.45 });

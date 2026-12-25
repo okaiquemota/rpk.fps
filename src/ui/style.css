@@ -1,651 +1,133 @@
+/*
+  Base da interface: cores, tipografia, carregamento. O HUD da partida mora em
+  hud.css e os menus em menu.css.
+
+  A paleta sai do lugar onde o jogo se passa, um estaleiro ao sol: azul de casco,
+  cal, amarelo de boia e zarcao (a tinta alaranjada que protege o aco). Cada cor
+  tem UM papel, e e' isso que faz a tela se ler de relance:
+
+  - boia   = a acao principal, e dinheiro;
+  - zarcao = perigo (pouca vida, carga armada, tiro na cabeca);
+  - cal    = texto;
+  - a cor do time (corsarios / guarda) so' marca time.
+*/
+@import './hud.css';
+@import './menu.css';
+
 :root {
-  --accent: #ff9d2e;
-  --accent-dim: #b8641a;
-  --danger: #ff3b30;
-  --good: #4ade80;
-  --ink: #e8e6e3;
-  --bg: #0b0d10;
-  --font: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --casco: #12202b;
+  --casco-claro: #1d3241;
+  --casco-vidro: rgba(14, 26, 36, 0.78);
+  --cal: #f3efe6;
+  --cal-fraca: #bcc6ca;
+  --boia: #f7bd17;
+  --boia-tinta: #241a00;
+  --zarcao: #ea4b2c;
+  --mar: #37b6a6;
+  --atk: #f2903f;
+  --atk-tinta: #2a1303;
+  --def: #61b3f4;
+  --def-tinta: #04192b;
+
+  /* Anybody embutida (fonte.ts). Sem ela, a primeira fonte estreita do sistema. */
+  --fonte: 'Anybody', Bahnschrift, 'Roboto Condensed', 'Arial Narrow', system-ui, sans-serif;
+  /* A largura da fonte E' a hierarquia: larga em titulo, estreita em numero. */
+  --larga: 'wdth' 135;
+  --normal: 'wdth' 88;
+  --estreita: 'wdth' 62;
 }
 
-* { margin: 0; padding: 0; box-sizing: border-box; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body {
-  width: 100%; height: 100%; overflow: hidden;
-  background: var(--bg); color: var(--ink);
-  font-family: var(--font);
-  user-select: none; -webkit-user-select: none;
-  touch-action: none;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--casco);
+  color: var(--cal);
+  font-family: var(--fonte);
+  font-variation-settings: var(--normal);
+  font-weight: 500;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
 }
+
+button, input, select { font: inherit; font-variation-settings: inherit; color: inherit; }
+button { background: none; border: 0; cursor: pointer; }
+svg { display: block; width: 1em; height: 1em; }
+.hidden { display: none !important; }
+[data-time='atk'] { --time: var(--atk); --time-tinta: var(--atk-tinta); }
+[data-time='def'] { --time: var(--def); --time-tinta: var(--def-tinta); }
+
+:focus-visible { outline: 3px solid var(--boia); outline-offset: 3px; }
 
 #viewport { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-
-/* Durante a partida o cursor some, tenha ou nao pointer lock. */
+/* Trocando a cena do menu (ver Vitrine): escurece, troca, volta. */
+#viewport { transition: opacity 0.18s; }
+#viewport.trocando { opacity: 0; }
 body.playing { cursor: none; }
+body.playing #viewport { cursor: none; }
 
-.hidden { display: none !important; }
-
-/* ============ HUD ============ */
-#hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
-
-#crosshair {
-  position: absolute; left: 50%; top: 50%;
-  width: 40px; height: 40px; transform: translate(-50%, -50%);
-}
-.ch {
-  position: absolute; background: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
-  transition: opacity 90ms linear;
-}
-.ch-t, .ch-b { width: 2px; height: 7px; left: 19px; }
-.ch-l, .ch-r { width: 7px; height: 2px; top: 19px; }
-.ch-t { top: calc(50% - 7px - var(--spread, 4px)); }
-.ch-b { bottom: calc(50% - 7px - var(--spread, 4px)); }
-.ch-l { left: calc(50% - 7px - var(--spread, 4px)); }
-.ch-r { right: calc(50% - 7px - var(--spread, 4px)); }
-
-#hitmarker {
-  position: absolute; inset: 0; opacity: 0;
-  background:
-    linear-gradient(45deg, transparent 45%, #fff 45%, #fff 55%, transparent 55%),
-    linear-gradient(-45deg, transparent 45%, #fff 45%, #fff 55%, transparent 55%);
-  -webkit-mask: radial-gradient(circle, transparent 4px, #000 5px, #000 11px, transparent 12px);
-  mask: radial-gradient(circle, transparent 4px, #000 5px, #000 11px, transparent 12px);
-}
-#hitmarker.hit { animation: hitmark 260ms ease-out; }
-#hitmarker.kill { animation: hitmark 340ms ease-out; filter: sepia(1) saturate(6) hue-rotate(-30deg); }
-@keyframes hitmark {
-  0% { opacity: 1; transform: scale(0.6); }
-  100% { opacity: 0; transform: scale(1.35); }
-}
-
-/* Bordas que acendem quando o giro automatico esta' agindo. So' aparecem
-   quando o navegador nao deixou capturar o cursor. */
-#edge-turn { position: absolute; inset: 0; }
-.edge { position: absolute; opacity: 0; transition: opacity 90ms linear; }
-.e-l, .e-r { top: 0; bottom: 0; width: 16%; }
-.e-t, .e-b { left: 0; right: 0; height: 16%; }
-.e-l { left: 0; background: linear-gradient(to right, rgba(255, 157, 46, 0.4), transparent); }
-.e-r { right: 0; background: linear-gradient(to left, rgba(255, 157, 46, 0.4), transparent); }
-.e-t { top: 0; background: linear-gradient(to bottom, rgba(255, 157, 46, 0.4), transparent); }
-.e-b { bottom: 0; background: linear-gradient(to top, rgba(255, 157, 46, 0.4), transparent); }
-
-
-/* ============ HUD: layout no estilo dos FPS taticos ============ */
-
-/* --- minimapa (canto superior esquerdo) --- */
-#minimap-slot { position: absolute; left: 22px; top: 20px; }
-#minimap { display: block; border-radius: 50%; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.6); }
-#minimap-label {
-  position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%);
-  font-size: 10px; letter-spacing: 3px; padding: 2px 10px;
-  background: rgba(8, 10, 14, 0.8); color: var(--accent);
-  border: 1px solid rgba(255, 157, 46, 0.3); white-space: nowrap;
-}
-
-/* --- topo centro: placar, onda e bussola --- */
-#hud-top-center {
-  position: absolute; left: 50%; top: 12px; transform: translateX(-50%);
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
-}
-#scoreboard {
-  display: flex; align-items: center; gap: 10px;
-  font-variant-numeric: tabular-nums;
-  background: rgba(8, 10, 14, 0.55); padding: 4px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-}
-.team-tag {
-  font-size: 12px; font-weight: 700; letter-spacing: 2px;
-  padding: 2px 7px; color: #10120f;
-}
-.team-tag.bl { background: #e0603a; }
-.team-tag.gr { background: #4d9dff; }
-.team-score { font-size: 22px; font-weight: 700; line-height: 1; }
-#round-timer { font-size: 15px; opacity: 0.62; letter-spacing: 1px; min-width: 56px; text-align: center; }
-#wave-line { font-size: 15px; letter-spacing: 4px; color: var(--accent); }
-/* No campo de tiro nao ha onda: sobra so' a etiqueta do modo. */
-#wave-line.label-only { font-size: 0; }
-#wave-line.label-only #wave-mod { font-size: 12px; margin-left: 0; }
-#wave-mod {
-  margin-left: 10px; padding: 2px 8px; font-size: 11px; letter-spacing: 3px;
-  background: var(--accent); color: #10120f; vertical-align: middle;
-}
-#wave-mod:empty { display: none; }
-#compass-slot { margin-top: 2px; }
-
-/* --- topo direito: pontuacao --- */
-#hud-top-right {
-  position: absolute; right: 26px; top: 20px; text-align: right;
-  font-size: 12px; letter-spacing: 2px; opacity: 0.78;
-  font-variant-numeric: tabular-nums;
-}
-#score-label { font-size: 17px; opacity: 1; }
-#kills-label, #enemies-left { margin-top: 3px; opacity: 0.62; }
-#combo-label { margin-top: 4px; color: var(--accent); font-size: 19px; font-weight: 700; }
-
-/* --- canto inferior esquerdo: patente, colete, vida --- */
-#player-panel {
-  position: absolute; left: 24px; bottom: 24px;
-  min-width: 232px; padding: 10px 14px 12px;
-  background: linear-gradient(to right, rgba(8, 10, 14, 0.72), rgba(8, 10, 14, 0.32));
-  border-left: 2px solid var(--accent);
-}
-#rank-badge {
-  font-size: 12px; letter-spacing: 3px; color: var(--accent);
-  margin-bottom: 9px; font-weight: 700;
-}
-#rank-badge .star { font-size: 11px; }
-.stat-row { display: flex; align-items: center; gap: 9px; margin-top: 5px; }
-.stat-key { font-size: 11px; letter-spacing: 2px; opacity: 0.5; width: 18px; }
-.stat-bar {
-  flex: 1; height: 9px; background: rgba(255, 255, 255, 0.1);
-  overflow: hidden; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.4);
-}
-.stat-num {
-  font-size: 17px; font-weight: 700; width: 40px; text-align: right;
-  font-variant-numeric: tabular-nums; line-height: 1;
-}
-#health-fill { height: 100%; width: 100%; background: var(--good); transition: width 140ms ease-out, background 240ms; }
-#health-fill.low { background: var(--danger); }
-#armor-fill { height: 100%; width: 0%; background: #58a6ff; transition: width 140ms ease-out; }
-
-/* --- canto inferior direito: municao --- */
-#ammo-panel {
-  position: absolute; right: 26px; bottom: 24px;
-  display: grid; grid-template-columns: auto auto; align-items: end;
-  gap: 4px 14px; text-align: right;
-}
-#weapon-icon {
-  grid-row: 1; grid-column: 1; width: 118px; opacity: 1;
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.8));
-  align-self: center;
-}
-#ammo-block { grid-row: 1; grid-column: 2; }
-#ammo-caption { font-size: 10px; letter-spacing: 3px; opacity: 0.45; margin-bottom: 1px; }
-#ammo-row { font-size: 38px; font-weight: 700; line-height: 1; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
-#ammo-sep, #ammo-reserve { font-size: 21px; opacity: 0.5; font-weight: 400; }
-#ammo-mag.empty { color: var(--danger); }
-#weapon-name { grid-row: 2; grid-column: 1 / -1; font-size: 12px; letter-spacing: 3px; opacity: 0.55; }
-#reload-hint {
-  grid-row: 3; grid-column: 1 / -1;
-  font-size: 11px; letter-spacing: 2px; color: var(--accent);
-  animation: blink 900ms steps(2, end) infinite;
-}
-@keyframes blink { 50% { opacity: 0.25; } }
-
-/* --- aviso de abate (centro inferior) --- */
-#kill-banner {
-  position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 9px;
-  padding: 5px 16px; opacity: 0;
-  background: rgba(8, 10, 14, 0.72);
-  border: 1px solid rgba(255, 157, 46, 0.35);
-  font-size: 13px; letter-spacing: 2px; white-space: nowrap;
-}
-#kill-banner.on { animation: killbanner 2.4s ease-out forwards; }
-#kill-banner .verb { opacity: 0.6; }
-#kill-banner .who { color: var(--accent); font-weight: 700; }
-#kill-banner .tag { color: var(--danger); font-weight: 700; letter-spacing: 3px; }
-@keyframes killbanner {
-  0% { opacity: 0; transform: translateX(-50%) translateY(8px); }
-  8% { opacity: 1; transform: translateX(-50%) translateY(0); }
-  72% { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-/* ---- marcadores no mundo (numeros de dano, vida do inimigo) ---- */
-#world-markers { position: absolute; inset: 0; overflow: hidden; }
-
-.dmg-num {
-  position: absolute; top: 0; left: 0;
-  font-size: 19px; font-weight: 700; letter-spacing: -0.5px;
-  color: #fff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 1);
-  will-change: transform, opacity; pointer-events: none;
-  font-variant-numeric: tabular-nums;
-}
-.dmg-num.head { color: var(--accent); font-size: 25px; }
-.dmg-num.kill { color: var(--danger); font-size: 27px; }
-
-.enemy-hp {
-  position: absolute; top: 0; left: 0;
-  width: 46px; height: 4px; border-radius: 2px;
-  background: rgba(0, 0, 0, 0.55); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
-  will-change: transform, opacity; pointer-events: none; overflow: hidden;
-}
-.enemy-hp-fill {
-  height: 100%; width: 100%;
-  background: var(--accent);
-  transition: width 110ms ease-out;
-}
-.enemy-hp-fill.hurt { background: var(--danger); }
-
-/* ---- luneta da sniper ---- */
-#scope { position: absolute; inset: 0; pointer-events: none; }
-/* O buraco da luneta e' um gradiente radial: transparente no meio, opaco fora.
-   Em vh pra acompanhar a altura da tela, como faz a mira de verdade. */
-.scope-mask {
-  position: absolute; inset: 0;
-  background: radial-gradient(
-    circle at center,
-    transparent 0 33vh,
-    rgba(0, 0, 0, 0.55) 33vh 34vh,
-    rgba(3, 4, 6, 0.985) 34.5vh
-  );
-}
-.scope-line { position: absolute; background: rgba(0, 0, 0, 0.85); }
-.scope-line.v { left: 50%; top: 0; bottom: 0; width: 1px; transform: translateX(-50%); }
-.scope-line.h { top: 50%; left: 0; right: 0; height: 1px; transform: translateY(-50%); }
-.scope-dot {
-  position: absolute; left: 50%; top: 50%; width: 4px; height: 4px;
-  transform: translate(-50%, -50%); background: #12140f; border-radius: 50%;
-}
-
-/* ---- de onde veio o dano ---- */
-#hit-dirs {
-  position: absolute; left: 50%; top: 50%;
-  width: 0; height: 0; pointer-events: none;
-}
-.hit-dir {
-  position: absolute; left: 0; top: 0;
-  width: 0; height: 0;
-  transition: opacity 160ms linear;
-}
-/* A seta e' desenhada bem acima da origem; girar o pai a leva pro lado certo. */
-.hit-dir::before {
-  content: ''; position: absolute;
-  left: -13px; top: -104px;
-  border-left: 13px solid transparent;
-  border-right: 13px solid transparent;
-  border-bottom: 20px solid rgba(255, 60, 48, 0.92);
-  filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.9));
-}
-
-#damage-vignette, #low-hp-vignette {
-  position: absolute; inset: 0; pointer-events: none;
-}
-#damage-vignette {
-  opacity: 0;
-  background: radial-gradient(ellipse at center, transparent 35%, rgba(190, 20, 20, 0.85) 100%);
-  transition: opacity 420ms ease-out;
-}
-#damage-vignette.on { opacity: 1; transition: opacity 40ms linear; }
-#low-hp-vignette {
-  opacity: 0;
-  background: radial-gradient(ellipse at center, transparent 30%, rgba(120, 0, 0, 0.6) 100%);
-  animation: pulse 1.4s ease-in-out infinite;
-}
-@keyframes pulse { 0%, 100% { filter: brightness(0.7); } 50% { filter: brightness(1.3); } }
-
-
-#hud-bottom-right { position: absolute; right: 32px; bottom: 28px; text-align: right; }
-#ammo-row { font-size: 44px; font-weight: 700; line-height: 1; letter-spacing: -1px; }
-#ammo-sep, #ammo-reserve { font-size: 24px; opacity: 0.55; font-weight: 400; }
-#ammo-mag.empty { color: var(--danger); }
-#weapon-name { margin-top: 6px; font-size: 13px; letter-spacing: 3px; opacity: 0.6; }
-#reload-hint { margin-top: 6px; font-size: 12px; letter-spacing: 2px; color: var(--accent); animation: blink 900ms steps(2, end) infinite; }
-@keyframes blink { 50% { opacity: 0.25; } }
-
-#wave-mod {
-  margin-left: 10px; padding: 2px 8px; font-size: 12px; letter-spacing: 3px;
-  background: var(--accent); color: #10120f; vertical-align: middle;
-}
-#wave-mod:empty { display: none; }
-
-
-#weapon-wheel {
-  position: absolute; right: 26px; bottom: 148px;
-  display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
-}
-.wslot {
-  font-size: 12px; letter-spacing: 2px; opacity: 0.3;
-  padding: 3px 10px; border-right: 2px solid transparent;
-  transition: opacity 160ms, border-color 160ms;
-}
-.wslot.active { opacity: 1; border-right-color: var(--accent); }
-.wslot.locked { opacity: 0.12; text-decoration: line-through; }
-
-#center-toast {
-  position: absolute; left: 50%; top: 32%; transform: translateX(-50%);
-  font-size: 30px; letter-spacing: 8px; text-align: center;
-  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.9);
-  animation: toast 2s ease-out forwards;
-}
-#center-toast .sub { display: block; font-size: 14px; letter-spacing: 4px; opacity: 0.6; margin-top: 10px; }
-@keyframes toast {
-  0% { opacity: 0; transform: translateX(-50%) scale(0.9); }
-  15% { opacity: 1; transform: translateX(-50%) scale(1); }
-  75% { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-#killfeed { position: absolute; right: 26px; top: 106px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.kf {
-  display: flex; align-items: center; gap: 8px;
-  font-size: 12px; letter-spacing: 1px; padding: 4px 10px;
-  background: rgba(0, 0, 0, 0.5); border-left: 2px solid var(--accent);
-  animation: kf 2.6s ease-out forwards;
-}
-.kf img { width: 46px; opacity: 0.9; }
-.kf .victim { opacity: 0.85; }
-.kf.head { border-left-color: var(--danger); color: var(--danger); }
-@keyframes kf { 0% { opacity: 0; transform: translateX(14px); } 10%, 70% { opacity: 1; transform: none; } 100% { opacity: 0; } }
-
-/* ============ Telas ============ */
-.screen {
-  position: fixed; inset: 0; z-index: 20;
-  display: flex; align-items: center; justify-content: center;
-  background: radial-gradient(ellipse at center, rgba(12, 14, 18, 0.86), rgba(6, 7, 9, 0.97));
-  backdrop-filter: blur(4px);
-}
-.panel {
-  text-align: center; padding: 40px 52px; max-width: 560px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(10, 12, 16, 0.7);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
-}
-.panel h1 { font-size: 62px; letter-spacing: 6px; font-weight: 700; }
-.panel h1 .dot { color: var(--accent); }
-.panel h2 { font-size: 34px; letter-spacing: 8px; margin-bottom: 22px; }
-.panel h2.dead { color: var(--danger); }
-.panel h2.won { color: var(--good); }
-.tagline { margin: 10px 0 28px; opacity: 0.55; font-size: 13px; letter-spacing: 1px; line-height: 1.7; }
-.hint { margin-top: 22px; font-size: 11px; opacity: 0.35; letter-spacing: 1px; }
-
-button {
-  font-family: var(--font); font-size: 15px; letter-spacing: 4px;
-  padding: 14px 42px; cursor: pointer; border: none; display: block;
-  width: 100%; margin: 0 auto; transition: transform 120ms, filter 120ms;
-}
-button:hover { transform: translateY(-1px); filter: brightness(1.12); }
-button:active { transform: translateY(1px); }
-button.primary { background: var(--accent); color: #10120f; font-weight: 700; }
-button.ghost { background: transparent; color: var(--ink); border: 1px solid rgba(255, 255, 255, 0.16); margin-top: 10px; }
-
-.panel.wide { max-width: 760px; }
-
-#upgrade-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 26px 0 4px; }
-.up-card {
-  display: flex; flex-direction: column; gap: 10px;
-  padding: 20px 18px; cursor: pointer; text-align: left;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-top: 2px solid var(--accent-dim);
-  transition: background 140ms, border-color 140ms, transform 140ms;
-}
-.up-card:hover, .up-card:focus-visible {
-  background: rgba(255, 157, 46, 0.1);
-  border-top-color: var(--accent);
-  transform: translateY(-3px);
-  outline: none;
-}
-.up-key {
-  font-size: 11px; letter-spacing: 2px; opacity: 0.4;
-}
-.up-name { font-size: 15px; letter-spacing: 2px; color: var(--accent); font-weight: 700; }
-.up-desc { font-size: 12px; line-height: 1.6; opacity: 0.92; color: #cfcbc5; }
-.up-stacks { font-size: 10px; letter-spacing: 1px; opacity: 0.38; margin-top: auto; }
-
-.taken { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-bottom: 22px; }
-.taken .chip {
-  font-size: 10px; letter-spacing: 1px; padding: 4px 9px;
-  border: 1px solid rgba(255, 157, 46, 0.35); color: var(--accent); opacity: 0.85;
-}
-
-.mode-picker { display: flex; flex-direction: column; gap: 9px; }
-.mode-hint {
-  margin-top: 14px; font-size: 11px; line-height: 1.8; opacity: 0.45; letter-spacing: 1px;
-}
-
-/* --- painel do campo de tiro --- */
-#range-panel {
-  position: absolute; left: 24px; top: 232px;
-  min-width: 190px; padding: 11px 14px;
-  background: rgba(8, 10, 14, 0.6);
-  border-left: 2px solid var(--accent);
-  font-size: 11px; letter-spacing: 2px;
-}
-.rp-title { color: var(--accent); font-weight: 700; margin-bottom: 9px; }
-.rp-row { display: flex; justify-content: space-between; gap: 16px; margin-top: 4px; opacity: 0.75; }
-.rp-row b { font-weight: 700; opacity: 1; font-variant-numeric: tabular-nums; }
-.rp-row.group { margin-top: 9px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
-.rp-row.group b { color: var(--accent); font-size: 14px; }
-.rp-foot { margin-top: 10px; font-size: 9px; opacity: 0.35; }
-
-.controls-grid {
-  display: grid; grid-template-columns: auto 1fr; gap: 9px 20px;
-  margin-top: 30px; text-align: left; font-size: 12px; opacity: 0.7;
-}
-.controls-grid > div:nth-child(even) { opacity: 0.65; align-self: center; }
 kbd {
-  display: inline-block; padding: 3px 7px; margin-right: 3px; font-size: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.2); border-bottom-width: 2px; border-radius: 3px;
-  background: rgba(255, 255, 255, 0.05);
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.7em;
+  height: 1.7em;
+  padding: 0 0.45em;
+  border-radius: 0.25em;
+  background: var(--cal);
+  color: var(--casco);
+  font: inherit;
+  font-variation-settings: var(--normal);
+  font-weight: 750;
+  font-size: 0.88em;
+  line-height: 1;
+  box-shadow: 0 0.16em 0 #a9a497;
 }
 
-.settings { margin-bottom: 26px; text-align: left; }
-.settings label { display: block; margin-bottom: 16px; font-size: 12px; letter-spacing: 1px; opacity: 0.8; }
-.settings label span { display: flex; justify-content: space-between; margin-bottom: 6px; }
-.settings label b { color: var(--accent); }
-.settings input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
-.settings label.toggle span { margin-bottom: 0; align-items: center; }
-.settings label.toggle input { accent-color: var(--accent); cursor: pointer; width: 16px; height: 16px; }
+/* ------------------------------------------------------------------ carregando */
 
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-bottom: 26px; }
-.stats > div { display: flex; flex-direction: column; gap: 5px; }
-.stats b { font-size: 30px; color: var(--accent); font-weight: 700; }
-.stats span { font-size: 10px; letter-spacing: 2px; opacity: 0.45; }
-.best { font-size: 12px; letter-spacing: 2px; opacity: 0.5; margin-bottom: 22px; }
-.best.new { color: var(--accent); opacity: 1; }
+#loading {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-content: center;
+  gap: 26px;
+  background: var(--casco);
+  transition: opacity 0.35s;
+}
+#loading.saindo { opacity: 0; pointer-events: none; }
+#loading .marca { width: 150px; height: 90px; color: var(--cal); justify-self: center; }
+/* A linha d'agua sobe pelo disco conforme carrega. */
+#loading .nivel { width: 260px; height: 6px; background: var(--casco-claro); overflow: hidden; }
+#loading .nivel i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: var(--boia);
+  transform: scaleX(var(--parte, 0.06));
+  transform-origin: left;
+  transition: transform 0.3s ease-out;
+}
+#loading p { text-align: center; color: var(--cal-fraca); font-size: 16px; }
 
-/* --- medidor de desempenho (F3) --- */
+/* ----------------------------------------------------------------- desempenho */
+
 #perf {
-  position: absolute; left: 24px; top: 236px;
-  padding: 7px 11px; font-size: 11px; line-height: 1.7;
-  letter-spacing: 1px; white-space: pre;
-  background: rgba(8, 10, 14, 0.72); border-left: 2px solid var(--good);
-  font-variant-numeric: tabular-nums; color: var(--ink);
+  position: absolute;
+  left: 50%;
+  bottom: 1em;
+  transform: translateX(-50%);
+  padding: 0.6em 0.9em;
+  background: rgba(8, 15, 21, 0.86);
+  color: var(--cal);
+  font: 500 12px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre;
+  z-index: 40;
 }
-/* Renderizacao por software: o numero nao vai melhorar mexendo no jogo. */
-#perf.alerta { border-left-color: var(--danger); color: var(--danger); }
+#perf.alerta { background: rgba(120, 24, 10, 0.92); }
 
-/* Credito de licenca na tela inicial: obrigacao do CC BY do modelo do fuzil. */
-.credito { opacity: .48; margin-top: 14px; line-height: 1.7; }
-.credito b { opacity: .9; font-weight: 400; }
-.credito a { color: var(--accent); text-decoration: none; }
-.credito a:hover { text-decoration: underline; }
-
-/* ============ Competitivo ============ */
-/* Cores fixas por TIME, nao por "amigo/inimigo": no meio da partida os lados
-   trocam, e a cor acompanhar o time e' o que deixa o killfeed legivel. */
-#hud { --atk: #f0a640; --def: #6fb2ff; }
-#hud.comp #scoreboard, #hud.comp #wave-line, #hud.comp #hud-top-right,
-#hud.comp #killfeed, #hud.comp #kill-banner, #hud.comp #rank-badge { display: none; }
-.c-root { position: absolute; inset: 0; }
-[data-team="atk"] { --tc: var(--atk); }
-[data-team="def"] { --tc: var(--def); }
-
-.c-top {
-  position: absolute; left: 50%; top: 14px; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 10px;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
-.c-pips { display: flex; gap: 4px; width: 92px; }
-.c-pips.us { justify-content: flex-end; }
-.c-pips i {
-  width: 14px; height: 20px; background: var(--tc); border-radius: 2px;
-  box-shadow: 0 0 6px rgba(0, 0, 0, 0.5);
-}
-.c-pips i.dead { background: rgba(255, 255, 255, 0.1); box-shadow: none; }
-.c-score {
-  min-width: 46px; padding: 4px 8px; text-align: center;
-  font-size: 26px; font-weight: 700; line-height: 1;
-  background: rgba(8, 10, 14, 0.7); border-bottom: 3px solid var(--tc); color: var(--tc);
-}
-.c-clock {
-  min-width: 86px; padding: 4px 10px 3px; text-align: center;
-  background: rgba(8, 10, 14, 0.8);
-}
-.c-time { font-size: 22px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
-.c-clock-sub { font-size: 9px; letter-spacing: 2px; opacity: 0.5; margin-top: 3px; }
-.c-clock.freeze .c-time { color: var(--accent); }
-.c-clock.planted { background: rgba(120, 10, 6, 0.85); animation: c-pulse 1s ease-in-out infinite; }
-.c-clock.planted .c-time { font-size: 15px; letter-spacing: 3px; color: #ffd2c8; padding: 3px 0; }
-@keyframes c-pulse { 50% { background: rgba(200, 24, 12, 0.9); } }
-
-.c-left { position: absolute; left: 22px; top: 218px; width: 300px; }
-.c-region {
-  font-size: 11px; letter-spacing: 3px; color: var(--accent); margin-bottom: 12px;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
-}
-.c-radio { display: flex; flex-direction: column; gap: 4px; }
-.c-radio-line {
-  font-size: 12px; padding: 3px 8px; background: rgba(8, 10, 14, 0.55);
-  border-left: 2px solid var(--tc); animation: c-fade 5.2s ease-out forwards;
-}
-.c-radio-line b { color: var(--tc); margin-right: 8px; font-weight: 700; }
-@keyframes c-fade { 0% { opacity: 0; transform: translateX(-8px); } 6%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
-
-.c-wallet { position: absolute; left: 24px; bottom: 132px; }
-.c-money { font-size: 24px; font-weight: 700; color: var(--good); text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8); }
-.c-money-fx { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
-.c-delta { font-size: 12px; letter-spacing: 1px; animation: c-fade 3.2s ease-out forwards; }
-.c-delta.up { color: var(--good); }
-.c-delta.down { color: var(--danger); }
-.c-equip { display: flex; gap: 6px; margin-top: 6px; }
-.c-tag {
-  font-size: 10px; letter-spacing: 2px; padding: 3px 7px;
-  background: rgba(88, 166, 255, 0.16); color: #9ccaff; border: 1px solid rgba(88, 166, 255, 0.35);
-}
-.c-tag.kit { background: rgba(74, 222, 128, 0.14); color: var(--good); border-color: rgba(74, 222, 128, 0.35); }
-.c-tag.bomb { background: rgba(255, 59, 48, 0.2); color: #ff8a80; border-color: rgba(255, 59, 48, 0.5); animation: blink 1.2s steps(2, end) infinite; }
-
-.c-feed { position: absolute; right: 26px; top: 236px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.c-kf {
-  display: flex; align-items: center; gap: 8px;
-  font-size: 12px; padding: 4px 10px; background: rgba(0, 0, 0, 0.55);
-  animation: c-fade 6.5s ease-out forwards;
-}
-.c-kf.me { outline: 1px solid rgba(255, 70, 60, 0.85); background: rgba(40, 0, 0, 0.6); }
-.c-kf .who { color: var(--tc, #ddd); font-weight: 700; }
-.c-kf img { width: 46px; opacity: 0.9; }
-.c-kf .hs { font-size: 10px; color: var(--danger); font-weight: 700; letter-spacing: 1px; }
-
-.c-banner {
-  position: absolute; left: 50%; top: 22%; transform: translateX(-50%);
-  text-align: center; padding: 14px 46px 12px;
-  background: linear-gradient(90deg, transparent, rgba(8, 10, 14, 0.82) 18%, rgba(8, 10, 14, 0.82) 82%, transparent);
-}
-.c-banner.on { animation: c-banner 320ms ease-out; }
-.c-banner-title { font-size: 30px; letter-spacing: 8px; font-weight: 700; }
-.c-banner-sub { font-size: 12px; letter-spacing: 3px; opacity: 0.7; margin-top: 8px; }
-.c-banner.win .c-banner-title { color: var(--good); }
-.c-banner.loss .c-banner-title { color: var(--danger); }
-.c-banner.neutral .c-banner-title { color: var(--accent); }
-@keyframes c-banner { from { opacity: 0; transform: translateX(-50%) scaleX(0.7); } }
-
-.c-hint, .c-buyhint, .c-spectate {
-  position: absolute; left: 50%; transform: translateX(-50%);
-  font-size: 12px; letter-spacing: 2px; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
-  white-space: nowrap;
-}
-.c-hint { top: 62%; color: #fff; }
-.c-buyhint { bottom: 168px; color: var(--accent); }
-.c-spectate { bottom: 190px; font-size: 14px; padding: 6px 16px; background: rgba(8, 10, 14, 0.7); }
-.c-spectate b { color: var(--accent); margin: 0 6px; }
-.c-spectate small { opacity: 0.5; font-size: 10px; margin-left: 10px; }
-
-.c-progress { position: absolute; left: 50%; top: 57%; transform: translateX(-50%); width: 280px; text-align: center; }
-.c-progress-label { font-size: 11px; letter-spacing: 3px; margin-bottom: 6px; text-shadow: 0 1px 4px #000; }
-.c-progress-bar { height: 6px; background: rgba(255, 255, 255, 0.15); }
-.c-progress-fill { height: 100%; width: 0; background: var(--accent); }
-
-.c-flash { position: absolute; inset: 0; background: #fff; opacity: 0; z-index: 3; }
-.c-smoke { position: absolute; inset: 0; background: #8d8f8c; opacity: 0; }
-
-/* --- placar (Tab) --- */
-.c-board {
-  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: min(760px, 92vw); padding: 16px 18px 18px; z-index: 2;
-  background: rgba(8, 10, 14, 0.9); border: 1px solid rgba(255, 255, 255, 0.08);
-}
-.c-board-head { display: flex; justify-content: space-between; font-size: 11px; letter-spacing: 3px; opacity: 0.55; margin-bottom: 10px; }
-.c-board-team { margin-top: 10px; }
-.c-board-title { display: flex; align-items: baseline; gap: 12px; padding: 4px 0; border-bottom: 2px solid var(--tc); color: var(--tc); }
-.c-board-title b { font-size: 24px; }
-.c-board-title span { font-size: 12px; letter-spacing: 3px; }
-.c-board-row {
-  display: grid; grid-template-columns: 1fr 70px 90px 34px 34px 34px; align-items: center;
-  gap: 8px; padding: 4px 6px; font-size: 13px; font-variant-numeric: tabular-nums;
-}
-.c-board-row:nth-child(even) { background: rgba(255, 255, 255, 0.03); }
-.c-board-row.cab { font-size: 9px; letter-spacing: 2px; opacity: 0.45; background: none; }
-.c-board-row span:nth-child(n+3) { text-align: right; }
-.c-board-row.me { background: rgba(255, 157, 46, 0.14); }
-.c-board-row.me .nome { color: var(--accent); font-weight: 700; }
-.c-board-row.dead { opacity: 0.38; }
-.c-board-row .arma img { width: 52px; opacity: 0.85; display: block; }
-.c-bomb-dot { display: inline-block; width: 8px; height: 8px; margin-left: 8px; background: var(--danger); border-radius: 50%; }
-
-/* --- loja (B) --- */
-.c-shop {
-  position: absolute; inset: 0; z-index: 2; pointer-events: auto;
-  display: flex; align-items: center; justify-content: center;
-  background: rgba(4, 5, 7, 0.45);
-}
-.c-shop-panel {
-  width: min(980px, 96vw); padding: 18px 20px 14px;
-  background: rgba(10, 12, 16, 0.94); border: 1px solid rgba(255, 255, 255, 0.1);
-  border-top: 2px solid var(--accent); box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
-}
-.c-shop-head { display: flex; align-items: baseline; gap: 18px; margin-bottom: 14px; }
-.c-shop-title { font-size: 20px; letter-spacing: 8px; font-weight: 700; }
-.c-shop-reason { flex: 1; font-size: 11px; letter-spacing: 2px; color: var(--danger); }
-.c-shop-money { font-size: 22px; font-weight: 700; color: var(--good); }
-.c-shop-cols { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
-.c-shop-col { display: flex; flex-direction: column; gap: 8px; }
-.c-shop-coltitle { font-size: 10px; letter-spacing: 3px; opacity: 0.45; padding-bottom: 4px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
-.c-item {
-  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
-  width: 100%; padding: 10px 10px 8px; margin: 0; text-align: left; letter-spacing: 1px;
-  background: rgba(255, 255, 255, 0.04); color: var(--ink);
-  border: 1px solid rgba(255, 255, 255, 0.08); font-size: 12px;
-}
-.c-item:hover:not(:disabled) { background: rgba(255, 157, 46, 0.14); border-color: var(--accent); }
-.c-item:disabled { cursor: default; transform: none; filter: none; }
-.c-item.poor { opacity: 0.45; }
-.c-item.poor .c-item-price { color: var(--danger); }
-.c-item.owned { border-color: rgba(74, 222, 128, 0.4); }
-.c-item-icon { height: 30px; display: flex; align-items: center; }
-.c-item-icon img { width: 96px; max-height: 30px; object-fit: contain; }
-.c-item-icon.txt { font-size: 16px; color: #9ccaff; }
-.c-item-name { font-size: 11px; letter-spacing: 1px; }
-.c-item-price { font-size: 13px; font-weight: 700; color: var(--good); }
-.c-item-tag { position: absolute; right: 8px; top: 8px; font-size: 9px; letter-spacing: 1px; color: var(--good); }
-.c-shop-foot { margin-top: 12px; font-size: 10px; letter-spacing: 1px; opacity: 0.4; text-align: center; }
-
-/* --- tela inicial: dificuldade dos bots --- */
-.bot-level { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; }
-.bot-level span { font-size: 10px; letter-spacing: 3px; opacity: 0.45; margin-right: 6px; }
-.bot-level button {
-  flex: 1; padding: 7px 0; font-size: 11px; letter-spacing: 2px; margin: 0;
-  background: transparent; color: var(--ink); border: 1px solid rgba(255, 255, 255, 0.14); opacity: 0.6;
-}
-.bot-level button.on { opacity: 1; border-color: var(--accent); color: var(--accent); }
-
-/* --- tela inicial em duas colunas: modos de um lado, controles do outro ---
-   Em uma coluna so' ela passava da altura de uma tela de 720p, e como o painel
-   e' centralizado, cortava o topo E o pe' — o botao de jogar sumia. */
-.screen { overflow-y: auto; }
-.start-panel {
-  max-width: 1060px; display: grid; grid-template-columns: 1fr 1fr; gap: 40px;
-  text-align: left; padding: 34px 40px; margin: auto;
-}
-.start-panel h1 { font-size: 52px; }
-.start-panel .tagline { margin-bottom: 20px; }
-.start-panel .controls-grid { margin-top: 0; gap: 6px 16px; font-size: 11px; }
-.start-panel .hint { margin-top: 14px; }
-@media (max-width: 900px) { .start-panel { grid-template-columns: 1fr; } }
-
-/* No competitivo a barra do placar ocupa o topo; a bussola desce pra baixo
-   dela, e a lista de armas mostra so' o que voce tem na mao. */
-#hud.comp #hud-top-center { top: 66px; }
-#hud.comp .wslot.locked { display: none; }
