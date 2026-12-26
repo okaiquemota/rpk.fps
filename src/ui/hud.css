@@ -473,7 +473,11 @@
 .c-assistindo span { align-self: center; padding-right: 1.2em; font-size: 1.05em; color: var(--cal-fraca); }
 
 /* Quem te derrubou, com o que, e o que voce tinha feito nele. */
-.c-morte { position: absolute; left: 50%; bottom: 24%; translate: -50% 0; display: flex; align-items: center; background: var(--casco-vidro); border-left: 0.4em solid var(--time); }
+.c-morte { position: absolute; left: 50%; top: 20%; translate: -50% 0; display: flex; align-items: center; background: var(--casco-vidro); border-left: 0.4em solid var(--time); }
+.c-morte:not([data-time]) { --time: var(--zarcao); }
+/* Etiqueta presa em quem atirou, com a ponta nele. */
+.c-morte.presa { translate: -50% calc(-100% - 0.9em); }
+.c-morte.presa::after { content: ''; position: absolute; left: calc(50% - 0.8em); top: 100%; border: 0.8em solid transparent; border-top-color: var(--casco-vidro); border-bottom: 0; }
 .c-morte .texto { padding: 0.95em 1.3em 0.95em 1.2em; }
 .c-morte b { display: block; font-size: 1.65em; font-weight: 850; }
 .c-morte span { display: block; margin-top: 0.3em; font-size: 1.1em; color: var(--cal-fraca); }
@@ -575,6 +579,10 @@
 #hud:not([data-modo='waves']) .h-onda, #hud:not([data-modo='firefight']) .h-topo .placar { display: none; }
 #hud[data-modo='comp'] :is(.h-topo, .h-pontos), #hud[data-modo='range'] .h-pontos { display: none; }
 #hud:not([data-modo='range']) .h-treino { display: none; }
+/* Morto, o que era da sua mao e do seu corpo sai da tela. */
+#hud :is(#crosshair, .h-slots, .h-arma, .h-vida, .c-carteira) { transition: opacity 0.25s; }
+#hud.caido :is(#crosshair, .h-slots, .h-arma, .h-vida, .h-direcao, .h-recarga, .h-dica, .h-aviso, .c-carteira, .c-dica, .c-dica-loja) { opacity: 0 !important; }
+
 /* Com a loja ou o placar abertos, o resto cala. */
 #hud.com-loja :is(#crosshair, .h-slots, .h-arma, .c-faixa, .c-dica-loja, .c-dica) { visibility: hidden; }
 #hud.com-placar :is(#crosshair, .c-faixa, .h-abate, .c-morte, .c-dica-loja, .h-dica, .h-aviso, .h-recarga) { visibility: hidden; }
