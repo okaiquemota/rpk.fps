@@ -205,6 +205,21 @@ export class WeaponAnimator {
     a.play();
   }
 
+  /** Congela um clipe num ponto (0 a 1), so' pra medir a pose na montagem. */
+  posar(chave: ClipeBase | ClipeUnico, em: number): void {
+    this.mixer.stopAllAction();
+    this.unico = null;
+    const a = this.acoes.get(chave);
+    if (!a) return;
+    a.reset();
+    a.setEffectiveWeight(1);
+    a.play();
+    // Um fio antes do fim: no ultimo instante o clipe termina e a pose some.
+    a.time = a.getClip().duration * Math.min(em, 0.9999);
+    this.mixer.update(0);
+    if (chave === 'idle') { this.base = a; this.baseAtual = 'idle'; }
+  }
+
   dispose(): void {
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.mixer.getRoot() as THREE.Object3D);

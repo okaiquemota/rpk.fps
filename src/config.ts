@@ -99,10 +99,12 @@ export type Qualidade = 'baixa' | 'media' | 'alta';
 export const QUALIDADES: Record<Qualidade, {
   amostras: number; oclusao: boolean; brilho: boolean; nitidez: number;
   sombra: number; borda: number; encolheTela: boolean;
+  /** Sombra do sol da arma sobre a mao e vice-versa. */
+  sombraDaArma: boolean;
 }> = {
-  baixa: { amostras: 0, oclusao: false, brilho: false, nitidez: 0, sombra: 1024, borda: 1, encolheTela: true },
-  media: { amostras: 4, oclusao: false, brilho: true, nitidez: 0.1, sombra: 2048, borda: 1.4, encolheTela: false },
-  alta: { amostras: 4, oclusao: true, brilho: true, nitidez: 0.12, sombra: 4096, borda: 2.2, encolheTela: false },
+  baixa: { amostras: 0, oclusao: false, brilho: false, nitidez: 0, sombra: 1024, borda: 1, encolheTela: true, sombraDaArma: false },
+  media: { amostras: 4, oclusao: false, brilho: true, nitidez: 0.1, sombra: 2048, borda: 1.4, encolheTela: false, sombraDaArma: true },
+  alta: { amostras: 4, oclusao: true, brilho: true, nitidez: 0.12, sombra: 4096, borda: 2.2, encolheTela: false, sombraDaArma: true },
 };
 
 /** Oclusao de ambiente: alcance em metros e peso do canto escuro. */

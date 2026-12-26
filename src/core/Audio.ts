@@ -3,6 +3,7 @@ import { clamp, randRange } from './math';
 /** Posicao no mundo, pros sons que vem de algum lugar. */
 import { fetchShotSamples, decodeShotSamples, SHELL_KEY, type RawSamples, type SampleBank } from './ShotSamples';
 import type { WeaponId } from '../weapons/WeaponDefs';
+import type { SomDaMao } from '../weapons/empunhaduras';
 
 /**
  * Quanto a amostra de tiro entra mais baixa que o sintetizado.
@@ -475,19 +476,40 @@ export class AudioManager {
   }
 
   /**
-   * Recarga em tres tempos, como a de verdade: o pente saindo, o pente
-   * entrando e o ferrolho armando.
+   * As maos na arma: pente saindo, pente entrando, ferrolho puxado e solto. Quem diz
+   * a hora e' a sequencia da propria arma (`empunhaduras.ts`), entao o som cai junto
+   * com o gesto.
    */
-  reload(stage: 'out' | 'in'): void {
-    if (stage === 'out') {
-      this.burst(0.035, 0.2, 'bandpass', 1500, 2.4, { drive: 1.5, reverb: 0.12 });
-      this.blip(420, 240, 0.05, 0.11, 'square');
-    } else {
-      this.burst(0.045, 0.26, 'bandpass', 900, 1.8, { drive: 1.8, reverb: 0.14 });
-      this.blip(300, 170, 0.06, 0.14, 'square');
-      // ferrolho armando, logo depois do pente encaixar
-      this.burst(0.04, 0.22, 'highpass', 2800, 1.6, { delay: 0.13, drive: 1.6, reverb: 0.12 });
-      this.burst(0.05, 0.18, 'bandpass', 1200, 2, { delay: 0.19, drive: 1.4 });
+  mao(som: SomDaMao): void {
+    const v = randRange(0.95, 1.05);
+    switch (som) {
+      case 'solta':
+        // Botao do retem e o pente raspando no poco.
+        this.burst(0.012, 0.22, 'highpass', 3200 * v, 1.2, { drive: 1.6 });
+        this.burst(0.09, 0.13, 'bandpass', 1450 * v, 1.6, { delay: 0.018, drive: 1.4, reverb: 0.1 });
+        this.blip(420 * v, 240, 0.05, 0.08, 'square');
+        break;
+      case 'encaixa':
+        this.burst(0.05, 0.12, 'bandpass', 1300 * v, 1.6, { drive: 1.4 });
+        this.burst(0.035, 0.32, 'bandpass', 760 * v, 1.5, { delay: 0.05, drive: 2, reverb: 0.14 });
+        this.burst(0.014, 0.2, 'highpass', 3600 * v, 1.4, { delay: 0.055, drive: 1.6 });
+        this.blip(260 * v, 140, 0.07, 0.17, 'triangle', { delay: 0.05 });
+        break;
+      case 'puxa':
+        // Metal correndo em metal, com a batida no fim do curso.
+        this.burst(0.075, 0.15, 'bandpass', 2500 * v, 1.3, { drive: 1.6, reverb: 0.1 });
+        this.burst(0.025, 0.26, 'bandpass', 1500 * v, 2, { delay: 0.07, drive: 1.8, reverb: 0.12 });
+        break;
+      case 'bate':
+        this.burst(0.02, 0.32, 'highpass', 2600 * v, 1.3, { drive: 2, reverb: 0.14 });
+        this.burst(0.045, 0.26, 'bandpass', 1050 * v, 1.8, { delay: 0.006, drive: 1.8 });
+        this.blip(340 * v, 190, 0.05, 0.14, 'triangle');
+        break;
+      case 'cartucho':
+        this.burst(0.05, 0.11, 'bandpass', 1900 * v, 1.8, { drive: 1.3 });
+        this.burst(0.02, 0.26, 'bandpass', 2700 * v, 2.2, { delay: 0.045, drive: 1.7, reverb: 0.1 });
+        this.blip(520 * v, 330, 0.035, 0.09, 'triangle', { delay: 0.045 });
+        break;
     }
   }
 

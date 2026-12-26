@@ -80,6 +80,11 @@ export interface ModelSpec {
    * aparecer no unico momento em que ninguem esperava.
    */
   reloadBones?: readonly string[];
+  /**
+   * Os ossos que as maos acompanham. `pente` e' o avulso, medido onde ele termina a
+   * recarga (encaixado), que e' onde a mao dele foi posta.
+   */
+  juntas?: Partial<Record<NomeDaJunta, string>>;
 }
 
 /**
@@ -111,6 +116,7 @@ export const SPECS: Partial<Record<WeaponId, ModelSpec>> = {
     // O pente avulso: 266 vertices com centro em (-2.74, -3.06, -1.65),
     // enquanto todo o resto da arma vive a menos de uma unidade da origem.
     reloadBones: ['Bone002_01'],
+    juntas: { arma: 'Bone_00', pente: 'Bone002_01', ferrolho: 'Bone003_03' },
   },
   shotgun: { url: shotgunUrl, length: 0.66, offset: [-0.04, 0.025, 0.03], adsOffset: [0, 0, 0], yaw: Math.PI / 2 },
   sniper: { url: sniperUrl, length: 0.78, offset: [-0.04, 0.03, 0.03], adsOffset: [0, 0, 0], yaw: Math.PI / 2 },
@@ -137,7 +143,12 @@ export interface WeaponModel {
   hidden?: OssoOculto[];
   /** Ossos que so' aparecem na recarga — ver `reloadBones` em `SPECS`. */
   hiddenReload?: OssoOculto[];
+  /** Ossos que a mao acompanha, cada um com a pose em que a mao foi medida. */
+  ossos?: Partial<Record<NomeDaJunta, { no: THREE.Object3D; repouso: THREE.Matrix4 }>>;
 }
+
+/** O que da' pra segurar numa arma com esqueleto. */
+export type NomeDaJunta = 'arma' | 'pente' | 'ferrolho';
 
 /**
  * Carrega os modelos das armas.
@@ -329,9 +340,31 @@ function prepare(
   const finalBox = medirCaixa(root);
   const muzzle = pontaDoCano(root, finalBox);
 
+  let ossos: WeaponModel['ossos'];
+  if (spec.juntas && animator) {
+    const pose = (nome: string): { no: THREE.Object3D; repouso: THREE.Matrix4 } | null => {
+      const no = root.getObjectByName(nome);
+      return no ? { no, repouso: no.matrixWorld.clone() } : null;
+    };
+    ossos = {};
+    // O pente avulso so' tem escala e lugar certos no fim do clipe: roda ele uma vez.
+    animator.posar('reload', 1);
+    mostrar(hiddenReload);
+    root.updateMatrixWorld(true);
+    const encaixado = spec.juntas.pente ? pose(spec.juntas.pente) : null;
+    animator.posar('idle', 0);
+    esconder(hiddenReload);
+    root.updateMatrixWorld(true);
+    for (const [junta, nome] of Object.entries(spec.juntas) as [NomeDaJunta, string][]) {
+      const p = junta === 'pente' ? encaixado : pose(nome);
+      if (p) ossos[junta] = p;
+    }
+  }
+
   return {
     object: root, muzzle, adsFix: new THREE.Vector3(...spec.adsOffset), animator,
     hidden: hidden.length ? hidden : undefined,
     hiddenReload: hiddenReload.length ? hiddenReload : undefined,
+    ossos,
   };
 }
