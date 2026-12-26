@@ -269,7 +269,7 @@ export class TacticalMap {
           // linha reta e da' um canto alto pra se esconder de pe'.
           if (w * h >= 2 && (c + r) % 2 === 0) {
             const s = 1.3;
-            P.engradado(obra, x0 + 0.15, alto, z0 + 0.15, x0 + 0.15 + s, alto + 1, z0 + 0.15 + s, 0xe9d9c2);
+            P.engradado(obra, x0 + 0.15, alto, z0 + 0.15, x0 + 0.15 + s, alto + 1, z0 + 0.15 + s, 0xfff6e6);
             por(x0 + 0.15, alto, z0 + 0.15, x0 + 0.15 + s, alto + 1, z0 + 0.15 + s, [0.34, 0.24, 0.14], 'madeira');
           }
         } else {
