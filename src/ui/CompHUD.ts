@@ -28,9 +28,8 @@ export interface Vivo { vida: number; eu?: boolean }
 export interface Destaque { nome: string; motivo: string }
 
 export interface FichaDaMorte {
-  quem: string; time: Team | null; arma: WeaponId; cabeca: boolean;
-  /** O que voce tinha tirado dele nesta rodada. */
-  causado: number;
+  /** Vazio: ninguem em particular (a explosao da carga). */
+  quem: string; time: Team | null; arma: WeaponId | null; detalhe: string;
 }
 
 /** Colunas da loja. A ordem dentro de cada uma e' a ordem de preco. */
@@ -155,7 +154,9 @@ export class CompHUD {
     const rotulo = el('div', 'rotulo', this.progresso);
     rotulo.append(this.progIcone, this.progRotulo, this.progSeg);
     el('div', 'barra', this.progresso).append(this.progBarra);
-    r.append(this.faixa, this.dica, this.dicaLoja, this.progresso, this.morte, this.assistindo);
+    r.append(this.faixa, this.dica, this.dicaLoja, this.progresso, this.assistindo);
+    // Esta vale em todo modo onde se morre, e o resto deste painel so' no competitivo.
+    this.hud.append(this.morte);
 
     // ---- telas ----
     r.append(this.geral, this.clarao, this.loja);
@@ -342,23 +343,35 @@ export class CompHUD {
   }
 
   showDeath(f: FichaDaMorte): void {
+    this.hideBanner();
     const m = this.morte;
     m.replaceChildren();
     if (f.time) m.dataset.time = f.time; else delete m.dataset.time;
     const t = el('div', 'texto', m);
-    const arma = WEAPON_DEFS[f.arma].name;
-    if (f.time === null) {
+    if (!f.quem) {
       el('b', '', t, 'Voce foi pego na explosao');
     } else {
       el('b', '', t, `${f.quem} te eliminou`);
-      el('span', '', t, `${arma}${f.cabeca ? ', tiro na cabeca' : ''}. `
-        + (f.causado > 0 ? `Voce tinha tirado ${f.causado} de vida.` : 'Voce nao acertou nenhum tiro.'));
+      el('span', '', t, f.detalhe);
+    }
+    if (f.quem && f.arma) {
       const img = el('img', '', m);
       img.src = weaponIcon(f.arma);
-      img.alt = arma;
+      img.alt = '';
     }
     m.classList.remove('hidden');
     this.morteT = 5;
+    this.prenderMorte(null);
+  }
+
+  /** Prende a etiqueta em cima de quem atirou (NDC). Sem ninguem a mostrar, ela fica no alto. */
+  prenderMorte(p: { x: number; y: number } | null): void {
+    const s = this.morte.style;
+    this.morte.classList.toggle('presa', p !== null);
+    if (!p) { s.left = s.top = ''; return; }
+    s.left = `${(clamp(p.x, -0.72, 0.72) * 50 + 50).toFixed(2)}%`;
+    // Com a faixa da rodada na tela, a etiqueta fica por baixo dela.
+    s.top = `${(50 - clamp(p.y, -0.2, this.faixaT > 0 ? 0.3 : 0.62) * 50).toFixed(2)}%`;
   }
 
   hideDeath(): void {

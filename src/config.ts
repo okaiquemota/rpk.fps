@@ -161,6 +161,61 @@ export const WAVES = {
   upgradeDelay: 1.5,
 } as const;
 
+/** A queda dos corpos (`comp/Boneco.ts`). So' imagem: nenhuma regra le' daqui. */
+export const TOMBO = {
+  gravidade: 14,
+  /** Fracao da velocidade que o ar tira por segundo. */
+  ar: 0.35,
+  atrito: 0.5,
+  /** Movimento das partes entre si que morre por segundo: carne, e nao elastico. */
+  amortece: 5,
+  /** Segundos ate' o corpo soltar de vez; as pernas cedem antes do tronco. */
+  tensao: 0.55,
+  perna: 0.34,
+  /** Ate' quando joelho, quadril e ombro respeitam o lado em que dobram. */
+  junta: 1.1,
+  /** Quanto do empurrao do tiro vai pro corpo inteiro, alem do ponto atingido. */
+  arrasta: 0.3,
+  /** Giro maximo no proprio eixo, em rad/s. */
+  giro: 1.3,
+  /** Depois disto ele para de ser calculado, mesmo tremendo. */
+  dorme: 5.5,
+  /** Nas ondas e no confronto: segundos no chao, e a quantos m/s ele afunda depois. */
+  fica: 6,
+  afunda: 0.22,
+  /** Metros por segundo que o ponto atingido ganha com cada arma. */
+  forca: { pistol: 1.6, deagle: 3, smg: 1.5, rifle: 2.3, shotgun: 0.7, sniper: 4, knife: 1.3, he: 6, flash: 1, smoke: 1 },
+  /** A cabeca e' leve: o mesmo tiro joga ela mais longe. */
+  naCabeca: 1.4,
+  /** A carga explodindo; o empurrao cai com a distancia. */
+  carga: 30,
+} as const;
+
+/** A camera quando voce morre: sai da cabeca e mostra a queda e quem atirou. */
+export const MORTE = {
+  /** Metros atras e acima do corpo. */
+  recuo: 2.6,
+  altura: 1.6,
+  /** Segundos de JOGO ate' chegar la' (a camera lenta estica isto). */
+  sai: 0.6,
+  fov: 58,
+  /** Quanto ela roda em volta do corpo, em rad/s. */
+  volta: 0.07,
+  /** Competitivo: ate' passar pros olhos de um aliado. Um clique pula, depois do minimo. */
+  assiste: 2.1,
+  pula: 0.5,
+  /** Ondas: ate' a tela de fim. */
+  fim: 2.6,
+} as const;
+
+/** Camera lenta: a que fracao o tempo cai, e por quantos segundos de relogio. */
+export const LENTA = {
+  morte: { fundo: 0.35, dura: 1.1 },
+  /** O abate que fecha a rodada, a onda ou o confronto. */
+  ultimo: { fundo: 0.28, dura: 1.15 },
+  carga: { fundo: 0.3, dura: 1.3 },
+} as const;
+
 export const FX = {
   /** Quantos cabem de cada coisa ao mesmo tempo. Cheio, o mais velho da' lugar. */
   maxDecals: 180,

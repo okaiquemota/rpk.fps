@@ -1,19 +1,17 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BOTS, GRENADES, PLAYER, TACTICAL } from '../config';
 import { AABB, clamp, damp, gaussian, randInt, randRange } from '../core/math';
 import { moveCharacter } from '../world/Physics';
 import type { Level } from '../world/Level';
 import { Weapon, type SpreadContext } from '../weapons/Weapon';
 import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs';
-import { armaDeFora } from '../weapons/armasDeFora';
 import { BASE_STATS } from '../player/Stats';
 import type { Agent, Team } from './types';
-import { makeBotBody, type BotBody, type Empunhadura } from './BotBodies';
+import { CROUCH_SCALE, Figura } from './Figura';
+import type { Golpe } from './Boneco';
 
 export const BOT_HEIGHT = 1.8;
 export const BOT_RADIUS = 0.32;
-const CROUCH_SCALE = 0.72;
 
 export interface BotSkill {
   reaction: number;
@@ -43,128 +41,6 @@ export interface BotWorld {
   botSpotted(bot: Bot, enemy: Agent): void;
 }
 
-// ---------------------------------------------------------------------------
-// Aparencia
-//
-// Um boneco de caixas como os inimigos das ondas, mas com UMA malha estatica
-// por time (tronco, colete, cabeca, bracos fundidos com cor por vertice) e so'
-// pernas e arma separadas. Dez bots com dez pecas cada seriam cem chamadas de
-// desenho — mais que o mapa inteiro. Assim sao quatro por bot.
-// ---------------------------------------------------------------------------
-
-const PALETA: Record<Team, { shirt: string; pants: string; vest: string; accent: string; face: string }> = {
-  // Corsarios: caqui e bandana cor de ferrugem.
-  atk: { shirt: '#7a6a4f', pants: '#4b4234', vest: '#3a3328', accent: '#b0472a', face: '#2a2420' },
-  // Guarda: azul-marinho e capacete azul claro — de longe, a cor do capacete
-  // e' o que diz de que lado o boneco esta'.
-  def: { shirt: '#3b4a5e', pants: '#2a3442', vest: '#1f2731', accent: '#5b93cf', face: '#c49a74' },
-};
-
-function paint(geo: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
-  const c = new THREE.Color(hex);
-  const n = geo.getAttribute('position').count;
-  const arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
-  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  return geo;
-}
-
-function box(w: number, h: number, d: number, x: number, y: number, z: number, hex: string): THREE.BufferGeometry {
-  return paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), hex);
-}
-
-/** Caixa comprida de `a` ate' `b` — braco. */
-function limb(a: THREE.Vector3, b: THREE.Vector3, t: number, hex: string): THREE.BufferGeometry {
-  const len = a.distanceTo(b);
-  const geo = new THREE.BoxGeometry(t, t, len);
-  const m = new THREE.Matrix4().lookAt(a, b, new THREE.Vector3(0, 1, 0));
-  geo.applyMatrix4(m);
-  geo.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
-  return paint(geo, hex);
-}
-
-interface SharedBotGeo {
-  body: Record<Team, THREE.BufferGeometry>;
-  leg: Record<Team, THREE.BufferGeometry>;
-  pack: THREE.BufferGeometry;
-  mat: THREE.MeshStandardMaterial;
-}
-let shared: SharedBotGeo | null = null;
-
-function sharedGeo(): SharedBotGeo {
-  if (shared) return shared;
-  const body = {} as Record<Team, THREE.BufferGeometry>;
-  const leg = {} as Record<Team, THREE.BufferGeometry>;
-  for (const team of ['atk', 'def'] as Team[]) {
-    const p = PALETA[team];
-    const partes = [
-      box(0.36, 0.18, 0.22, 0, 0.86, 0, p.pants),
-      box(0.44, 0.5, 0.24, 0, 1.19, 0, p.shirt),
-      box(0.48, 0.36, 0.3, 0, 1.22, 0, p.vest),
-      box(0.12, 0.08, 0.12, 0, 1.47, 0, p.face),
-      box(0.24, 0.26, 0.25, 0, 1.6, 0, '#c49a74'),
-      box(0.29, 0.12, 0.3, 0, 1.73, 0, p.accent),
-      // Corsario de bandana no rosto, guarda de oculos escuro.
-      team === 'atk'
-        ? box(0.25, 0.1, 0.26, 0, 1.53, -0.005, p.accent)
-        : box(0.25, 0.06, 0.04, 0, 1.63, -0.125, '#16181b'),
-      // Bracos segurando a arma: a mao direita no punho, a esquerda la' na frente.
-      limb(new THREE.Vector3(0.25, 1.38, 0.02), new THREE.Vector3(0.08, 1.26, -0.3), 0.11, p.shirt),
-      limb(new THREE.Vector3(-0.25, 1.38, 0.02), new THREE.Vector3(-0.02, 1.27, -0.5), 0.11, p.shirt),
-      box(0.08, 0.08, 0.08, 0.08, 1.26, -0.31, '#2a2622'),
-      box(0.08, 0.08, 0.08, -0.02, 1.27, -0.51, '#2a2622'),
-    ];
-    body[team] = mergeGeometries(partes, false)!;
-    for (const g of partes) g.dispose();
-
-    const pernas = [
-      box(0.17, 0.78, 0.2, 0, -0.39, 0, p.pants),
-      box(0.18, 0.12, 0.28, 0, -0.8, -0.03, '#1c1a18'),
-    ];
-    leg[team] = mergeGeometries(pernas, false)!;
-    for (const g of pernas) g.dispose();
-  }
-
-  const packParts = [
-    box(0.32, 0.34, 0.16, 0, 1.2, 0.22, '#4f4426'),
-    box(0.33, 0.06, 0.17, 0, 1.3, 0.22, '#b03a22'),
-  ];
-  const pack = mergeGeometries(packParts, false)!;
-  for (const g of packParts) g.dispose();
-
-  shared = {
-    body, leg, pack,
-    mat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.08 }),
-  };
-  return shared;
-}
-
-export function disposeBotGeometries(): void {
-  if (!shared) return;
-  for (const g of Object.values(shared.body)) g.dispose();
-  for (const g of Object.values(shared.leg)) g.dispose();
-  shared.pack.dispose();
-  shared.mat.dispose();
-  shared = null;
-}
-
-/**
- * Onde o PUNHO da arma fica em relacao ao peito da pose (no espaco do bot: X
- * direita, Y cima, -Z frente). A mao direita vai ate' ele, e a esquerda ate' a
- * telha da propria arma (ver `armasDeFora`).
- */
-const PEGADA: Record<Empunhadura, [number, number, number]> = {
-  longa: [0.11, 0.055, -0.18],
-  curta: [0.05, 0.02, -0.36],
-  faca: [0.2, -0.3, -0.24],
-  granada: [0.22, 0.25, 0.05],
-};
-/** Em descanso a arma longa cruza o corpo, com o cano pra baixo e pra esquerda. */
-const DESCANSO = { arma: [0.1, -0.2, -0.24], giro: [-0.5, 1.02] } as const;
-/** O centro da mochila da carga fica isto abaixo do peito (a geometria nasce em y=1.2). */
-const PACK_ALTURA = 1.32;
-
-const _peito = new THREE.Vector3();
 
 // ---------------------------------------------------------------------------
 
@@ -263,7 +139,6 @@ export type BotTask = 'none' | 'plant' | 'defuse';
 export type JeitoDePosar = 'mirando' | 'descanso' | 'agachado';
 
 export class Bot implements Agent {
-  readonly group = new THREE.Group();
   readonly position = new THREE.Vector3();
   readonly velocity = new THREE.Vector3();
   readonly head = new AABB();
@@ -351,62 +226,40 @@ export class Bot implements Agent {
   private stuckTimer = 0;
   private stuckFrom = new THREE.Vector3();
   private stepDist = 0;
-  private legPhase = 0;
-  private deathT = 0;
   private pendingThrow: { kind: WeaponId; target: THREE.Vector3; t: number; lob: boolean } | null = null;
   private strafeDir = 1;
   private strafeTimer = 0;
 
-  private bodyMesh: THREE.Mesh;
-  private legs: THREE.Mesh[] = [];
-  private gunMesh: THREE.Mesh;
-  private packMesh: THREE.Mesh;
-  /**
-   * Corpo de modelo, um por time: o figurino e' o que diz de que lado o bot
-   * esta', e ele troca de lado no meio da partida. Os dois nascem aqui, e nao
-   * na troca, pra nada ser alocado com o jogo rodando. `null` sem os .glb —
-   * ai' vale o boneco de caixas.
-   */
-  private corpos: Record<Team, BotBody> | null = null;
-  /** O espectador esta' nos olhos deste bot: o corpo some pra nao tapar a camera. */
-  povHidden = false;
+  private readonly figura: Figura;
+  /** O que esta' na cena; o corpo mora no `Figura`. */
+  get group(): THREE.Group { return this.figura.group; }
+  /** O espectador esta' nos olhos deste bot. */
+  set povHidden(on: boolean) { this.figura.oculta = on; }
 
   constructor(readonly id: number, readonly name: string, team: Team) {
     this.team = team;
-    const g = sharedGeo();
-    this.bodyMesh = new THREE.Mesh(g.body[team], g.mat);
-    this.bodyMesh.castShadow = true;
-    this.group.add(this.bodyMesh);
-    for (const side of [-1, 1]) {
-      const leg = new THREE.Mesh(g.leg[team], g.mat);
-      leg.position.set(side * 0.1, 0.86, 0);
-      leg.castShadow = true;
-      this.group.add(leg);
-      this.legs.push(leg);
-    }
-    const atk = makeBotBody('atk', id - 1);
-    const def = makeBotBody('def', id - 1);
-    if (atk && def) {
-      this.corpos = { atk, def };
-      this.group.add(atk.raiz, def.raiz);
-      this.bodyMesh.visible = false;
-      for (const l of this.legs) l.visible = false;
-      atk.raiz.visible = team === 'atk';
-      def.raiz.visible = team === 'def';
-    }
-    const arma = armaDeFora('rifle');
-    this.gunMesh = new THREE.Mesh(arma.geo, arma.mat);
-    this.gunMesh.position.set(0.06, 1.21, -0.33);
-    this.gunMesh.castShadow = true;
-    this.group.add(this.gunMesh);
-    this.packMesh = new THREE.Mesh(g.pack, g.mat);
-    this.packMesh.visible = false;
-    this.group.add(this.packMesh);
-
+    this.figura = new Figura(id - 1, team);
     for (const wid of WEAPON_ORDER) {
       this.weapons.set(wid, new Weapon(WEAPON_DEFS[wid], wid === 'knife', { ...BASE_STATS }));
     }
-    this.group.visible = false;
+  }
+
+  /** A dispersao dele e' a mesma conta do jogador. */
+  get spreadContext(): SpreadContext {
+    return {
+      ads: this.weapon.def.scoped ? 1 : 0,
+      move: clamp((Math.hypot(this.velocity.x, this.velocity.z) - TACTICAL.accurateSpeed) / 3, 0, 1),
+      airborne: false,
+      crouch: this.crouchT > 0.5,
+      tactical: true,
+    };
+  }
+
+  /** Poe a camera nos olhos dele, com o recuo da arma que ele segura. */
+  verPelosOlhos(camera: THREE.Camera): void {
+    this.eye(camera.position);
+    camera.rotation.order = 'YXZ';
+    camera.rotation.set(this.pitch + this.recPitch, this.yaw + this.recYaw, 0);
   }
 
   get height(): number { return BOT_HEIGHT * (1 - (1 - CROUCH_SCALE) * this.crouchT); }
@@ -431,34 +284,16 @@ export class Bot implements Agent {
     return w.unlocked ? w.ammoInMag : 0;
   }
   get idle(): boolean { return this.route.length === 0 && this.path.length === 0; }
-  set carrying(on: boolean) { this.packMesh.visible = on; }
-  get carrying(): boolean { return this.packMesh.visible; }
+  set carrying(on: boolean) { this.figura.mochila = on; }
+  get carrying(): boolean { return this.figura.mochila; }
 
   setTeam(team: Team): void {
     this.team = team;
-    const g = sharedGeo();
-    this.bodyMesh.geometry = g.body[team];
-    for (const l of this.legs) l.geometry = g.leg[team];
-    if (this.corpos) {
-      this.corpos.atk.raiz.visible = team === 'atk';
-      this.corpos.def.raiz.visible = team === 'def';
-    }
+    this.figura.vestirTime(team);
   }
 
-  /**
-   * Aquecimento: os dois figurinos aparecem juntos, pra que o esqueleto de cada
-   * um suba pra GPU na tela de carregamento e nao na troca de lado.
-   */
-  showBothBodies(on: boolean): void {
-    if (!this.corpos) return;
-    this.corpos.atk.raiz.visible = on || this.team === 'atk';
-    this.corpos.def.raiz.visible = on || this.team === 'def';
-  }
-
-  /** O corpo de modelo em uso, se houver. */
-  private get corpo(): BotBody | null {
-    return this.corpos ? this.corpos[this.team] : null;
-  }
+  /** Aquecimento: os dois figurinos em quadro. */
+  showBothBodies(on: boolean): void { this.figura.osDois(on); }
 
   // ------------------------------------------------------------------
   // inventario
@@ -504,15 +339,9 @@ export class Bot implements Agent {
     if (this.current === id || !this.weapons.get(id)!.available) return;
     this.weapon.cancelReload();
     this.current = id;
-    this.vestirArma(id);
+    this.figura.vestirArma(id);
     this.drawTime = id === 'knife' ? 0.3 : 0.55;
     this.burstLeft = 0;
-  }
-
-  private vestirArma(id: WeaponId): void {
-    const arma = armaDeFora(id);
-    this.gunMesh.geometry = arma.geo;
-    this.gunMesh.material = arma.mat;
   }
 
   equipBest(): void {
@@ -534,10 +363,7 @@ export class Bot implements Agent {
     this.pitch = 0;
     this.alive = true;
     this.health = 100;
-    this.group.visible = true;
-    this.group.rotation.set(0, yaw, 0);
-    this.group.position.copy(at);
-    this.deathT = 0;
+    this.figura.nascer(at, yaw);
     this.clearCombat();
     this.route = [];
     this.path = [];
@@ -550,7 +376,7 @@ export class Bot implements Agent {
     this.role = '';
     if (!this.weapons.get('knife')!.unlocked) this.weapons.get('knife')!.unlocked = true;
     this.current = 'knife';
-    this.vestirArma('knife');
+    this.figura.vestirArma('knife');
     this.equipBest();
     this.drawTime = 0;
     this.syncBoxes();
@@ -619,7 +445,7 @@ export class Bot implements Agent {
   // ------------------------------------------------------------------
 
   update(dt: number, world: BotWorld): void {
-    if (!this.alive) { this.updateDeath(dt); return; }
+    if (!this.alive) { this.figura.cair(dt, world.level.paraCorpo); return; }
 
     this.blind = Math.max(0, this.blind - dt);
     this.drawTime = Math.max(0, this.drawTime - dt);
@@ -866,14 +692,7 @@ export class Bot implements Agent {
     const p = this.pitch + this.recPitch;
     const y = this.yaw + this.recYaw;
     _dir.set(-Math.sin(y) * Math.cos(p), Math.sin(p), -Math.cos(y) * Math.cos(p)).normalize();
-    const ctx: SpreadContext = {
-      ads: w.def.scoped ? 1 : 0,
-      move: clamp((Math.hypot(this.velocity.x, this.velocity.z) - TACTICAL.accurateSpeed) / 3, 0, 1),
-      airborne: false,
-      crouch: this.crouchT > 0.5,
-      tactical: true,
-    };
-    const spread = w.currentSpread(ctx, TACTICAL.spread);
+    const spread = w.currentSpread(this.spreadContext, TACTICAL.spread);
     _right.crossVectors(_dir, UP).normalize();
     _up.crossVectors(_right, _dir).normalize();
     world.botFired(this, w);
@@ -1052,32 +871,27 @@ export class Bot implements Agent {
     const agacha = this.crouching && this.agachaVe && this.visadaOrdem === this.ordem;
     const want = (agacha && parado) || this.task !== 'none' ? 1 : 0;
     this.crouchT = damp(this.crouchT, want, 10, dt);
-    if (this.corpo) { this.updateBody(dt); return; }
-    const sy = 1 - (1 - CROUCH_SCALE) * this.crouchT;
+    this.vestir(dt);
+  }
 
-    const hs = Math.hypot(this.velocity.x, this.velocity.z);
-    this.legPhase += hs * dt * 3.4;
-    const amp = Math.min(hs / 5, 1) * 0.55;
-    this.legs[0]!.rotation.x = Math.sin(this.legPhase) * amp;
-    this.legs[1]!.rotation.x = -Math.sin(this.legPhase) * amp;
-
-    this.group.position.copy(this.position);
-    this.group.rotation.set(0, this.yaw, 0);
-    this.group.scale.set(1, sy, 1);
-    this.gunMesh.rotation.x = clamp(this.pitch, -0.6, 0.6) * 0.8;
-    this.gunMesh.visible = this.weapon.def.kind !== 'grenade' || this.pendingThrow !== null;
+  private vestir(dt: number, descanso = false, cabeca = 0): void {
+    this.figura.animar(dt, {
+      position: this.position, velocity: this.velocity, yaw: this.yaw, pitch: this.pitch,
+      agachado: this.crouchT, arma: this.current, lancando: this.pendingThrow !== null, descanso, cabeca,
+    });
   }
 
   /** So' pro menu: anima parado onde esta', sem pensar, mirar nem colidir. */
   posar(dt: number, jeito: JeitoDePosar, cabeca: number): void {
     this.velocity.set(0, 0, 0);
     this.crouchT = jeito === 'agachado' ? 1 : 0;
-    if (this.corpo) this.updateBody(dt, jeito === 'descanso', cabeca);
+    this.vestir(dt, jeito === 'descanso', cabeca);
   }
 
-  die(): void {
+  /** Cai com o empurrao do que o matou. O corpo no chao fica pro resto da rodada. */
+  die(golpe: Golpe | null = null): void {
+    this.figura.tombar(this.velocity, golpe);
     this.alive = false;
-    this.deathT = 0;
     this.target = null;
     this.targetVisible = false;
     this.task = 'none';
@@ -1087,67 +901,14 @@ export class Bot implements Agent {
     this.path = [];
   }
 
-  /**
-   * Corpo de modelo: a clipe de andar no tronco e nas pernas, e os bracos indo
-   * ate' a arma por IK. A arma sai do PEITO da pose (e nao de um ponto fixo),
-   * pra balancar junto com o passo — e e' a mira, nao a clipe, que diz pra onde
-   * ela aponta.
-   */
-  private updateBody(dt: number, descanso = false, cabeca = 0): void {
-    const corpo = this.corpo!;
-    this.group.position.copy(this.position);
-    this.group.rotation.set(0, this.yaw, 0);
-    this.group.scale.set(1, 1, 1);
-    this.group.updateMatrixWorld(true);
+  /** Bala ou explosao num corpo que ja' caiu: ele responde. */
+  empurrar(g: Golpe): void { if (!this.alive) this.figura.empurrar(g); }
 
-    const sy = Math.sin(this.yaw);
-    const cy = Math.cos(this.yaw);
-    // Frente do bot e' (-sen, 0, -cos); a direita, (cos, 0, -sen).
-    const frente = -this.velocity.x * sy - this.velocity.z * cy;
-    const lado = this.velocity.x * cy - this.velocity.z * sy;
-    const def = this.weapon.def;
-    const empunhadura: Empunhadura = def.kind === 'melee' ? 'faca'
-      : def.kind === 'grenade' ? 'granada'
-        : def.compSlot === 2 ? 'curta' : 'longa';
-    const pitch = clamp(this.pitch, -0.9, 0.9);
-    corpo.animar(dt, { frente, lado, agachado: this.crouchT, pitch, empunhadura, descanso, cabeca });
+  /** Onde o corpo caiu, e quanto ele bateu no chao desde a ultima pergunta. */
+  caido(out: THREE.Vector3): number { return this.figura.caido(out); }
 
-    const pega = descanso ? DESCANSO.arma : PEGADA[empunhadura];
-    const peito = corpo.peito(_peito);
-    this.gunMesh.position.set(peito.x + pega[0], peito.y + pega[1], peito.z + pega[2]);
-    if (descanso) this.gunMesh.rotation.set(DESCANSO.giro[0], DESCANSO.giro[1], 0, 'YXZ');
-    else this.gunMesh.rotation.set(empunhadura === 'faca' ? pitch * 0.3 + 0.55 : pitch, 0, 0, 'XYZ');
-    this.gunMesh.visible = !this.povHidden && (def.kind !== 'grenade' || this.pendingThrow !== null);
-    // Granada so' ocupa a mao no gesto do lance; fora dele os bracos seguem a clipe.
-    if (empunhadura === 'granada' && this.pendingThrow === null) corpo.soltarMaos();
-    else {
-      const { telha, inclinaPunho } = armaDeFora(this.current);
-      corpo.bracos({ frente, lado, agachado: this.crouchT, pitch, empunhadura, arma: this.gunMesh, telha, inclinaPunho });
-    }
-
-    this.packMesh.position.set(peito.x, peito.y - PACK_ALTURA, peito.z - 0.02);
-    corpo.raiz.visible = !this.povHidden;
-  }
-
-  /** Cai de costas e fica: o corpo no chao e' informacao pro resto da rodada. */
-  private updateDeath(dt: number): void {
-    if (!this.group.visible) return;
-    this.deathT = Math.min(1, this.deathT + dt * 2.4);
-    const e = 1 - Math.pow(1 - this.deathT, 3);
-    this.group.rotation.set(-Math.PI / 2 * e * 0.97, this.yaw, 0);
-    this.group.position.set(this.position.x, this.position.y + 0.12 * e, this.position.z);
-    this.group.scale.set(1, 1, 1);
-    const corpo = this.corpo;
-    if (corpo) {
-      // A arma ja' esta' no chao (o Competitive solta uma); o corpo para de
-      // respirar enquanto cai.
-      this.gunMesh.visible = false;
-      this.group.updateMatrixWorld(true);
-      corpo.animar(dt * (1 - this.deathT), { frente: 0, lado: 0, agachado: 0, pitch: 0, empunhadura: 'granada' });
-      corpo.soltarMaos();
-      corpo.raiz.visible = !this.povHidden;
-    }
-  }
+  /** A arma na mao, pra soltar uma igual do mesmo lugar. */
+  get armaNaMao(): THREE.Mesh { return this.figura.arma; }
 
   syncBoxes(): void {
     const h = this.height;
@@ -1161,6 +922,6 @@ export class Bot implements Agent {
 
   /** Ponto de onde o tracer sai: a ponta da arma desenhada. */
   muzzle(out: THREE.Vector3): THREE.Vector3 {
-    return this.gunMesh.localToWorld(out.copy(armaDeFora(this.current).boca));
+    return this.figura.boca(out);
   }
 }

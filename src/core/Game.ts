@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLAYER, FIREFIGHT, WAVES, TACTICAL, GRENADES, MELEE, QUALIDADES } from '../config';
+import { PLAYER, FIREFIGHT, WAVES, TACTICAL, GRENADES, LENTA, MELEE, MORTE, QUALIDADES } from '../config';
 import { AABB, clamp, damp, randRange } from './math';
 import { Input } from './Input';
 import { AudioManager, SHOT_SOUND } from './Audio';
@@ -7,6 +7,8 @@ import { Level } from '../world/Level';
 import { iluminarMao, luzDoLugar, SOL, SUN_DIR } from '../world/luz';
 import { PickupManager, type PickupKind } from '../world/Pickups';
 import { Player } from '../player/Player';
+import { CorpoDoJogador } from '../player/CorpoDoJogador';
+import { CameraDaMorte, type Algoz } from '../player/CameraDaMorte';
 import { UNIFORMES, ViewModel } from '../weapons/ViewModel';
 import { descartarArmasDeFora, prepararArmasDeFora } from '../weapons/armasDeFora';
 import { CombatSystem } from '../weapons/Combat';
@@ -14,7 +16,7 @@ import { GRENADE_ORDER, WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weap
 import type { WeaponModel } from '../weapons/WeaponModels';
 import { EnemyManager } from '../enemies/EnemyManager';
 import { Enemy, disposeEnemyGeometries } from '../enemies/Enemy';
-import { corposNoAquecimento, descartarCorposDeInimigo, prepararCorposDeInimigo, temCorpos } from '../enemies/EnemyBodies';
+import { corposNoAquecimento, descartarCorposDeInimigo, fogoDe, prepararCorposDeInimigo, temCorpos } from '../enemies/EnemyBodies';
 import { ENEMY_DEFS, type EnemyKind } from '../enemies/EnemyTypes';
 import { ProjectileSystem } from '../enemies/Projectile';
 import { Effects } from '../fx/Effects';
@@ -27,6 +29,7 @@ import { PerfMeter } from '../ui/PerfMeter';
 import { createRenderer, detectRenderer } from './gpu';
 import { Pos } from './Pos';
 import { Fluidez } from './Fluidez';
+import { Ritmo } from './Ritmo';
 import { Minimap } from '../ui/Minimap';
 import { Compass } from '../ui/Compass';
 import { Screens, type FimDePartida, type Settings } from '../ui/Screens';
@@ -36,8 +39,11 @@ import { rollUpgrades, UPGRADES, type Upgrade } from '../player/Stats';
 import { ShootingRange } from '../modes/ShootingRange';
 import { GrenadeSystem } from '../comp/Grenades';
 import { Competitive } from '../comp/Competitive';
-import { disposeBotGeometries } from '../comp/Bot';
+import type { Golpe } from '../comp/Boneco';
+import { angleDiff, type Bot } from '../comp/Bot';
+import { disposeBotGeometries } from '../comp/Figura';
 import { disposeBotBodies } from '../comp/BotBodies';
+import type { Team } from '../comp/types';
 import { CompHUD } from '../ui/CompHUD';
 import type { Weapon } from '../weapons/Weapon';
 import { Vitrine } from './Vitrine';
@@ -56,6 +62,8 @@ const COMBO_WINDOW = 4;
 const MAX_COMBO = 10;
 const _playerBox = new AABB();
 const _tmp = new THREE.Vector3();
+const _rumo = new THREE.Vector3();
+const _corpo = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
 const _capsula = new THREE.Vector3();
 const _muzzle = new THREE.Vector3();
@@ -107,6 +115,13 @@ export class Game {
   private audio = new AudioManager();
   private level: Level;
   private player: Player;
+  /** Vivo, so' a sombra dele; morto, o corpo que cai e a camera que mostra a queda. */
+  private corpo: CorpoDoJogador;
+  private camMorte = new CameraDaMorte();
+  /** Assistindo: a recarga do aliado, e pra onde ele olhava no quadro anterior. */
+  private recarregava = false;
+  private olhava = new THREE.Vector2();
+  private ritmo = new Ritmo();
   private viewModel: ViewModel;
   private effects: Effects;
   private projectiles = new ProjectileSystem();
@@ -170,6 +185,8 @@ export class Game {
   private shotsFired = 0;
   private shotsHit = 0;
   private deathTimer = 0;
+  /** Confronto vencido: quanto falta pra tela de fim, com o ultimo tombo em cena. */
+  private fechaEm = 0;
   /** Confronto: segundos restantes, abates do time inimigo (suas mortes). */
   private roundTime = 0;
   private enemyScore = 0;
@@ -257,12 +274,15 @@ export class Game {
         const frontal = -fromDirection.x * Math.sin(yaw) - fromDirection.z * Math.cos(yaw);
         this.hud.showHitDirection(Math.atan2(lateral, frontal));
       },
-      onDeath: () => this.onPlayerDeath(),
+      onDeath: (dano, de) => this.onPlayerDeath(dano, de),
       onWeaponSwitch: (id) => {
         this.audio.weaponSwitch();
         this.viewModel.setWeapon(id);
       },
     });
+
+    this.corpo = new CorpoDoJogador();
+    this.scene.add(this.corpo.group);
 
     this.enemies = new EnemyManager(this.level, this.projectiles, {
       onMeleeAttack: (damage, from) => this.player.takeDamage(damage, from),
@@ -318,6 +338,11 @@ export class Game {
       hud: this.hud,
       onMatchEnd: (won, us, them) => this.finishComp(won, us, them),
       setPointerFree: (free) => this.setPointerFree(free),
+      corpo: this.corpo,
+      jogadorCaiu: (golpe, algoz) => this.mostrarQueda(golpe, algoz, false),
+      lenta: (motivo) => this.ritmo.frear(LENTA[motivo]),
+      tiroNaTela: (weapon) => this.tiroNaTela(weapon, weapon.isMelee),
+      lanceNaTela: () => this.viewModel.onThrow(),
       showDamage: (point, damage, head, killed) => this.markers.showDamage(point, damage, head, killed),
     });
     this.scene.add(this.comp.group);
@@ -460,6 +485,7 @@ export class Game {
     // chao, uma granada de cada e uma fumaca aberta.
     this.level.setVisibleForWarmup(true);
     this.comp.warmup(start);
+    this.corpo.aquecer(new THREE.Vector3(start.x + 1, 0, start.z - 6), true);
     this.grenades.setVisibleForWarmup(true, new THREE.Vector3(start.x, 1, start.z - 5));
 
     // Tudo que se mexe no mundo recebe a luz do lugar onde esta'. O que nasce no
@@ -478,20 +504,24 @@ export class Game {
     for (const c of this.level.cartas) this.renderer.initTexture(c.textura);
     const nivel = this.pos.qualidade;
     this.pos.configurar('alta');
+    this.viewModel.setSombras(QUALIDADES.alta.sombraDaArma);
     this.pos.redimensionar(96, 54);
     this.renderer.setRenderTarget(this.pos.alvo);
     this.renderer.compile(this.scene, this.player.camera);
     this.renderer.compile(this.viewScene, this.viewCamera);
     const mundo = { cena: this.scene, camera: this.player.camera };
     this.pos.desenhar(mundo, { cena: this.viewScene, camera: this.viewCamera });
+    this.corpo.aquecer(new THREE.Vector3(start.x + 1, 0, start.z - 6));
     this.pos.desenhar(mundo, null);
     this.pos.configurar(nivel);
+    this.viewModel.setSombras(QUALIDADES[nivel].sombraDaArma);
 
     this.effects.setVisibleForWarmup(false);
     this.viewModel.setVisibleForWarmup(false);
     this.range.group.visible = false;
     this.grenades.setVisibleForWarmup(false);
     this.comp.endWarmup();
+    this.corpo.aquecer(null);
     this.level.useArenaLayout();
     this.pickups.clear();
     corposNoAquecimento(this.scene, null);
@@ -651,6 +681,10 @@ export class Game {
       this.comp.startMatch(this.screens.save.perfil.nome);
     }
 
+    this.camMorte.parar();
+    this.ritmo.soltar();
+    this.fechaEm = 0;
+    this.corpo.entrar(this.meuTime, this.player);
     this.viewModel.setWeapon(this.player.currentWeaponId);
     this.state = 'playing';
     this.screens.hideAll();
@@ -690,6 +724,10 @@ export class Game {
     this.grenades.clear();
     this.effects.clear();
     this.markers.clear();
+    this.corpo.sair();
+    this.camMorte.parar();
+    this.ritmo.soltar();
+    this.compHud.hideDeath();
     this.hud.reset();
     this.hud.hide();
     this.vitrine.mostrar(this.mode);
@@ -731,20 +769,46 @@ export class Game {
     else if (this.state === 'playing') this.input.requestLock(true);
   }
 
-  private onPlayerDeath(): void {
+  private onPlayerDeath(dano: number, de: THREE.Vector3): void {
     this.pendingThrow = null;
-    if (this.mode === 'comp') {
-      // No competitivo morrer nao tira do jogo: voce assiste aos aliados ate'
-      // a rodada acabar. Quem cuida disso e' o `Competitive`.
-      this.audio.playerDeath();
-      this.effects.addShake(0.8);
-      return;
-    }
-    this.state = 'dead';
-    this.deathTimer = 0;
     this.audio.playerDeath();
     this.effects.addShake(0.8);
+    this.ritmo.frear(LENTA.morte);
+    // No competitivo morrer nao tira do jogo: voce assiste aos aliados ate' a
+    // rodada acabar. Quem cuida disso (e sabe quem matou) e' o `Competitive`.
+    if (this.mode === 'comp') return;
+    this.state = 'dead';
+    this.deathTimer = 0;
     this.input.releaseLock();
+    const onde = _corpo.copy(this.player.position).setY(this.player.position.y + 1.15);
+    const dir = _rumo.subVectors(onde, de).normalize();
+    const algoz = this.quemFoi(de);
+    this.mostrarQueda({ dir, onde, forca: clamp(dano / 9, 1.6, 5) }, algoz && { position: algoz.position, height: algoz.def.height }, true);
+    if (algoz) this.compHud.showDeath({ quem: algoz.def.name, time: null, arma: fogoDe(algoz.def.kind), detalhe: algoz.def.dica });
+  }
+
+  /** A cor que o jogador veste: a do time, e a da Guarda fora do competitivo. */
+  private get meuTime(): Team { return this.mode === 'comp' ? this.comp.playerTeam : 'def'; }
+
+  private mostrarQueda(golpe: Golpe, algoz: Algoz | null, soltaArma: boolean): void {
+    const { player } = this;
+    this.corpo.tombar(player.velocity, golpe, soltaArma);
+    this.camMorte.comecar(player.camera, player.position, golpe.dir ? null : golpe.onde, algoz, this.level);
+  }
+
+  /** O inimigo na direcao de onde veio o golpe: projetil nao diz quem atirou. */
+  private quemFoi(de: THREE.Vector3): Enemy | null {
+    const p = this.player.position;
+    const ax = de.x - p.x, az = de.z - p.z, a = Math.hypot(ax, az) || 1;
+    let melhor: Enemy | null = null;
+    let nota = 0.75;
+    for (const e of this.enemies.enemies) {
+      if (!e.isAlive) continue;
+      const dx = e.position.x - p.x, dz = e.position.z - p.z, d = Math.hypot(dx, dz) || 1;
+      const n = (dx * ax + dz * az) / (a * d) - d * 0.004;
+      if (n > nota) { nota = n; melhor = e; }
+    }
+    return melhor;
   }
 
   /**
@@ -760,6 +824,7 @@ export class Game {
     // respawna sem parar — o placar do inimigo subia sozinho de 3 pra 13 em
     // segundos, e o relogio da rodada congelava.
     this.state = 'playing';
+    this.compHud.hideDeath();
     this.player.revive();
 
     let melhor = this.level.playerStart;
@@ -914,6 +979,7 @@ export class Game {
 
   private onWaveClear(index: number): void {
     this.audio.waveClear();
+    this.ritmo.frear(LENTA.ultimo);
     const bonus = index * 100;
     this.score += bonus;
     this.hud.showToast('Onda limpa', `${bonus} pontos de bonus`);
@@ -959,6 +1025,10 @@ export class Game {
     this.score += Math.round(enemy.def.score * this.combo * 0.5 * this.enemies.modifierScoreMult);
 
     this.audio.enemyDeath(enemy.center());
+    if (this.mode === 'firefight' && this.kills === FIREFIGHT.killTarget) {
+      this.fechaEm = MORTE.pula;
+      this.ritmo.frear(LENTA.ultimo);
+    }
 
     const stats = this.player.stats;
     if (stats.lifestealPerKill > 0) this.player.heal(stats.lifestealPerKill);
@@ -1199,12 +1269,21 @@ export class Game {
     return fora.set(ndc.x, ndc.y, 0.5).unproject(camera).sub(camera.position).normalize().multiplyScalar(longe).add(camera.position);
   }
 
+  /** A arma na tela dispara: coice, e o clarao que ilumina o mundo. Devolve a boca do cano. */
+  private tiroNaTela(weapon: Weapon, golpe = false): THREE.Vector3 {
+    this.viewModel.group.updateMatrixWorld(true);
+    const boca = this.noMundo(this.viewModel.muzzleWorldPosition, MUZZLE_WORLD_DISTANCE, _muzzle);
+    if (golpe) { this.viewModel.onMelee(false); return boca; }
+    this.effects.muzzleBlast(boca, this.player.camera.getWorldDirection(_rumo), weapon.def.muzzleScale);
+    this.viewModel.onFire(weapon.def.kickback, 60 / weapon.def.rpm);
+    return boca;
+  }
+
   private fireShot(): void {
     const player = this.player;
     const weapon = player.weapon;
 
-    this.viewModel.group.updateMatrixWorld(true);
-    const muzzleWorld = this.noMundo(this.viewModel.muzzleWorldPosition, MUZZLE_WORLD_DISTANCE, _muzzle);
+    const muzzleWorld = this.tiroNaTela(weapon);
 
     if (this.mode === 'comp') this.combat.setAgents(this.comp.agents, this.comp.playerTeam);
     const report = this.combat.fire(player, weapon, muzzleWorld);
@@ -1221,11 +1300,8 @@ export class Game {
     this.shotsFired++;
     if (report.anyHit) this.shotsHit++;
 
-    // Clarao que ilumina o mundo (o do viewmodel so' acende a arma). A capsula sai
-    // na hora dela (`onCapsula`), e o som da bala na parede vem de la' (`onImpact`).
-    this.effects.muzzleBlast(muzzleWorld, player.forward(), weapon.def.muzzleScale);
+    // A capsula sai na hora dela (`onCapsula`), e o som da bala na parede vem de la' (`onImpact`).
     this.audio.shot(SHOT_SOUND[weapon.def.id] ?? 'pistol', undefined, weapon.def.id);
-    this.viewModel.onFire(weapon.def.kickback, 60 / weapon.def.rpm);
     // Mirar segura a arma: o mesmo padrao, com menos amplitude.
     const kick = weapon.recoilStep();
     const adsDamp = 1 - player.adsAmount * 0.35;
@@ -1276,7 +1352,7 @@ export class Game {
     const cru = (now - this.lastTime) / 1000;
     this.lastFrameDt = cru;
     this.level.animar(now / 1000);
-    const dt = Math.min(cru, 1 / 20);
+    let dt = Math.min(cru, 1 / 20);
     this.lastTime = now;
 
     if (this.state === 'upgrading') {
@@ -1285,6 +1361,7 @@ export class Game {
         if (this.input.wasPressed(`Digit${i + 1}`)) { this.screens.pickUpgradeByIndex(i); break; }
       }
     } else if (this.state === 'playing' || this.state === 'dead') {
+      dt *= this.ritmo.passo(cru);
       this.update(dt);
     } else if (this.state === 'menu') {
       this.vitrine.update(dt);
@@ -1348,8 +1425,12 @@ export class Game {
       // No confronto morrer nao encerra nada: custa um ponto pro outro lado e
       // voce volta. Quem termina a partida e' o placar ou o relogio.
       if (this.mode === 'firefight') {
-        if (this.deathTimer > FIREFIGHT.respawnDelay) this.respawnIntoFight();
-      } else if (this.deathTimer > 2.2) {
+        if (this.deathTimer > FIREFIGHT.respawnDelay) {
+          // Caiu junto com o ultimo abate: a partida ja' esta' ganha.
+          if (this.kills >= FIREFIGHT.killTarget) { this.finishRun(); return; }
+          this.respawnIntoFight();
+        }
+      } else if (this.deathTimer > MORTE.fim) {
         this.finishRun();
         return;
       }
@@ -1372,7 +1453,8 @@ export class Game {
 
     if (this.mode === 'firefight' && this.state === 'playing') {
       this.roundTime = Math.max(0, this.roundTime - dt);
-      if (this.kills >= FIREFIGHT.killTarget || this.roundTime <= 0) {
+      this.fechaEm -= dt;
+      if ((this.kills >= FIREFIGHT.killTarget && this.fechaEm <= 0) || this.roundTime <= 0) {
         this.finishRun();
         return;
       }
@@ -1405,9 +1487,23 @@ export class Game {
     this.effects.update(dt, player.camera);
     this.grenades.update(dt, player.camera);
     player.updateCamera(dt, this.effects.shakeOffset);
-    // Morto no competitivo: a camera vai pro olho do aliado que voce assiste.
+    this.corpo.update(dt, player, this.meuTime, this.pendingThrow !== null, this.level.paraCorpo);
+    // Morto, a camera recua pra mostrar a queda; no competitivo ela vai depois pro
+    // olho do aliado que voce assiste.
     const assistido = this.mode === 'comp' ? this.comp.playerSpectating : null;
-    if (assistido) this.comp.applySpectateCamera(player.camera);
+    if (!player.alive) {
+      const baque = this.corpo.onde(_corpo);
+      if (baque > 3) this.audio.corpoNoChao(_corpo, clamp(baque / 8, 0.35, 1));
+    }
+    if (this.camMorte.ativa) {
+      if (player.alive || assistido) {
+        this.camMorte.parar();
+        player.camera.fov = player.baseFov;
+        player.camera.updateProjectionMatrix();
+      } else this.camMorte.update(dt, player.camera, _corpo, this.effects.shakeOffset, this.level);
+    }
+    if (assistido) assistido.verPelosOlhos(player.camera);
+    this.compHud.prenderMorte(this.camMorte.algozNaTela(player.camera));
     this.markers.update(dt, player.camera);
     if (this.mode === 'comp') {
       const centro = assistido ? assistido.position : player.position;
@@ -1427,20 +1523,38 @@ export class Game {
     const scoped = player.weapon.def.scoped && player.adsAmount > 0.55;
     this.hud.setScope(scoped);
 
-    this.viewModel.update(dt, {
-      scopedOut: scoped,
-      moveSpeed01: clamp(player.horizontalSpeed / PLAYER.speedSprint, 0, 1),
-      grounded: player.grounded,
-      adsAmount: player.adsAmount,
-      lookDX: this.accumulatedLook.dx,
-      lookDY: this.accumulatedLook.dy,
-      reloadProgress: player.weapon.reloadProgress,
-      reloading: player.weapon.reloading,
-      vazia: player.weapon.isMagEmpty,
-    });
+    this.moverArma(dt, assistido, scoped);
     this.iluminarArma(dt);
 
     this.updateHud(dt);
+  }
+
+  /** A arma na tela: a sua, ou a do aliado que voce assiste, com os gestos dele. */
+  private moverArma(dt: number, de: Bot | null, scoped: boolean): void {
+    const { player, viewModel } = this;
+    const { weapon: w, velocity: v } = de ?? player;
+    viewModel.setWeapon(w.def.id);
+    if (de && w.reloading && !this.recarregava) viewModel.onReloadStart(w.reloadTime, w.isMagEmpty);
+    this.recarregava = w.reloading;
+    let { dx, dy } = this.accumulatedLook;
+    if (de) {
+      // O giro dele, convertido no que o mouse teria andado: a arma arrasta igual.
+      const pixels = 1 / 0.0022;
+      dx = clamp(angleDiff(de.yaw, this.olhava.x) * pixels, -60, 60);
+      dy = clamp((this.olhava.y - de.pitch) * pixels, -60, 60);
+      this.olhava.set(de.yaw, de.pitch);
+    }
+    viewModel.update(dt, {
+      scopedOut: !de && scoped,
+      moveSpeed01: clamp(Math.hypot(v.x, v.z) / PLAYER.speedSprint, 0, 1),
+      grounded: de !== null || player.grounded,
+      adsAmount: de ? 0 : player.adsAmount,
+      lookDX: dx,
+      lookDY: dy,
+      reloadProgress: w.reloadProgress,
+      reloading: w.reloading,
+      vazia: w.isMagEmpty,
+    });
   }
 
   /** A arma na mao recebe a luz de onde o jogador esta': sol tapado por parede, tapado nela. */
@@ -1477,6 +1591,7 @@ export class Game {
     // Vida no fim tinge a borda da tela; morto, o mundo perde a cor.
     const vida = assistido ? assistido.health / 100 : player.health / player.maxHealth;
     const vivo = player.alive || !!assistido;
+    this.hud.root.classList.toggle('caido', !vivo);
     this.pos.perigo = damp(this.pos.perigo, vivo ? clamp(1 - vida / 0.35, 0, 1) : 0, 6, dt);
     this.pos.apagado = damp(this.pos.apagado, vivo ? 0 : 1, 3, dt);
 
@@ -1497,11 +1612,9 @@ export class Game {
     if (this.mode === 'waves' || this.mode === 'firefight') this.hud.setScore(this.score, this.kills, this.combo);
 
     this.hud.setEdgeTurn(player.edgeTurnX, player.edgeTurnY);
-    this.hud.setCrosshairSpread(
-      weapon.currentSpread(player.spreadContext, TACTICAL.spread),
-      player.adsAmount,
-    );
-    this.hud.setWeaponSlots(this.armasNaMao(), player.currentWeaponId);
+    const { weapon: naTela, spreadContext, weapons } = assistido ?? player;
+    this.hud.setCrosshairSpread(naTela.currentSpread(spreadContext, TACTICAL.spread), assistido ? 0 : player.adsAmount);
+    this.hud.setWeaponSlots(this.armasNaMao(weapons), naTela.def.id);
   }
 
   /**
@@ -1509,14 +1622,13 @@ export class Game {
    * modo: no competitivo sao por categoria (1 principal, 2 pistola, 3 faca, 4
    * granadas); nos outros, cada arma tem o numero dela e as granadas ficam no G.
    */
-  private armasNaMao(): Slot[] {
+  private armasNaMao(weapons: ReadonlyMap<WeaponId, Weapon>): Slot[] {
     const comp = this.mode === 'comp';
-    const p = this.player;
     // `available`, nao `unlocked`: granada sem carga nao e' arma na mao.
-    const tem = WEAPON_ORDER.filter((id) => p.weapons.get(id)!.available);
+    const tem = WEAPON_ORDER.filter((id) => weapons.get(id)!.available);
     const itens = tem.map((id): Slot => {
       const def = WEAPON_DEFS[id];
-      if (def.kind === 'grenade') return { id, tecla: comp ? '4' : 'G', qtd: p.weapons.get(id)!.ammoInMag };
+      if (def.kind === 'grenade') return { id, tecla: comp ? '4' : 'G', qtd: weapons.get(id)!.ammoInMag };
       return { id, tecla: String(comp ? def.compSlot : def.slot) };
     });
     return itens.sort((a, b) => Number(a.qtd !== undefined) - Number(b.qtd !== undefined) || a.tecla.localeCompare(b.tecla));
@@ -1549,7 +1661,7 @@ export class Game {
 
     // A arma vai depois, com o depth buffer limpo: sempre por cima do mundo.
     // Morto no competitivo o estado segue 'playing' (assistindo): sem arma.
-    const comArma = this.state === 'playing' && this.player.alive;
+    const comArma = this.state === 'playing' && (this.player.alive || this.comp.playerSpectating !== null);
     this.pos.desenhar(
       { cena: this.scene, camera: this.player.camera },
       comArma ? { cena: this.viewScene, camera: this.viewCamera } : null,

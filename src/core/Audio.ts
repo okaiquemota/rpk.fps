@@ -618,6 +618,24 @@ export class AudioManager {
     this.burst(0.035, 0.09, 'bandpass', 4200, 1.6, { at, reverb: 0.18 });
   }
 
+  /** Corpo desabando: o baque surdo do tronco e o farfalhar da roupa. */
+  corpoNoChao(at: SoundPos, forte = 1): void {
+    if (!this.cabe('corpo', 0.12)) return;
+    this.blip(randRange(105, 130), 42, 0.13, 0.34 * forte, 'sine', { at, drive: 1.8, reverb: 0.18 });
+    this.burst(0.09, 0.26 * forte, 'lowpass', 480, 0.8, { at, reverb: 0.2 });
+    this.burst(0.16, 0.06 * forte, 'bandpass', 1500, 0.7, { at, delay: 0.02, reverb: 0.15 });
+  }
+
+  /** Arma ou carga batendo no chao: ferro oco, dois toques. */
+  armaNoChao(at: SoundPos): void {
+    if (!this.cabe('arma-chao', 0.09)) return;
+    const f = randRange(640, 900);
+    this.burst(0.025, 0.3, 'bandpass', 2600, 1.3, { at, reverb: 0.22 });
+    this.blip(f, f * 0.82, 0.07, 0.16, 'triangle', { at, reverb: 0.25 });
+    this.blip(f * 2.3, f * 2.1, 0.05, 0.07, 'triangle', { at, delay: 0.01 });
+    this.blip(190, 80, 0.06, 0.2, 'sine', { at });
+  }
+
   hitFlesh(head: boolean, at?: SoundPos): void {
     this.burst(head ? 0.07 : 0.05, head ? 0.34 : 0.22, 'lowpass', head ? 800 : 560, 1,
       { at, drive: 2, reverb: 0.15 });

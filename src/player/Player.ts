@@ -13,7 +13,8 @@ export interface PlayerEvents {
   onJump(): void;
   onLand(force: number): void;
   onHurt(damage: number, fromDirection: THREE.Vector3): void;
-  onDeath(): void;
+  /** `de`: de onde veio o golpe que matou. No competitivo quem conta a historia e' o modo. */
+  onDeath(dano: number, de: THREE.Vector3): void;
   onWeaponSwitch(id: WeaponId): void;
 }
 
@@ -483,7 +484,7 @@ export class Player {
     if (this.health <= 0) {
       this.health = 0;
       this.alive = false;
-      this.events.onDeath();
+      this.events.onDeath(amount, fromPosition);
     }
   }
 
@@ -508,7 +509,7 @@ export class Player {
     if (this.health <= 0) {
       this.health = 0;
       this.alive = false;
-      this.events.onDeath();
+      this.events.onDeath(health, from);
     }
   }
 

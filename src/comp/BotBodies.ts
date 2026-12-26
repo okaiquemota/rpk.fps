@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { gltfLoader } from '../core/gltf';
 import type { EnemyKind } from '../enemies/EnemyTypes';
+import type { AABB } from '../core/math';
+import { Boneco, type Golpe } from './Boneco';
 import type { Team } from './types';
 
 /**
@@ -24,7 +26,7 @@ import type { Team } from './types';
  * - NAO traz segurar arma, agachar nem cair. Os tres saem de conta: a arma e'
  *   segurada por IK de dois ossos (os bracos vao ate' o punho e a telha da
  *   arma), o agachar baixa o quadril e dobra as pernas pelo mesmo IK, e a
- *   queda e' o tombo de corpo inteiro que o bot de caixas ja' fazia.
+ *   queda e' o `Boneco`.
  */
 
 const ARQUIVOS = import.meta.glob('../../assets/corpos/*.glb', {
@@ -646,6 +648,9 @@ export class BotBody {
   private readonly repouso: { osso: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion }[] = [];
   private readonly antebraco: { L: number; R: number };
   private readonly maos: { L: Mao; R: Mao };
+  private readonly boneco: Boneco;
+  private readonly malhaInv = new THREE.Matrix4();
+  private caido = false;
   private fase = 0;
   private pesos = new Map<Clipe, number>();
   /** Tamanho em relacao ao personagem do pack (o brutamontes e' 1,4). */
@@ -678,6 +683,14 @@ export class BotBody {
     for (const b of Object.values(this.ossos)) {
       this.repouso.push({ osso: b, p: b.position.clone(), q: b.quaternion.clone() });
     }
+
+    // Pra cima da cabeca e pra ponta do pe', no espaco de cada osso: o corpo em repouso
+    // esta' em pe', olhando pra -Z.
+    const em = (b: THREE.Object3D, v: THREE.Vector3): THREE.Vector3 => v.applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()).invert());
+    const { peL, peR, head, pulsoL, pulsoR } = this.ossos;
+    this.boneco = new Boneco(this.ossos, em(head, new THREE.Vector3(0, 1, 0)),
+      { L: em(peL, new THREE.Vector3(0, 0, -1)), R: em(peR, new THREE.Vector3(0, 0, -1)) },
+      { L: pulsoL.quaternion.clone(), R: pulsoR.quaternion.clone() });
 
     this.mixer = new THREE.AnimationMixer(this.modelo);
     for (const nome of CLIPES) {
@@ -770,6 +783,7 @@ export class BotBody {
    * chamar `bracos`.
    */
   animar(dt: number, pose: Omit<PoseDoCorpo, 'arma' | 'inclinaPunho' | 'telha'>): void {
+    if (this.caido) { this.caido = false; this.malha.boundingSphere!.copy(ESFERA); }
     for (const r of this.repouso) { r.osso.position.copy(r.p); r.osso.quaternion.copy(r.q); }
     this.locomover(dt, pose.frente, pose.lado);
     this.mixer.update(dt);
@@ -868,6 +882,35 @@ export class BotBody {
     pulso.quaternion.copy(ante.getWorldQuaternion(_q2).invert().multiply(quero));
     pulso.updateMatrixWorld(true);
   }
+
+  /**
+   * Morreu: daqui em diante quem move os ossos e' o `Boneco`, a partir da pose em que
+   * ele esta'. O grupo do dono precisa ficar parado — os pontos andam no mundo.
+   */
+  tombar(vel: THREE.Vector3): void {
+    this.raiz.updateWorldMatrix(true, true);
+    this.malhaInv.copy(this.malha.matrixWorld).invert();
+    this.soltarMaos();
+    this.boneco.comecar(vel, this.escala);
+    this.caido = true;
+  }
+
+  empurrar(g: Golpe): void { if (this.caido) this.boneco.empurrar(g); }
+
+  /** Um quadro da queda. Devolve `false` quando ele ja' parou. */
+  cair(dt: number, colisores: readonly AABB[]): boolean {
+    if (this.boneco.dormindo) return false;
+    this.boneco.update(dt, colisores);
+    this.boneco.centro(this.malha.boundingSphere!.center).applyMatrix4(this.malhaInv);
+    return true;
+  }
+
+  /** A pancada mais forte dele no chao desde a ultima pergunta, em m/s. */
+  baque(): number { return this.boneco.baque(); }
+
+  /** Meio do corpo e cabeca de quem caiu, no mundo. */
+  centroCaido(out: THREE.Vector3): THREE.Vector3 { return this.boneco.centro(out); }
+  cabecaCaida(out: THREE.Vector3): THREE.Vector3 { return this.boneco.cabeca(out); }
 
   /** Mao vazia ou corpo caido: dedos soltos, sem perseguir arma nenhuma. */
   soltarMaos(): void {

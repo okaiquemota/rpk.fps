@@ -8,6 +8,7 @@ import type { Level } from '../world/Level';
 import type { Player } from '../player/Player';
 import type { Weapon } from './Weapon';
 import { hitGroupAt, type Agent, type HitGroup, type Team } from '../comp/types';
+import { golpeDeTiro } from '../comp/Boneco';
 
 /** Um pellet que acertou alguem no competitivo. Quem aplica o dano e' o modo. */
 export interface AgentHit {
@@ -191,6 +192,8 @@ export class CombatSystem {
         const result = hitEnemy.takeDamage(damage);
         _knock.copy(_dir).setY(0).normalize();
         hitEnemy.applyKnockback(_knock, weapon.def.kickback * 8);
+        // Este tiro matou (ou o chumbo anterior ja' tinha matado): o corpo vai com ele.
+        if (!hitEnemy.isAlive) hitEnemy.empurrar(golpeDeTiro(weapon.def.id, headshot, _dir, _point));
 
         this.effects.blood(_point, _dir, headshot || weapon.def.pellets > 1);
 

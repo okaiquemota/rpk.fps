@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { clonarComLuz } from '../world/luz';
 import { makeBotBody, type BotBody, type Empunhadura } from '../comp/BotBodies';
 import { armaDeFora, type ArmaDeFora, type Aderecos } from '../weapons/armasDeFora';
-import type { WeaponId } from '../weapons/WeaponDefs';
-import { clamp, lerp } from '../core/math';
+import { WEAPON_DEFS, type WeaponId } from '../weapons/WeaponDefs';
+import { lerp, randRange, type AABB } from '../core/math';
+import type { Golpe } from '../comp/Boneco';
+import { Solta } from '../fx/largadas';
 import { ENEMY_DEFS, type EnemyKind } from './EnemyTypes';
 
 /**
@@ -18,6 +20,12 @@ import { ENEMY_DEFS, type EnemyKind } from './EnemyTypes';
 const NA_MAO: Record<EnemyKind, WeaponId | Aderecos> = {
   grunt: 'cano', runner: 'facao', shooter: 'smg', brute: 'marreta', soldier: 'rifle',
 };
+
+/** A arma de fogo que ele leva, se leva uma. */
+export function fogoDe(kind: EnemyKind): WeaponId | null {
+  const a = NA_MAO[kind];
+  return a in WEAPON_DEFS ? a as WeaponId : null;
+}
 
 /** Quantos de cada ficam prontos: o teto de vivos (`WAVES.maxAlive`) mais os que caem. */
 const RESERVA: Record<EnemyKind, number> = { grunt: 12, runner: 14, shooter: 9, brute: 4, soldier: 8 };
@@ -34,6 +42,8 @@ const ERGUIDA = { p: [0.27, 0.3, 0.02], x: 2.15, z: -0.25 } as const;
 const BATIDA = { p: [0.0, -0.1, -0.5], x: -0.65, z: 0.5 } as const;
 
 const _peito = new THREE.Vector3();
+const _vel = new THREE.Vector3();
+const _giro = new THREE.Vector3();
 
 export interface MovimentoDoInimigo {
   frente: number;
@@ -52,6 +62,7 @@ export class CorpoDeInimigo {
   private readonly peca: ArmaDeFora;
   private readonly empunhadura: Empunhadura;
   private readonly escala: number;
+  private readonly solta: Solta;
 
   constructor(readonly kind: EnemyKind, readonly corpo: BotBody) {
     const def = ENEMY_DEFS[kind];
@@ -65,10 +76,10 @@ export class CorpoDeInimigo {
     this.arma = new THREE.Mesh(this.peca.geo, this.peca.mat);
     this.arma.castShadow = true;
     this.arma.scale.setScalar(this.escala);
+    this.solta = new Solta(this.arma);
   }
 
   entrar(grupo: THREE.Object3D): void {
-    this.arma.visible = true;
     this.brilho = 0;
     grupo.add(this.corpo.raiz, this.arma);
   }
@@ -100,11 +111,18 @@ export class CorpoDeInimigo {
     this.corpo.bracos({ ...pose, arma: this.arma, telha: this.peca.telha, inclinaPunho: this.peca.inclinaPunho });
   }
 
-  /** Caindo: solta a arma e para de se mexer aos poucos. */
-  cair(dt: number, quanto: number): void {
-    this.arma.visible = false;
-    this.corpo.animar(dt * clamp(1 - quanto, 0, 1), { frente: 0, lado: 0, agachado: 0, pitch: 0, empunhadura: 'granada' });
-    this.corpo.soltarMaos();
+  /** Morreu: o corpo cai pra um lado e a arma escapa pro outro. */
+  tombar(vel: THREE.Vector3): void {
+    this.corpo.tombar(vel);
+    _vel.copy(vel).add(_giro.set(randRange(-1, 1), randRange(0.6, 1.8), randRange(-1, 1)));
+    this.solta.soltar(_vel, _giro.set(randRange(-4, 4), randRange(-3, 3), randRange(-4, 4)));
+  }
+
+  empurrar(g: Golpe): void { this.corpo.empurrar(g); }
+
+  cair(dt: number, colisores: readonly AABB[]): void {
+    this.corpo.cair(dt, colisores);
+    this.solta.update(dt, colisores);
   }
 
   /** Boca do cano, no mundo. */
@@ -146,6 +164,11 @@ export function pegarCorpo(kind: EnemyKind): CorpoDeInimigo | null {
   }
   livre.emUso = true;
   return livre;
+}
+
+/** Ha' um corpo pronto pra este tipo? Clonar um na hora custa um engasgo. */
+export function haCorpoLivre(kind: EnemyKind): boolean {
+  return reserva.length === 0 || reserva.some((c) => !c.emUso && c.kind === kind);
 }
 
 export function devolverCorpo(c: CorpoDeInimigo): void {

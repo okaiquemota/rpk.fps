@@ -3,6 +3,7 @@ import { WAVES } from '../config';
 import { clamp, pick, randRange } from '../core/math';
 import type { Level } from '../world/Level';
 import { Enemy } from './Enemy';
+import { haCorpoLivre } from './EnemyBodies';
 import { ENEMY_DEFS, type EnemyKind } from './EnemyTypes';
 import type { ProjectileSystem } from './Projectile';
 
@@ -204,12 +205,27 @@ export class EnemyManager {
     );
     if (!this.level.isFreeSpot(pos.x, pos.z, ENEMY_DEFS[kind].radius + 0.2)) pos.copy(spot);
 
+    if (!haCorpoLivre(kind)) this.recolher(kind);
     const enemy = new Enemy(kind, pos, healthScale, speedScale);
     this.enemies.push(enemy);
     this.group.add(enemy.group);
     this.events.onEnemySpawn(enemy);
   }
 
+  /** Reserva vazia: o caido mais antigo deste tipo devolve o corpo dele. */
+  private recolher(kind: EnemyKind): void {
+    let velho: Enemy | null = null;
+    for (const e of this.enemies) if (e.def.kind === kind && e.caidoHa > (velho?.caidoHa ?? 0)) velho = e;
+    if (velho) this.remover(velho);
+  }
+
+  private remover(enemy: Enemy): void {
+    this.group.remove(enemy.group);
+    enemy.dispose();
+    this.enemies.splice(this.enemies.indexOf(enemy), 1);
+  }
+
+  /** Explosao: quem ja' estava no chao voa junto. */
   update(dt: number, playerPosition: THREE.Vector3, playerAlive: boolean): void {
     // ---- ritmo das ondas ----
     if (this.skirmishSize > 0) {
@@ -242,12 +258,7 @@ export class EnemyManager {
       const enemy = this.enemies[i]!;
       enemy.update(dt, playerPosition, this.level, this.enemies);
 
-      if (enemy.state === 'dead') {
-        this.group.remove(enemy.group);
-        enemy.dispose();
-        this.enemies.splice(i, 1);
-        continue;
-      }
+      if (enemy.state === 'dead') { this.remover(enemy); continue; }
 
       if (enemy.pendingStep) {
         enemy.pendingStep = false;

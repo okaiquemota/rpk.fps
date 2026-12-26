@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { luzDoLugar } from '../world/luz';
 import { AABB, clamp, damp, randRange } from '../core/math';
-import { COMBAT } from '../config';
+import { COMBAT, TOMBO } from '../config';
+import type { Golpe } from '../comp/Boneco';
 import type { Level } from '../world/Level';
 import { moveCharacter } from '../world/Physics';
 import { ENEMY_DEFS, type EnemyDef, type EnemyKind } from './EnemyTypes';
@@ -491,8 +492,23 @@ export class Enemy {
     if (distance > 20) this.head.position.y = this.def.height * 0.885 + Math.sin(this.walkPhase * 0.5) * 0.01;
   }
 
+  /** Ha' quanto tempo caiu, em segundos. Vivo, -1. */
+  get caidoHa(): number { return this.isAlive ? -1 : this.deathTimer; }
+
+  /** Bala ou explosao num corpo que ja' caiu: ele responde. */
+  empurrar(g: Golpe): void { if (!this.isAlive) this.corpo?.empurrar(g); }
+
   private updateDying(dt: number, level: Level): void {
     this.deathTimer += dt;
+    if (this.corpo) {
+      // O corpo fica um tempo e depois afunda devagar: sumir na frente do jogador
+      // chama mais atencao do que ficar.
+      this.corpo.cair(dt, level.paraCorpo);
+      const afunda = (this.deathTimer - TOMBO.fica) * TOMBO.afunda;
+      if (afunda > 0) this.group.position.y = this.position.y - afunda;
+      if (afunda > 0.5) this.state = 'dead';
+      return;
+    }
     // tomba pra tras e afunda no chao
     this.group.rotation.x = damp(this.group.rotation.x, -Math.PI / 2, 7, dt);
     this.velocity.y -= 22 * dt;
@@ -500,11 +516,6 @@ export class Enemy {
     this.group.position.copy(this.position);
     this.group.position.y -= Math.max(0, this.deathTimer - 0.9) * 1.6;
 
-    if (this.corpo) {
-      this.corpo.cair(dt, this.deathTimer * 2);
-      if (this.deathTimer > 1.75) this.state = 'dead';
-      return;
-    }
     const fade = clamp(1 - Math.max(0, this.deathTimer - 1) / 0.7, 0, 1);
     this.bodyMat.opacity = this.headMat.opacity = fade;
     if (this.gunMat) this.gunMat.opacity = fade;
@@ -527,6 +538,7 @@ export class Enemy {
     if (this.health <= 0) {
       this.state = 'dying';
       this.deathTimer = 0;
+      this.corpo?.tombar(this.velocity);
       this.velocity.set(this.velocity.x * 0.4, 2.2, this.velocity.z * 0.4);
       return { applied, killed: true };
     }
