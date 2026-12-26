@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { BOTS, COMP, ECONOMY, GRENADES, MELEE, MORTE, TOMBO, type BotLevel, type LENTA } from '../config';
 import { AABB, clamp, pick, randRange, rayAABB } from '../core/math';
 import type { AudioManager } from '../core/Audio';
-import { SHOT_SOUND } from '../core/Audio';
 import type { Effects } from '../fx/Effects';
 import { Solta } from '../fx/largadas';
 import { Carga } from './Carga';
@@ -477,7 +476,7 @@ export class Competitive implements BotWorld {
 
     this.botsBuy();
     this.planRound();
-    this.host.audio.roundStart();
+    this.host.audio.compraAberta(COMP.freezeTime);
     const half = this.round === COMP.halfRounds + 1;
     const ultima = this.us === COMP.roundsToWin - 1 || this.them === COMP.roundsToWin - 1;
     const objetivo = this.you.team === 'atk' ? 'Arme a carga na area A ou B.' : 'Nao deixe armarem a carga em A nem em B.';
@@ -954,7 +953,7 @@ export class Competitive implements BotWorld {
     best.active = false;
     best.mesh.visible = false;
     p.switchWeapon(best.id);
-    this.host.audio.pickup('ammo');
+    this.host.audio.pickup('weapon');
   }
 
   // ==================================================================
@@ -1007,8 +1006,9 @@ export class Competitive implements BotWorld {
     this.beepTimer += dt;
     if (this.beepTimer >= intervalo) {
       this.beepTimer = 0;
-      this.host.audio.bombBeep(this.bombPos);
+      this.host.audio.bombBeep(this.bombPos, this.bombTimer);
     }
+    if (this.bombTimer <= COMP.bombClimax && this.bombTimer + dt > COMP.bombClimax) this.host.audio.cargaNoFim(this.bombTimer);
     if (this.bombTimer <= 0) this.explodeBomb();
   }
 
@@ -1887,8 +1887,8 @@ export class Competitive implements BotWorld {
     const naTela = bot === this.spectating;
     const at = this.bocaDoTiro;
     if (naTela) at.copy(this.host.tiroNaTela(weapon)); else bot.muzzle(at);
-    if (weapon.isMelee) { this.host.audio.knifeSwing(false); return; }
-    this.host.audio.shot(SHOT_SOUND[weapon.def.id] ?? 'pistol', at, weapon.def.id);
+    if (weapon.isMelee) { this.host.audio.knifeSwing(false, at); return; }
+    this.host.audio.shot(weapon.def.id, naTela ? undefined : at);
     if (!naTela) this.host.effects.muzzleBlast(at, _d.set(-Math.sin(bot.yaw), 0, -Math.cos(bot.yaw)), 0.55 * weapon.def.muzzleScale, true);
     if (!naTela && weapon.def.id !== 'shotgun' && weapon.def.id !== 'sniper') {
       _d.set(Math.cos(bot.yaw), 0.9, -Math.sin(bot.yaw)).multiplyScalar(randRange(1.5, 2.4));
@@ -1944,8 +1944,12 @@ export class Competitive implements BotWorld {
   }
 
   botStep(bot: Bot): void {
-    this.host.audio.enemyStep(bot.position);
+    this.host.audio.enemyStep(bot.position, this.level.pisoEm(bot.position), bot.team === this.you.team);
     this.noise(bot.position, bot.team, BOTS.hearStep);
+  }
+
+  botReload(bot: Bot): void {
+    if (bot !== this.spectating) this.host.audio.recargaDe(bot.eye(_a), bot.weapon.reloadTime);
   }
 
   botSpotted(bot: Bot, enemy: Agent): void {
@@ -1987,11 +1991,13 @@ export class Competitive implements BotWorld {
       if (this.time - ultimo < 6) return;
       this.radioTimer.set(chave, this.time);
     }
+    this.host.audio.radio();
     this.host.ui.radio(bot.name, text, bot.team);
   }
 
   private radioTeam(team: Team, name: string, text: string): void {
     if (team !== this.you.team) return;
+    this.host.audio.radio();
     this.host.ui.radio(name, text, team);
   }
 

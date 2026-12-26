@@ -307,6 +307,8 @@ export const COMP = {
   buyRadius: 16,
   roundTime: 115,
   bombTime: 40,
+  /** Faltando isto, a musica entra e o bipe sobe. */
+  bombClimax: 10,
   plantTime: 3.2,
   defuseTime: 10,
   defuseTimeKit: 5,

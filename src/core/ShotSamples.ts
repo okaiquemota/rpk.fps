@@ -17,8 +17,8 @@ import type { WeaponId } from '../weapons/WeaponDefs';
  *
  * Vale ter mais de uma tomada: a 720 rpm sao doze disparos por segundo, e uma
  * amostra so' repetida nessa cadencia o ouvido escuta como zumbido periodico,
- * nao como tiro. Com uma tomada so', a variacao fica por conta do
- * `playbackRate` no AudioManager, que ajuda mas nao resolve.
+ * nao como tiro. Com menos de tres, o AudioManager poe um tiro diferente dos
+ * nossos por baixo de cada copia, que ajuda mas nao resolve.
  */
 const WEAPON_IDS: readonly WeaponId[] = ['pistol', 'deagle', 'smg', 'rifle', 'shotgun', 'sniper'];
 

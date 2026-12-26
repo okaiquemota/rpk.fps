@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PLAYER, FIREFIGHT, WAVES, TACTICAL, GRENADES, LENTA, MELEE, MORTE, QUALIDADES } from '../config';
 import { AABB, clamp, damp, randRange } from './math';
 import { Input } from './Input';
-import { AudioManager, SHOT_SOUND } from './Audio';
+import { AudioManager } from './Audio';
 import { Level } from '../world/Level';
 import { iluminarMao, luzDoLugar, SOL, SUN_DIR } from '../world/luz';
 import { PICKUP_KINDS, PickupManager, type PickupKind } from '../world/Pickups';
@@ -256,11 +256,11 @@ export class Game {
 
     this.player = new Player(this.level, {
       onFootstep: () => {
-        this.audio.footstep();
+        this.audio.footstep(this.level.pisoEm(this.player.position));
         if (this.mode === 'comp') this.comp.playerStep();
       },
       onJump: () => this.audio.jump(),
-      onLand: (force) => this.audio.land(force),
+      onLand: (force) => this.audio.land(force, this.level.pisoEm(this.player.position)),
       onHurt: (damage, fromDirection) => {
         this.audio.playerHurt();
         this.hud.flashDamage();
@@ -274,7 +274,7 @@ export class Game {
       },
       onDeath: (dano, de) => this.onPlayerDeath(dano, de),
       onWeaponSwitch: (id) => {
-        this.audio.weaponSwitch();
+        this.audio.weaponSwitch(id);
         this.viewModel.setWeapon(id);
       },
     });
@@ -287,11 +287,11 @@ export class Game {
       onEnemyKilled: (enemy) => this.onEnemyKilled(enemy),
       onWaveStart: (index) => this.onWaveStart(index),
       onWaveClear: (index) => this.onWaveClear(index),
-      onEnemySpawn: (enemy) => this.audio.enemyAlert(enemy.center()),
-      onEnemyStep: (enemy) => this.audio.enemyStep(enemy.position),
+      onEnemySpawn: (enemy) => { if (!fogoDe(enemy.def.kind)) this.audio.enemyAlert(enemy.center()); },
+      onEnemyStep: (enemy) => this.audio.enemyStep(enemy.position, this.level.pisoEm(enemy.position)),
       onEnemyShoot: (enemy) => {
         const boca = enemy.muzzlePosition();
-        this.audio.enemyShot(boca);
+        this.audio.shot(fogoDe(enemy.def.kind) ?? 'pistol', boca);
         this.effects.muzzleBlast(boca, _tmp.copy(this.player.eyePosition).sub(boca).normalize(), 0.5, true);
       },
     });
@@ -308,7 +308,7 @@ export class Game {
     // A granada vive fora do competitivo (o campo de tiro tambem lanca), entao
     // o sistema e' do Game; o competitivo so' recebe o que interessa a ele.
     this.grenades = new GrenadeSystem(this.level, folhas.nuvens, {
-      onBounce: (pos, speed) => { if (speed > 1.2) this.audio.grenadeBounce(pos); },
+      onBounce: (pos, speed) => { if (speed > 1.2) this.audio.grenadeBounce(pos, speed); },
       onExplode: (pos, owner) => {
         this.effects.explosion(pos);
         this.audio.explosion(pos);
@@ -338,7 +338,7 @@ export class Game {
       setPointerFree: (free) => this.setPointerFree(free),
       corpo: this.corpo,
       jogadorCaiu: (golpe, algoz) => this.mostrarQueda(golpe, algoz, false),
-      lenta: (motivo) => this.ritmo.frear(LENTA[motivo]),
+      lenta: (motivo) => { this.ritmo.frear(LENTA[motivo]); this.audio.lenta(); },
       tiroNaTela: (weapon) => this.tiroNaTela(weapon, weapon.isMelee),
       lanceNaTela: () => this.viewModel.onThrow(),
       showDamage: (point, damage, head, killed) => this.markers.showDamage(point, damage, head, killed),
@@ -414,12 +414,13 @@ export class Game {
     this.screens.onPlay = (modo) => this.startRun(modo);
     this.screens.onModeFocus = (modo) => { if (this.state === 'menu') this.vitrine.mostrar(modo); };
     this.screens.onQuit = () => this.voltarPraMenu();
-    this.screens.onClick = () => {
-      // Primeiro gesto da pessoa na pagina: e' quando o som pode nascer.
-      this.audio.init();
-      this.audio.resume();
-      this.audio.clique();
-    };
+    this.screens.onClick = () => this.audio.clique();
+    this.screens.onPassa = () => this.audio.passa();
+    // O som so' pode nascer de um gesto da pessoa na pagina, e qualquer um serve.
+    const acordar = (): void => { this.audio.init(); this.audio.resume(); };
+    window.addEventListener('pointerdown', acordar, true);
+    window.addEventListener('keydown', acordar, true);
+    this.audio.parede = (p) => this.level.tapado(this.player.camera.position, p);
     this.screens.onResume = () => this.resume();
     this.screens.onRestart = () => this.startRun(this.mode);
     this.screens.onSettingsChange = (s) => this.applySettings(s);
@@ -430,6 +431,7 @@ export class Game {
     window.addEventListener('resize', this.onResize);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.state === 'playing') this.pause();
+      if (document.hidden) this.audio.suspend(); else this.audio.resume();
     });
 
     this.warmupShaders();
@@ -569,6 +571,8 @@ export class Game {
     this.player.camera.fov = s.fov;
     this.player.camera.updateProjectionMatrix();
     this.audio.volume = s.volume;
+    this.audio.volumeDaMusica = s.musica;
+    this.audio.fone = s.fone;
     this.hud.setMira(s.mira);
     this.markers.numeros = s.damageNumbers;
     this.resolution = s.resolution;
@@ -606,6 +610,7 @@ export class Game {
     this.mode = mode;
     this.audio.init();
     this.audio.resume();
+    this.audio.comecar();
     this.vitrine.sair();
 
     if (this.comp.active) this.comp.stopMatch();
@@ -705,7 +710,6 @@ export class Game {
   /** Encerra o que estiver em curso e devolve o menu, com o cenario do ultimo modo. */
   private voltarPraMenu(): void {
     this.encerrar();
-    this.audio.resume();
     this.screens.showStart();
   }
 
@@ -728,6 +732,7 @@ export class Game {
     this.compHud.hideDeath();
     this.hud.reset();
     this.hud.hide();
+    this.audio.cena('menu');
     this.vitrine.mostrar(this.mode);
   }
 
@@ -735,7 +740,7 @@ export class Game {
     if (this.state !== 'playing') return;
     this.state = 'paused';
     this.input.releaseLock();
-    this.audio.suspend();
+    this.audio.cena('pausa');
     this.screens.showPause();
   }
 
@@ -743,7 +748,7 @@ export class Game {
     if (this.state !== 'paused') return;
     this.state = 'playing';
     this.screens.hideAll();
-    this.audio.resume();
+    this.audio.cena('partida');
     this.input.resetPointerIdle();
     this.input.requestLock(true);
   }
@@ -977,6 +982,7 @@ export class Game {
 
   private onWaveClear(index: number): void {
     this.audio.waveClear();
+    this.audio.lenta();
     this.ritmo.frear(LENTA.ultimo);
     const bonus = index * 100;
     this.score += bonus;
@@ -1025,6 +1031,7 @@ export class Game {
     this.audio.enemyDeath(enemy.center());
     if (this.mode === 'firefight' && this.kills === FIREFIGHT.killTarget) {
       this.fechaEm = MORTE.pula;
+      this.audio.lenta();
       this.ritmo.frear(LENTA.ultimo);
     }
 
@@ -1071,7 +1078,7 @@ export class Game {
         } else {
           w.addAmmo(Math.round(w.def.reserveMax * 0.4));
         }
-        this.audio.pickup('ammo');
+        this.audio.pickup('weapon');
         break;
       }
     }
@@ -1299,7 +1306,7 @@ export class Game {
     if (report.anyHit) this.shotsHit++;
 
     // A capsula sai na hora dela (`onCapsula`), e o som da bala na parede vem de la' (`onImpact`).
-    this.audio.shot(SHOT_SOUND[weapon.def.id] ?? 'pistol', undefined, weapon.def.id);
+    this.audio.shot(weapon.def.id);
     // Mirar segura a arma: o mesmo padrao, com menos amplitude.
     const kick = weapon.recoilStep();
     const adsDamp = 1 - player.adsAmount * 0.35;
@@ -1364,9 +1371,30 @@ export class Game {
     } else if (this.state === 'menu') {
       this.vitrine.update(dt);
     }
+    this.soar(Math.min(cru, 0.25));
     this.render();
     this.input.endFrame();
   };
+
+  /** O que o som precisa a cada quadro: onde esta' o ouvido, que lugar e' esse, e como voce esta'. */
+  private soar(dt: number): void {
+    const { player, audio } = this;
+    const menu = this.state === 'menu';
+    const { position: p, quaternion: q } = menu ? this.vitrine.camera : player.camera;
+    audio.setListener(p, _listenerFwd.set(0, 0, -1).applyQuaternion(q), _listenerUp.set(0, 1, 0).applyQuaternion(q));
+    const de = this.mode === 'comp' ? this.comp.playerSpectating : null;
+    const vida = de ? de.health / 100 : player.health / player.maxHealth;
+    if (!menu && (this.mode === 'waves' || this.mode === 'firefight')) {
+      // O cerco: quantos ainda faltam cair, quantos ja' chegaram perto, e quanto voce aguenta.
+      let perto = 0;
+      for (const e of this.enemies.enemies) if (e.isAlive && e.position.distanceToSquared(player.position) < 200) perto++;
+      const vivos = this.enemies.aliveCount;
+      audio.tensao(vivos === 0 ? 0.05 : 0.2 + Math.min(vivos, 10) * 0.035 + Math.min(perto, 5) * 0.09 + (1 - clamp(vida, 0, 1)) * 0.3);
+    }
+    audio.quadro(dt, {
+      escala: this.ritmo.escala, fechado: this.level.fechado(p.x, p.z), vida: player.alive || de ? vida : 0, estaleiro: this.level.isTactical,
+    });
+  }
 
   private update(dt: number): void {
     const player = this.player;
@@ -1510,12 +1538,6 @@ export class Game {
       this.minimap.update(player.position, player.yaw, this.enemies.enemies, this.pickups.positions);
     }
     this.compass.update(assistido ? assistido.yaw : player.yaw);
-
-    // Os ouvidos vao junto com a camera; sem isso o panner posiciona tudo
-    // em relacao a origem do mundo.
-    _listenerFwd.set(0, 0, -1).applyQuaternion(player.camera.quaternion);
-    _listenerUp.set(0, 1, 0).applyQuaternion(player.camera.quaternion);
-    this.audio.setListener(player.camera.position, _listenerFwd, _listenerUp);
 
     // A luneta so' entra depois de metade da mirada, pra transicao nao piscar.
     const scoped = player.weapon.def.scoped && player.adsAmount > 0.55;
