@@ -11,8 +11,9 @@ const _qPai = new THREE.Quaternion();
 /**
  * Coisa dura solta no mapa: a arma de quem morreu, a carga caindo das costas.
  *
- * Tres pontos rigidos bastam: um em cada ponta e um embaixo dao o giro inteiro, e deitada
- * de lado ela apoia nos tres. Quem usa e' dono da malha; aqui so' a posicao e o giro mudam.
+ * Tres pontos rigidos bastam: dao o giro inteiro, e ficam no plano da face LARGA, que e'
+ * onde a peca descansa (a arma e' fina de lado, a carga e' fina de altura). Quem usa e' dono
+ * da malha; aqui so' a posicao e o giro mudam.
  */
 export class Solta {
   private readonly pts = new Pontos(3, [1, 1, 1.3], 1.6);
@@ -39,11 +40,18 @@ export class Solta {
       caixa = geo.boundingBox!;
     }
     const { min, max } = caixa;
-    const grosso = clamp((max.x - min.x) / 2, 0.012, 0.09);
-    const x = (min.x + max.x) / 2, y = (min.y + max.y) / 2;
-    locais[0]!.set(x, y + (max.y - y) * 0.4, min.z + grosso);
-    locais[1]!.set(x, y, max.z - grosso);
-    locais[2]!.set(x, min.y + grosso, (min.z + max.z) / 2);
+    const x = (min.x + max.x) / 2, y = (min.y + max.y) / 2, z = (min.z + max.z) / 2;
+    const deitada = max.y - min.y < max.x - min.x;
+    const grosso = clamp((deitada ? max.y - min.y : max.x - min.x) / 2, 0.012, 0.09);
+    if (deitada) {
+      locais[0]!.set(min.x + grosso, y, min.z + grosso);
+      locais[1]!.set(max.x - grosso, y, z);
+      locais[2]!.set(min.x + grosso, y, max.z - grosso);
+    } else {
+      locais[0]!.set(x, y + (max.y - y) * 0.4, min.z + grosso);
+      locais[1]!.set(x, y, max.z - grosso);
+      locais[2]!.set(x, min.y + grosso, z);
+    }
 
     malha.updateWorldMatrix(true, false);
     const escala = malha.scale.x;

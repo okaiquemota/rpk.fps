@@ -5,6 +5,7 @@ import type { AudioManager } from '../core/Audio';
 import { SHOT_SOUND } from '../core/Audio';
 import type { Effects } from '../fx/Effects';
 import { Solta } from '../fx/largadas';
+import { Carga } from './Carga';
 import { golpeDeExplosao, golpeDeTiro, type Golpe } from './Boneco';
 import type { CorpoDoJogador } from '../player/CorpoDoJogador';
 import type { Player } from '../player/Player';
@@ -257,9 +258,7 @@ export class Competitive implements BotWorld {
   private defuseProgress = 0;
   private plantProgress = 0;
   private planter: Fighter | null = null;
-  private bombMesh: THREE.Group;
-  private bombSolta: Solta;
-  private bombLed: THREE.MeshStandardMaterial;
+  private readonly carga = new Carga();
   private tickTimer = 0;
   /** Cadencia do barulho de armar/desarmar que o outro time ouve. */
   private bombNoiseTimer = 0;
@@ -298,27 +297,7 @@ export class Competitive implements BotWorld {
       this.group.add(bot.group);
     }
 
-    // A carga: caixa com visor e um LED que pisca. Emissiva, NAO luz —
-    // luz nova em pleno jogo recompila todos os materiais.
-    this.bombMesh = new THREE.Group();
-    const corpo = new THREE.Mesh(
-      new THREE.BoxGeometry(0.34, 0.13, 0.24),
-      new THREE.MeshStandardMaterial({ color: 0x3e4a2e, roughness: 0.7, metalness: 0.3 }),
-    );
-    corpo.position.y = 0.065;
-    corpo.castShadow = true;
-    this.bombLed = new THREE.MeshStandardMaterial({ color: 0x300000, emissive: 0xff2a1a, emissiveIntensity: 0.2 });
-    const led = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.05), this.bombLed);
-    led.position.set(0.1, 0.14, 0.05);
-    const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.02, 0.08),
-      new THREE.MeshStandardMaterial({ color: 0x0c1a10, emissive: 0x2bd46a, emissiveIntensity: 0.6 }),
-    );
-    visor.position.set(-0.05, 0.135, 0);
-    this.bombMesh.add(corpo, led, visor);
-    this.bombSolta = new Solta(this.bombMesh, new THREE.Box3().setFromObject(this.bombMesh));
-    this.bombMesh.visible = false;
-    this.group.add(this.bombMesh);
+    this.group.add(this.carga.grupo);
 
     for (let i = 0; i < 16; i++) {
       const mesh = new THREE.Mesh(armaDeFora('rifle').geo, armaDeFora('rifle').mat);
@@ -432,7 +411,7 @@ export class Competitive implements BotWorld {
     this.host.grenades.clear();
     this.host.effects.clear();
     for (const d of this.dropped) { d.active = false; d.mesh.visible = false; }
-    this.bombMesh.visible = false;
+    this.carga.sumir();
     this.defuser = null;
     this.defuseProgress = 0;
     this.plantProgress = 0;
@@ -690,14 +669,12 @@ export class Competitive implements BotWorld {
     this.updateSpectate(dt, keys.click);
 
     // ---- carga caida/plantada: pisca ----
-    if (this.bombState === 'dropped' || this.bombState === 'planted') {
-      this.bombMesh.visible = true;
-      if (this.bombState === 'planted') this.bombMesh.position.copy(this.bombPos);
-      const piscando = this.bombState === 'planted' ? (this.beepTimer < 0.08 ? 4 : 0.2) : (Math.sin(this.time * 6) > 0 ? 1.5 : 0.1);
-      this.bombLed.emissiveIntensity = piscando;
-    } else {
-      this.bombMesh.visible = false;
-    }
+    if (this.bombState === 'planted') {
+      this.carga.grupo.position.copy(this.bombPos);
+      this.carga.armada(this.bombTimer, this.beepTimer < 0.08);
+    } else if (this.bombState === 'dropped') this.carga.caida(this.time);
+    else if (this.bombState === 'done' && this.desarmouRodada) this.carga.desarmada();
+    else this.carga.sumir();
 
     // ---- veu de flash e de fumaca ----
     this.flashAmount = Math.max(0, this.flashAmount - dt);
@@ -986,7 +963,7 @@ export class Competitive implements BotWorld {
 
   private plant(f: Fighter, at: THREE.Vector3, site: SiteName): void {
     this.bombState = 'planted';
-    this.bombMesh.rotation.set(0, (f.bot ?? this.host.player).yaw, 0);
+    this.carga.grupo.rotation.set(0, (f.bot ?? this.host.player).yaw, 0);
     this.bombPos.set(at.x, this.level.groundHeightAt(at.x, at.z, at.y + 0.5), at.z);
     this.bombSite = site;
     this.bombTimer = COMP.bombTime;
@@ -1017,7 +994,6 @@ export class Competitive implements BotWorld {
     this.host.ui.setProgress(null, 0, 1);
     this.host.audio.bombDefused();
     this.addMoney(f, ECONOMY.defuseReward, f === this.you ? 'por desarmar a carga' : '');
-    this.bombMesh.visible = false;
     if (f.bot) f.bot.task = 'none';
     this.endRound('def', 'defuse');
   }
@@ -1101,9 +1077,10 @@ export class Competitive implements BotWorld {
     this.bombPos.set(at.x, this.level.groundHeightAt(at.x, at.z, at.y + 1), at.z);
     // Cai das costas de quem carregava, ou da mao de quem largou.
     const de = this.agentOf(this.carrier ?? this.you).position;
-    this.bombMesh.position.set(de.x, de.y + 1.05, de.z);
-    this.bombMesh.rotation.set(0, Math.random() * Math.PI * 2, 0);
-    this.lancar(this.bombSolta, this.bombPos);
+    this.carga.grupo.position.set(de.x, de.y + 1.05, de.z);
+    this.carga.grupo.rotation.set(0, Math.random() * Math.PI * 2, 0);
+    // Quase sem rolar: de cabeca pra baixo, o LED que a denuncia fica escondido.
+    this.lancar(this.carga.solta, this.bombPos, 1);
     this.carrier = null;
     this.radioTeam('atk', '', 'A carga caiu!');
   }
@@ -1286,10 +1263,10 @@ export class Competitive implements BotWorld {
   }
 
   /** Meio segundo de voo, de onde a peca esta' ate' um ponto sorteado perto de `alvo`. */
-  private lancar(solta: Solta, alvo: THREE.Vector3): void {
+  private lancar(solta: Solta, alvo: THREE.Vector3, rola = 3): void {
     const p = solta.malha.position;
     _vel.set((alvo.x + randRange(-0.45, 0.45) - p.x) * 2, randRange(0.3, 1.3), (alvo.z + randRange(-0.45, 0.45) - p.z) * 2);
-    solta.soltar(_vel, _giro.set(randRange(-3, 3), randRange(-4, 4), randRange(-3, 3)));
+    solta.soltar(_vel, _giro.set(randRange(-rola, rola), randRange(-4, 4), randRange(-rola, rola)));
   }
 
   /** O que esta' no ar cai, e onde a arma para e' onde se pega. */
@@ -1301,9 +1278,10 @@ export class Competitive implements BotWorld {
       d.pos.copy(d.mesh.position);
       if (d.solta.baque() > 1.4) audio.armaNoChao(d.pos);
     }
-    if (this.bombState === 'dropped' && !this.bombSolta.parada) {
-      this.bombSolta.update(dt, chao);
-      if (this.bombSolta.baque() > 1.4) audio.armaNoChao(this.bombPos);
+    const { solta } = this.carga;
+    if (this.bombState === 'dropped' && !solta.parada) {
+      solta.update(dt, chao);
+      if (solta.baque() > 1.4) audio.armaNoChao(this.bombPos);
     }
     for (const b of this.bots) {
       if (b.alive) continue;
@@ -2206,8 +2184,8 @@ export class Competitive implements BotWorld {
       b.spawn(at.clone().add(new THREE.Vector3((i - 4) * 0.9, 0, -6)), 0);
       b.showBothBodies(true);
     });
-    this.bombMesh.visible = true;
-    this.bombMesh.position.copy(at).add(new THREE.Vector3(0, 0, -4));
+    this.carga.caida(0);
+    this.carga.grupo.position.copy(at).add(new THREE.Vector3(0, 0, -4));
     // Uma de cada arma: a malha de cada uma sobe pra GPU no primeiro desenho.
     WEAPON_ORDER.forEach((id, i) => {
       const { mesh } = this.dropped[i]!;
@@ -2220,7 +2198,7 @@ export class Competitive implements BotWorld {
 
   endWarmup(): void {
     for (const b of this.bots) { b.alive = false; b.group.visible = false; b.showBothBodies(false); }
-    this.bombMesh.visible = false;
+    this.carga.sumir();
     for (const d of this.dropped) d.mesh.visible = false;
     this.group.visible = false;
   }
