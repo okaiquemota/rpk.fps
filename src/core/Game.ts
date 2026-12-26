@@ -693,7 +693,8 @@ export class Game {
     this.requestFullscreen();
     this.input.requestLock(true);
     if (mode === 'range') {
-      this.hud.showToast('Campo de tiro', 'Todas as armas, e a municao nao acaba.');
+      // O nome do lugar ja' esta' na placa, bem atras do aviso.
+      this.hud.showToast('Municao sem fim', 'Todas as armas e granadas estao com voce.');
     } else if (mode === 'firefight') {
       this.hud.showToast('Confronto', `Eles atiram de volta. Vence quem fizer ${FIREFIGHT.killTarget} abates.`);
     } else if (mode === 'comp') {

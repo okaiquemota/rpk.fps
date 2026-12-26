@@ -363,9 +363,12 @@
   left: 50%;
   translate: -50% 0;
   width: max-content;
-  max-width: 46em;
+  max-width: 52em;
+  padding: 0.95em 4em 0.9em;
   text-align: center;
   text-shadow: var(--sombra);
+  /* Ele cai no ceu claro ou em cima de placa: sem este veu, some nos dois. */
+  background: linear-gradient(90deg, transparent, rgba(8, 17, 24, 0.7) 16%, rgba(8, 17, 24, 0.7) 84%, transparent);
   animation: aviso 3.4s forwards;
 }
 .h-aviso b { display: block; font-size: 3em; font-weight: 900; font-variation-settings: var(--larga); line-height: 1; }
@@ -586,6 +589,8 @@
 
 /* A faixa da rodada e o aviso central moram na mesma altura: com as duas, o aviso desce. */
 #hud:has(.c-faixa:not(.hidden)) .h-aviso { top: 28%; }
+/* No campo de tiro, a placa do lugar fica bem ali: o aviso vai pra baixo dela. */
+#hud:has(.h-treino:not(.hidden)) .h-aviso { top: 28.5%; }
 
 /* Com a loja ou o placar abertos, o resto cala. */
 #hud.com-loja :is(#crosshair, .h-slots, .h-arma, .c-faixa, .c-dica-loja, .c-dica, .h-aviso) { visibility: hidden; }
