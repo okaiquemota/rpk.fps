@@ -102,6 +102,23 @@ export function pontoDeAparicao(
 }
 const _ap = new THREE.Vector3();
 
+/**
+ * Quem espera alguem sair de tras da parede mira um palmo PRA FORA da quina, e nao na
+ * aresta: raspando nela, metade da visao e' parede, e um passo de lado vira o nariz pra
+ * dentro dela. Gira `alvo` em volta do olho, o menos que der, ate' a frente ficar livre.
+ */
+function abrirDaParede(level: Level, olho: THREE.Vector3, alvo: THREE.Vector3): void {
+  const dx = alvo.x - olho.x, dz = alvo.z - olho.z, base = Math.atan2(-dx, -dz);
+  const livre = (yaw: number): boolean =>
+    level.hasLineOfSight(olho, _ap.set(olho.x - Math.sin(yaw) * 2.5, olho.y, olho.z - Math.cos(yaw) * 2.5));
+  for (let k = 0; k <= 10; k++) for (const lado of [k * 0.1, k * -0.1]) {
+    if (!livre(base + lado - 0.1) || !livre(base + lado + 0.1)) continue;
+    const d = Math.max(Math.hypot(dx, dz), 2.5);
+    if (k) alvo.set(olho.x - Math.sin(base + lado) * d, alvo.y, olho.z - Math.cos(base + lado) * d);
+    return;
+  }
+}
+
 export type BotTask = 'none' | 'plant' | 'defuse';
 /** Como o boneco fica no menu: de mira feita, com a arma baixa, ou agachado. */
 export type JeitoDePosar = 'mirando' | 'descanso' | 'agachado';
@@ -138,6 +155,8 @@ export class Bot implements Agent {
   private balanco = 0.18;
   /** Pra onde olhar de fato no posto: o `holdLook`, ou onde o perigo dele aparece. */
   private olharEf = new THREE.Vector3();
+  /** De onde a visada foi conferida: escorregou um palmo, confere de novo. */
+  private visadaDe = new THREE.Vector3();
   private visadaOrdem = -1;
   private ordem = 0;
 
@@ -180,6 +199,8 @@ export class Bot implements Agent {
   private alertDur = 2.5;
   /** Onde quem fez o barulho entraria no campo de visao (ver `pontoDeAparicao`). */
   private alertLook = new THREE.Vector3();
+  /** Onde o inimigo sumiu, ja' com o olhar fora da parede. */
+  private lembraLook = new THREE.Vector3();
   private alertDe = new THREE.Vector3(Infinity, 0, 0);
   private reaction = 0;
   private errYaw = 0;
@@ -517,6 +538,7 @@ export class Bot implements Agent {
       this.target = best;
       this.targetVisible = true;
       this.lastKnown = (this.lastKnown ?? new THREE.Vector3()).copy(best.position);
+      this.lembraLook.copy(best.position);
       this.lastKnownTime = world.time;
       this.lembrado = best;
     } else {
@@ -528,12 +550,17 @@ export class Bot implements Agent {
       if (this.target && (!this.target.alive || world.time - this.lastKnownTime > BOTS.memory)) {
         this.target = null;
       }
+      if (this.lastKnown && world.time - this.lastKnownTime < BOTS.memory) {
+        abrirDaParede(world.level, _eye, this.lembraLook.copy(this.lastKnown));
+      }
     }
 
-    if (this.holdLook && this.idle && this.visadaOrdem !== this.ordem) this.conferirVisada(world);
+    if (this.holdLook && this.idle
+      && (this.visadaOrdem !== this.ordem || this.visadaDe.distanceToSquared(this.position) > 0.01)) this.conferirVisada(world);
     if (this.alertPos && world.time - this.alertTime < this.alertDur && this.alertPos.distanceToSquared(this.alertDe) > 2) {
       this.alertDe.copy(this.alertPos);
       if (!this.pontoDeAparicao(world, this.alertPos, this.alertLook)) this.alertLook.copy(this.alertPos);
+      abrirDaParede(world.level, _eye, this.alertLook);
     }
 
     // Recarrega quando esta' calmo e o pente esta' baixo.
@@ -556,9 +583,11 @@ export class Bot implements Agent {
   private conferirVisada(world: BotWorld): void {
     const look = this.holdLook!;
     this.visadaOrdem = this.ordem;
+    this.visadaDe.copy(this.position);
     this.eye(_eye);
     if (world.level.hasLineOfSight(_eye, _to.set(look.x, look.y + 1.0, look.z))
       || !this.pontoDeAparicao(world, look, this.olharEf)) this.olharEf.copy(look);
+    abrirDaParede(world.level, _eye, this.olharEf);
     const olhar = this.olharEf;
     _aim.set(this.position.x, this.position.y + BOT_HEIGHT * CROUCH_SCALE - 0.14, this.position.z);
     _to.set(olhar.x, olhar.y + 1.0, olhar.z);
@@ -609,7 +638,7 @@ export class Bot implements Agent {
       if (Math.abs(this.errPitch) < piso * 0.6) this.errPitch = (Math.random() - 0.5) * piso * 1.2;
       if (this.blind > 0) { wantYaw += Math.sin(world.time * 3 + this.id) * 0.6; }
     } else if (this.lastKnown && world.time - this.lastKnownTime < BOTS.memory) {
-      _aim.set(this.lastKnown.x, this.lastKnown.y + 1.4, this.lastKnown.z);
+      _aim.set(this.lembraLook.x, this.lastKnown.y + 1.4, this.lembraLook.z);
       _to.subVectors(_aim, _eye);
       wantYaw = Math.atan2(-_to.x, -_to.z);
       wantPitch = Math.atan2(_to.y, Math.hypot(_to.x, _to.z));
