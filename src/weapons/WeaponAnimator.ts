@@ -8,12 +8,16 @@ import * as THREE from 'three';
  * recarga do jogo era a arma inteira descendo e girando pra fora, enquanto o
  * clipe tira o pente, bate o novo e puxa o ferrolho.
  *
+ * A excecao e' o de SACAR, que fica de fora: ele foi feito pra camera do pacote, e
+ * na nossa traz a arma por tras do ombro — a manga cobria a tela inteira por 0.2 s a
+ * cada troca. O fuzil sobe como as outras armas (`ViewModel.switchAmount`).
+ *
  * Tres camadas, porque os clipes nao servem todos pro mesmo tipo de coisa:
  *
  * - **base, em laco** — idle, andar e correr. Sao poses de corpo inteiro que se
  *   excluem, entao trocam por crossfade;
- * - **disparo unico que assume a base** — sacar e recarregar. Enquanto rodam, a
- *   base sai de cena; no fim, volta;
+ * - **disparo unico que assume a base** — recarregar. Enquanto roda, a base sai
+ *   de cena; no fim, volta;
  * - **aditivo** — atirar. Este NAO pode substituir a base: o ferrolho tem que
  *   cycle enquanto a arma continua no idle ou no passo. Somado por cima, ele
  *   convive; substituindo, cortaria a animacao de baixo a cada tiro.
@@ -25,7 +29,7 @@ import * as THREE from 'three';
  */
 
 export type ClipeBase = 'idle' | 'walk' | 'run';
-export type ClipeUnico = 'draw' | 'reload';
+export type ClipeUnico = 'reload';
 
 /** Acima disto anda; acima do segundo, corre. Fracao da velocidade maxima. */
 const ANDANDO = 0.12;
@@ -58,7 +62,7 @@ export class WeaponAnimator {
   private acoes = new Map<string, THREE.AnimationAction>();
   private base: THREE.AnimationAction | null = null;
   private baseAtual: ClipeBase | null = null;
-  /** Nao-nulo enquanto sacar ou recarregar esta' no ar. */
+  /** Nao-nulo enquanto a recarga esta' no ar. */
   private unico: THREE.AnimationAction | null = null;
   private atirar: THREE.AnimationAction | null = null;
 
@@ -79,14 +83,11 @@ export class WeaponAnimator {
     registrar('idle', idle);
     registrar('walk', achar(/walk$/i));
     registrar('run', achar(/run(\s*cycle)?$/i));
-    registrar('draw', achar(/draw$/i));
     registrar('reload', achar(/reload$/i));
-
-    for (const chave of ['draw', 'reload'] as const) {
-      const a = this.acoes.get(chave);
-      if (!a) continue;
-      a.setLoop(THREE.LoopOnce, 1);
-      a.clampWhenFinished = true;
+    const recarga = this.acoes.get('reload');
+    if (recarga) {
+      recarga.setLoop(THREE.LoopOnce, 1);
+      recarga.clampWhenFinished = true;
     }
 
     // Atirar vira ADITIVO: o clipe passa a descrever a DIFERENCA em relacao a`
@@ -164,8 +165,8 @@ export class WeaponAnimator {
   }
 
   update(dt: number, moveSpeed01: number, grounded: boolean, adsAmount = 0): void {
-    // Enquanto saca ou recarrega, a base nao muda: trocar de idle pra andar no
-    // meio de uma recarga corta a recarga.
+    // Enquanto recarrega, a base nao muda: trocar de idle pra andar no meio
+    // cortaria a recarga.
     if (!this.unico) {
       const alvo: ClipeBase = !grounded || moveSpeed01 < ANDANDO ? 'idle'
         : moveSpeed01 < CORRENDO ? 'walk' : 'run';
@@ -183,13 +184,24 @@ export class WeaponAnimator {
     this.mixer.update(dt);
   }
 
-  /** Saca a arma. `duracao` vem do jogo, nao do arquivo. */
-  draw(duracao: number): void {
-    this.dispararUnico('draw', duracao);
+  /** A arma voltou pra mao: a recarga ou o tiro cortados na troca nao continuam de onde pararam. */
+  repousar(): void {
+    this.mixer.stopAllAction();
+    this.unico = this.base = this.baseAtual = null;
+    this.trocarBase('idle', 0);
   }
 
+  /** `duracao` vem do jogo, nao do arquivo. */
   reload(duracao: number): void {
-    this.dispararUnico('reload', duracao);
+    const a = this.acoes.get('reload');
+    if (!a) return;
+    a.reset();
+    a.setEffectiveTimeScale(this.velocidade(a, duracao));
+    a.setEffectiveWeight(1);
+    a.play();
+    // A base sai de cena por baixo; ela volta no evento `finished`.
+    if (this.base) this.base.crossFadeTo(a, Math.min(FADE, duracao * 0.25), false);
+    this.unico = a;
   }
 
   /**
@@ -203,6 +215,21 @@ export class WeaponAnimator {
     a.setEffectiveTimeScale(this.velocidade(a, intervalo));
     a.setEffectiveWeight(1);
     a.play();
+  }
+
+  /** Congela um clipe num ponto (0 a 1), so' pra medir a pose na montagem. */
+  posar(chave: ClipeBase | ClipeUnico, em: number): void {
+    this.mixer.stopAllAction();
+    this.unico = null;
+    const a = this.acoes.get(chave);
+    if (!a) return;
+    a.reset();
+    a.setEffectiveWeight(1);
+    a.play();
+    // Um fio antes do fim: no ultimo instante o clipe termina e a pose some.
+    a.time = a.getClip().duration * Math.min(em, 0.9999);
+    this.mixer.update(0);
+    if (chave === 'idle') { this.base = a; this.baseAtual = 'idle'; }
   }
 
   dispose(): void {
@@ -227,18 +254,6 @@ export class WeaponAnimator {
       nova.play();
     }
     this.base = nova;
-  }
-
-  private dispararUnico(chave: ClipeUnico, duracao: number): void {
-    const a = this.acoes.get(chave);
-    if (!a) return;
-    a.reset();
-    a.setEffectiveTimeScale(this.velocidade(a, duracao));
-    a.setEffectiveWeight(1);
-    a.play();
-    // A base sai de cena por baixo; ela volta no evento `finished`.
-    if (this.base) this.base.crossFadeTo(a, Math.min(FADE, duracao * 0.25), false);
-    this.unico = a;
   }
 
   /** Fator de velocidade pra um clipe caber no tempo que o jogo reservou. */

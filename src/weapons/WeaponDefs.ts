@@ -104,7 +104,7 @@ export interface WeaponDef {
 
 export const WEAPON_DEFS = {
   pistol: {
-    id: 'pistol', name: 'PISTOLA', slot: 1,
+    id: 'pistol', name: 'Pistola', slot: 1,
     kind: 'gun', compSlot: 2, price: 200, compDamage: 30, armorPen: 0.5, killReward: 300, moveMult: 0.96,
     damage: 26, pellets: 1, rpm: 380, automatic: false,
     magSize: 14, reserveMax: -1, startReserve: -1, reloadTime: 1.15,
@@ -118,7 +118,7 @@ export const WEAPON_DEFS = {
     muzzleScale: 1, shakeAmount: 0.5,
   },
   rifle: {
-    id: 'rifle', name: 'FUZIL', slot: 4,
+    id: 'rifle', name: 'Fuzil', slot: 4,
     kind: 'gun', compSlot: 1, price: 2700, compDamage: 36, armorPen: 0.78, killReward: 300, moveMult: 0.86,
     damage: 21, pellets: 1, rpm: 720, automatic: true,
     magSize: 30, reserveMax: 240, startReserve: 120, reloadTime: 1.75,
@@ -132,7 +132,7 @@ export const WEAPON_DEFS = {
     muzzleScale: 0.85, shakeAmount: 0.35,
   },
   deagle: {
-    id: 'deagle', name: 'DESERT EAGLE', slot: 2,
+    id: 'deagle', name: 'Desert Eagle', slot: 2,
     kind: 'gun', compSlot: 2, price: 700, compDamage: 54, armorPen: 0.93, killReward: 300, moveMult: 0.92,
     damage: 58, pellets: 1, rpm: 190, automatic: false,
     magSize: 7, reserveMax: 56, startReserve: 28, reloadTime: 1.5,
@@ -146,7 +146,7 @@ export const WEAPON_DEFS = {
     muzzleScale: 1.35, shakeAmount: 0.95,
   },
   smg: {
-    id: 'smg', name: 'SUBMETRALHADORA', slot: 3,
+    id: 'smg', name: 'Submetralhadora', slot: 3,
     kind: 'gun', compSlot: 1, price: 1250, compDamage: 26, armorPen: 0.6, killReward: 600, moveMult: 0.96,
     damage: 15, pellets: 1, rpm: 950, automatic: true,
     magSize: 35, reserveMax: 280, startReserve: 140, reloadTime: 1.5,
@@ -160,7 +160,7 @@ export const WEAPON_DEFS = {
     muzzleScale: 0.7, shakeAmount: 0.22,
   },
   sniper: {
-    id: 'sniper', name: 'SNIPER', slot: 6,
+    id: 'sniper', name: 'Sniper', slot: 6,
     kind: 'gun', compSlot: 1, price: 4750, compDamage: 115, armorPen: 0.97, killReward: 100, moveMult: 0.8,
     damage: 135, pellets: 1, rpm: 42, automatic: false,
     magSize: 5, reserveMax: 40, startReserve: 20, reloadTime: 2.8,
@@ -176,7 +176,7 @@ export const WEAPON_DEFS = {
     muzzleScale: 1.5, shakeAmount: 1.3,
   },
   shotgun: {
-    id: 'shotgun', name: 'ESCOPETA', slot: 5,
+    id: 'shotgun', name: 'Escopeta', slot: 5,
     kind: 'gun', compSlot: 1, price: 1050, compDamage: 26, armorPen: 0.5, killReward: 900, moveMult: 0.88,
     damage: 14, pellets: 9, rpm: 78, automatic: false,
     magSize: 6, reserveMax: 60, startReserve: 24, reloadTime: 2.2,
@@ -211,7 +211,7 @@ const NEUTRO = {
 
 WEAPON_DEFS.knife = {
   ...NEUTRO,
-  id: 'knife', name: 'FACA', slot: 7,
+  id: 'knife', name: 'Faca', slot: 7,
   kind: 'melee', compSlot: 3, price: 0, compDamage: 40, armorPen: 0.85, killReward: 1500, moveMult: 1,
   // Golpe rapido no botao esquerdo; o direito e' a estocada (MELEE.heavyMult).
   damage: 45, rpm: 150, automatic: true,
@@ -222,7 +222,7 @@ WEAPON_DEFS.knife = {
 
 WEAPON_DEFS.he = {
   ...NEUTRO,
-  id: 'he', name: 'GRANADA', slot: 0,
+  id: 'he', name: 'Granada', slot: 0,
   kind: 'grenade', compSlot: 4, price: 300, compDamage: 98, armorPen: 0.5, killReward: 300, moveMult: 0.98,
   damage: 120, rpm: 60, automatic: false,
   // Carregador = quantas se carrega. Sem reserva e sem recarga.
@@ -233,7 +233,7 @@ WEAPON_DEFS.he = {
 
 WEAPON_DEFS.flash = {
   ...NEUTRO,
-  id: 'flash', name: 'FLASH', slot: 0,
+  id: 'flash', name: 'Flash', slot: 0,
   kind: 'grenade', compSlot: 4, price: 200, compDamage: 0, armorPen: 1, killReward: 300, moveMult: 0.98,
   damage: 0, rpm: 60, automatic: false,
   magSize: 2, reserveMax: 0, startReserve: 0, reloadTime: 0,
@@ -243,7 +243,7 @@ WEAPON_DEFS.flash = {
 
 WEAPON_DEFS.smoke = {
   ...NEUTRO,
-  id: 'smoke', name: 'FUMACA', slot: 0,
+  id: 'smoke', name: 'Fumaca', slot: 0,
   kind: 'grenade', compSlot: 4, price: 300, compDamage: 0, armorPen: 1, killReward: 300, moveMult: 0.98,
   damage: 0, rpm: 60, automatic: false,
   magSize: 1, reserveMax: 0, startReserve: 0, reloadTime: 0,

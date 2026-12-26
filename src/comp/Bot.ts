@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BOTS, GRENADES, PLAYER, TACTICAL } from '../config';
 import { AABB, clamp, damp, gaussian, randInt, randRange } from '../core/math';
 import { moveCharacter } from '../world/Physics';
@@ -8,11 +7,13 @@ import { Weapon, type SpreadContext } from '../weapons/Weapon';
 import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs';
 import { BASE_STATS } from '../player/Stats';
 import type { Agent, Team } from './types';
-import { makeBotBody, type BotBody, type Empunhadura } from './BotBodies';
+import { Arremesso } from './arremesso';
+import { CROUCH_SCALE, Figura, LANCE_ARMADO } from './Figura';
+import type { GrenadeKind } from './Grenades';
+import type { Golpe } from './Boneco';
 
 export const BOT_HEIGHT = 1.8;
 export const BOT_RADIUS = 0.32;
-const CROUCH_SCALE = 0.72;
 
 export interface BotSkill {
   reaction: number;
@@ -22,6 +23,7 @@ export interface BotSkill {
   turn: number;
   head: number;
   spray: number;
+  desvia: number;
 }
 
 /** O que o bot precisa do mundo. Quem implementa e' o `Competitive`. */
@@ -37,171 +39,16 @@ export interface BotWorld {
   /** Um disparo (som, clarao). Os pellets vem depois, um `botShoot` cada. */
   botFired(bot: Bot, weapon: Weapon): void;
   botShoot(bot: Bot, origin: THREE.Vector3, dir: THREE.Vector3, weapon: Weapon): void;
+  /** O braco comecou a ir: a granada sai em `GRENADES.solta`. */
+  botArremessa(bot: Bot): void;
   botThrow(bot: Bot, kind: WeaponId, origin: THREE.Vector3, velocity: THREE.Vector3): void;
+  /** A granada ficou na mao: apareceu inimigo, ou (`semAngulo`) dali nao ha' lance que preste. */
+  botDesistiu(bot: Bot, jogada: string, semAngulo: boolean): void;
   botStep(bot: Bot): void;
+  botReload(bot: Bot): void;
   botSpotted(bot: Bot, enemy: Agent): void;
 }
 
-// ---------------------------------------------------------------------------
-// Aparencia
-//
-// Um boneco de caixas como os inimigos das ondas, mas com UMA malha estatica
-// por time (tronco, colete, cabeca, bracos fundidos com cor por vertice) e so'
-// pernas e arma separadas. Dez bots com dez pecas cada seriam cem chamadas de
-// desenho — mais que o mapa inteiro. Assim sao quatro por bot.
-// ---------------------------------------------------------------------------
-
-const PALETA: Record<Team, { shirt: string; pants: string; vest: string; accent: string; face: string }> = {
-  // Corsarios: caqui e bandana cor de ferrugem.
-  atk: { shirt: '#7a6a4f', pants: '#4b4234', vest: '#3a3328', accent: '#b0472a', face: '#2a2420' },
-  // Guarda: azul-marinho e capacete azul claro — de longe, a cor do capacete
-  // e' o que diz de que lado o boneco esta'.
-  def: { shirt: '#3b4a5e', pants: '#2a3442', vest: '#1f2731', accent: '#5b93cf', face: '#c49a74' },
-};
-
-function paint(geo: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
-  const c = new THREE.Color(hex);
-  const n = geo.getAttribute('position').count;
-  const arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
-  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  return geo;
-}
-
-function box(w: number, h: number, d: number, x: number, y: number, z: number, hex: string): THREE.BufferGeometry {
-  return paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), hex);
-}
-
-/** Caixa comprida de `a` ate' `b` — braco. */
-function limb(a: THREE.Vector3, b: THREE.Vector3, t: number, hex: string): THREE.BufferGeometry {
-  const len = a.distanceTo(b);
-  const geo = new THREE.BoxGeometry(t, t, len);
-  const m = new THREE.Matrix4().lookAt(a, b, new THREE.Vector3(0, 1, 0));
-  geo.applyMatrix4(m);
-  geo.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
-  return paint(geo, hex);
-}
-
-interface SharedBotGeo {
-  body: Record<Team, THREE.BufferGeometry>;
-  leg: Record<Team, THREE.BufferGeometry>;
-  pack: THREE.BufferGeometry;
-  guns: Map<WeaponId, THREE.BufferGeometry>;
-  mat: THREE.MeshStandardMaterial;
-  gunMat: THREE.MeshStandardMaterial;
-}
-let shared: SharedBotGeo | null = null;
-
-// Comprimento da arma na mao: o que importa e' a silhueta dizer "fuzil" ou
-// "pistola" de longe.
-const GUN_LENGTH: Partial<Record<WeaponId, number>> = {
-  rifle: 0.8, smg: 0.5, shotgun: 0.82, sniper: 1.05, pistol: 0.22, deagle: 0.27, knife: 0.26,
-};
-
-function sharedGeo(): SharedBotGeo {
-  if (shared) return shared;
-  const body = {} as Record<Team, THREE.BufferGeometry>;
-  const leg = {} as Record<Team, THREE.BufferGeometry>;
-  for (const team of ['atk', 'def'] as Team[]) {
-    const p = PALETA[team];
-    const partes = [
-      box(0.36, 0.18, 0.22, 0, 0.86, 0, p.pants),
-      box(0.44, 0.5, 0.24, 0, 1.19, 0, p.shirt),
-      box(0.48, 0.36, 0.3, 0, 1.22, 0, p.vest),
-      box(0.12, 0.08, 0.12, 0, 1.47, 0, p.face),
-      box(0.24, 0.26, 0.25, 0, 1.6, 0, '#c49a74'),
-      box(0.29, 0.12, 0.3, 0, 1.73, 0, p.accent),
-      // Corsario de bandana no rosto, guarda de oculos escuro.
-      team === 'atk'
-        ? box(0.25, 0.1, 0.26, 0, 1.53, -0.005, p.accent)
-        : box(0.25, 0.06, 0.04, 0, 1.63, -0.125, '#16181b'),
-      // Bracos segurando a arma: a mao direita no punho, a esquerda la' na frente.
-      limb(new THREE.Vector3(0.25, 1.38, 0.02), new THREE.Vector3(0.08, 1.26, -0.3), 0.11, p.shirt),
-      limb(new THREE.Vector3(-0.25, 1.38, 0.02), new THREE.Vector3(-0.02, 1.27, -0.5), 0.11, p.shirt),
-      box(0.08, 0.08, 0.08, 0.08, 1.26, -0.31, '#2a2622'),
-      box(0.08, 0.08, 0.08, -0.02, 1.27, -0.51, '#2a2622'),
-    ];
-    body[team] = mergeGeometries(partes, false)!;
-    for (const g of partes) g.dispose();
-
-    const pernas = [
-      box(0.17, 0.78, 0.2, 0, -0.39, 0, p.pants),
-      box(0.18, 0.12, 0.28, 0, -0.8, -0.03, '#1c1a18'),
-    ];
-    leg[team] = mergeGeometries(pernas, false)!;
-    for (const g of pernas) g.dispose();
-  }
-
-  const packParts = [
-    box(0.32, 0.34, 0.16, 0, 1.2, 0.22, '#4f4426'),
-    box(0.33, 0.06, 0.17, 0, 1.3, 0.22, '#b03a22'),
-  ];
-  const pack = mergeGeometries(packParts, false)!;
-  for (const g of packParts) g.dispose();
-
-  const guns = new Map<WeaponId, THREE.BufferGeometry>();
-  for (const id of WEAPON_ORDER) {
-    const len = gunLength(id);
-    const fino = id === 'knife' ? 0.025 : 0.07;
-    const alto = id === 'knife' ? 0.05 : WEAPON_DEFS[id].kind === 'grenade' ? 0.1 : 0.12;
-    guns.set(id, new THREE.BoxGeometry(fino, alto, len).translate(0, 0, -len / 2 + 0.06));
-  }
-
-  shared = {
-    body, leg, pack, guns,
-    mat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.08 }),
-    gunMat: new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.45, metalness: 0.55 }),
-  };
-  return shared;
-}
-
-/** A arma solta no chao usa a mesma peca da mao do bot. */
-export function gunGeometry(id: WeaponId): THREE.BufferGeometry {
-  return sharedGeo().guns.get(id)!;
-}
-export function gunMaterial(): THREE.Material {
-  return sharedGeo().gunMat;
-}
-
-export function disposeBotGeometries(): void {
-  if (!shared) return;
-  for (const g of Object.values(shared.body)) g.dispose();
-  for (const g of Object.values(shared.leg)) g.dispose();
-  for (const g of shared.guns.values()) g.dispose();
-  shared.pack.dispose();
-  shared.mat.dispose();
-  shared.gunMat.dispose();
-  shared = null;
-}
-
-/** Comprimento da arma desenhada, em metros. */
-function gunLength(id: WeaponId): number {
-  return GUN_LENGTH[id] ?? 0.1;
-}
-
-/**
- * Onde a arma fica em relacao ao peito da pose (no espaco do bot: X direita,
- * Y cima, -Z frente), e onde as maos pegam nela (no espaco da arma, cujo zero
- * fica 6 cm a` frente da coronha). A mao esquerda vai a uma FRACAO do
- * comprimento: a telha de um fuzil fica mais longe que a de uma submetralhadora.
- */
-const PEGADA: Record<Empunhadura, {
-  arma: [number, number, number];
-  punho: [number, number, number];
-  telha: [number, number, number];
-  telhaFracao: number;
-}> = {
-  longa: { arma: [0.11, 0.07, -0.02], punho: [0, -0.06, -0.13], telha: [0, -0.05, 0], telhaFracao: 0.42 },
-  curta: { arma: [0.05, 0.05, -0.36], punho: [0, -0.06, 0], telha: [-0.03, -0.06, 0.02], telhaFracao: 0 },
-  faca: { arma: [0.2, -0.3, -0.22], punho: [0, 0, 0.02], telha: [0, 0, 0], telhaFracao: 0 },
-  granada: { arma: [0.22, 0.25, 0.05], punho: [0, 0, 0], telha: [0, 0, 0], telhaFracao: 0 },
-};
-/** O centro da mochila da carga fica isto abaixo do peito (a geometria nasce em y=1.2). */
-const PACK_ALTURA = 1.32;
-
-const _peito = new THREE.Vector3();
-const _punho = new THREE.Vector3();
-const _telha = new THREE.Vector3();
 
 // ---------------------------------------------------------------------------
 
@@ -221,46 +68,6 @@ export function angleDiff(a: number, b: number): number {
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
-}
-
-/**
- * Velocidade de lancamento pra uma granada cair em `to`. Arco baixo quando ele
- * passa livre; senao o alto. `null` se nenhum chega.
- */
-export function solveThrow(
-  from: THREE.Vector3, to: THREE.Vector3, speed: number, level: Level,
-): THREE.Vector3 | null {
-  const g = GRENADES.gravity;
-  const dx = to.x - from.x, dz = to.z - from.z;
-  const d = Math.hypot(dx, dz);
-  if (d < 0.5) return new THREE.Vector3(0, speed * 0.3, 0);
-  const h = to.y - from.y;
-  const v2 = speed * speed;
-  const disc = v2 * v2 - g * (g * d * d + 2 * h * v2);
-  if (disc < 0) return null;
-  for (const sinal of [-1, 1]) {
-    const tan = (v2 + sinal * Math.sqrt(disc)) / (g * d);
-    const ang = Math.atan(tan);
-    const vel = new THREE.Vector3(dx / d * Math.cos(ang) * speed, Math.sin(ang) * speed, dz / d * Math.cos(ang) * speed);
-    if (trajectoryFree(from, vel, d, level)) return vel;
-  }
-  return null;
-}
-
-function trajectoryFree(from: THREE.Vector3, vel: THREE.Vector3, dist: number, level: Level): boolean {
-  const vh = Math.hypot(vel.x, vel.z);
-  const tEnd = dist / Math.max(vh, 0.01);
-  const passos = Math.ceil(tEnd / 0.04);
-  for (let i = 1; i <= passos; i++) {
-    const t = (i / passos) * tEnd * 0.92;
-    const x = from.x + vel.x * t;
-    const y = from.y + vel.y * t - 0.5 * GRENADES.gravity * t * t;
-    const z = from.z + vel.z * t;
-    for (const b of level.colliders) {
-      if (x > b.min.x && x < b.max.x && y > b.min.y && y < b.max.y && z > b.min.z && z < b.max.z) return false;
-    }
-  }
-  return true;
 }
 
 /**
@@ -295,10 +102,28 @@ export function pontoDeAparicao(
 }
 const _ap = new THREE.Vector3();
 
+/**
+ * Quem espera alguem sair de tras da parede mira um palmo PRA FORA da quina, e nao na
+ * aresta: raspando nela, metade da visao e' parede, e um passo de lado vira o nariz pra
+ * dentro dela. Gira `alvo` em volta do olho, o menos que der, ate' a frente ficar livre.
+ */
+function abrirDaParede(level: Level, olho: THREE.Vector3, alvo: THREE.Vector3): void {
+  const dx = alvo.x - olho.x, dz = alvo.z - olho.z, base = Math.atan2(-dx, -dz);
+  const livre = (yaw: number): boolean =>
+    level.hasLineOfSight(olho, _ap.set(olho.x - Math.sin(yaw) * 2.5, olho.y, olho.z - Math.cos(yaw) * 2.5));
+  for (let k = 0; k <= 10; k++) for (const lado of [k * 0.1, k * -0.1]) {
+    if (!livre(base + lado - 0.1) || !livre(base + lado + 0.1)) continue;
+    const d = Math.max(Math.hypot(dx, dz), 2.5);
+    if (k) alvo.set(olho.x - Math.sin(base + lado) * d, alvo.y, olho.z - Math.cos(base + lado) * d);
+    return;
+  }
+}
+
 export type BotTask = 'none' | 'plant' | 'defuse';
+/** Como o boneco fica no menu: de mira feita, com a arma baixa, ou agachado. */
+export type JeitoDePosar = 'mirando' | 'descanso' | 'agachado';
 
 export class Bot implements Agent {
-  readonly group = new THREE.Group();
   readonly position = new THREE.Vector3();
   readonly velocity = new THREE.Vector3();
   readonly head = new AABB();
@@ -330,6 +155,8 @@ export class Bot implements Agent {
   private balanco = 0.18;
   /** Pra onde olhar de fato no posto: o `holdLook`, ou onde o perigo dele aparece. */
   private olharEf = new THREE.Vector3();
+  /** De onde a visada foi conferida: escorregou um palmo, confere de novo. */
+  private visadaDe = new THREE.Vector3();
   private visadaOrdem = -1;
   private ordem = 0;
 
@@ -364,12 +191,16 @@ export class Bot implements Agent {
   targetVisible = false;
   lastKnown: THREE.Vector3 | null = null;
   lastKnownTime = -99;
+  /** De quem e' a lembranca: morreu, ninguem mais espera ele sair dali. */
+  private lembrado: Agent | null = null;
   private alertPos: THREE.Vector3 | null = null;
   private alertTime = -99;
   /** Quanto dura a atencao no ultimo barulho — mais perto, mais tempo. */
   private alertDur = 2.5;
   /** Onde quem fez o barulho entraria no campo de visao (ver `pontoDeAparicao`). */
   private alertLook = new THREE.Vector3();
+  /** Onde o inimigo sumiu, ja' com o olhar fora da parede. */
+  private lembraLook = new THREE.Vector3();
   private alertDe = new THREE.Vector3(Infinity, 0, 0);
   private reaction = 0;
   private errYaw = 0;
@@ -386,61 +217,44 @@ export class Bot implements Agent {
   private stuckTimer = 0;
   private stuckFrom = new THREE.Vector3();
   private stepDist = 0;
-  private legPhase = 0;
-  private deathT = 0;
-  private pendingThrow: { kind: WeaponId; target: THREE.Vector3; t: number; lob: boolean } | null = null;
+  /** `solta`: quanto falta pra granada sair da mao. Negativo enquanto ele ainda procura o lance. */
+  private pendingThrow: {
+    kind: GrenadeKind; target: THREE.Vector3; t: number; plano: Arremesso | null; jogada: string; solta: number;
+  } | null = null;
+  private depoisDoLance = 0;
   private strafeDir = 1;
   private strafeTimer = 0;
 
-  private bodyMesh: THREE.Mesh;
-  private legs: THREE.Mesh[] = [];
-  private gunMesh: THREE.Mesh;
-  private packMesh: THREE.Mesh;
-  /**
-   * Corpo de modelo, um por time: o figurino e' o que diz de que lado o bot
-   * esta', e ele troca de lado no meio da partida. Os dois nascem aqui, e nao
-   * na troca, pra nada ser alocado com o jogo rodando. `null` sem os .glb —
-   * ai' vale o boneco de caixas.
-   */
-  private corpos: Record<Team, BotBody> | null = null;
-  /** O espectador esta' nos olhos deste bot: o corpo some pra nao tapar a camera. */
-  povHidden = false;
+  private readonly figura: Figura;
+  /** O que esta' na cena; o corpo mora no `Figura`. */
+  get group(): THREE.Group { return this.figura.group; }
+  /** O espectador esta' nos olhos deste bot. */
+  set povHidden(on: boolean) { this.figura.oculta = on; }
 
   constructor(readonly id: number, readonly name: string, team: Team) {
     this.team = team;
-    const g = sharedGeo();
-    this.bodyMesh = new THREE.Mesh(g.body[team], g.mat);
-    this.bodyMesh.castShadow = true;
-    this.group.add(this.bodyMesh);
-    for (const side of [-1, 1]) {
-      const leg = new THREE.Mesh(g.leg[team], g.mat);
-      leg.position.set(side * 0.1, 0.86, 0);
-      leg.castShadow = true;
-      this.group.add(leg);
-      this.legs.push(leg);
-    }
-    const atk = makeBotBody('atk', id - 1);
-    const def = makeBotBody('def', id - 1);
-    if (atk && def) {
-      this.corpos = { atk, def };
-      this.group.add(atk.raiz, def.raiz);
-      this.bodyMesh.visible = false;
-      for (const l of this.legs) l.visible = false;
-      atk.raiz.visible = team === 'atk';
-      def.raiz.visible = team === 'def';
-    }
-    this.gunMesh = new THREE.Mesh(g.guns.get('rifle')!, g.gunMat);
-    this.gunMesh.position.set(0.06, 1.27, -0.2);
-    this.gunMesh.castShadow = true;
-    this.group.add(this.gunMesh);
-    this.packMesh = new THREE.Mesh(g.pack, g.mat);
-    this.packMesh.visible = false;
-    this.group.add(this.packMesh);
-
+    this.figura = new Figura(id - 1, team);
     for (const wid of WEAPON_ORDER) {
       this.weapons.set(wid, new Weapon(WEAPON_DEFS[wid], wid === 'knife', { ...BASE_STATS }));
     }
-    this.group.visible = false;
+  }
+
+  /** A dispersao dele e' a mesma conta do jogador. */
+  get spreadContext(): SpreadContext {
+    return {
+      ads: this.weapon.def.scoped ? 1 : 0,
+      move: clamp((Math.hypot(this.velocity.x, this.velocity.z) - TACTICAL.accurateSpeed) / 3, 0, 1),
+      airborne: false,
+      crouch: this.crouchT > 0.5,
+      tactical: true,
+    };
+  }
+
+  /** Poe a camera nos olhos dele, com o recuo da arma que ele segura. */
+  verPelosOlhos(camera: THREE.Camera): void {
+    this.eye(camera.position);
+    camera.rotation.order = 'YXZ';
+    camera.rotation.set(this.pitch + this.recPitch, this.yaw + this.recYaw, 0);
   }
 
   get height(): number { return BOT_HEIGHT * (1 - (1 - CROUCH_SCALE) * this.crouchT); }
@@ -465,34 +279,16 @@ export class Bot implements Agent {
     return w.unlocked ? w.ammoInMag : 0;
   }
   get idle(): boolean { return this.route.length === 0 && this.path.length === 0; }
-  set carrying(on: boolean) { this.packMesh.visible = on; }
-  get carrying(): boolean { return this.packMesh.visible; }
+  set carrying(on: boolean) { this.figura.mochila = on; }
+  get carrying(): boolean { return this.figura.mochila; }
 
   setTeam(team: Team): void {
     this.team = team;
-    const g = sharedGeo();
-    this.bodyMesh.geometry = g.body[team];
-    for (const l of this.legs) l.geometry = g.leg[team];
-    if (this.corpos) {
-      this.corpos.atk.raiz.visible = team === 'atk';
-      this.corpos.def.raiz.visible = team === 'def';
-    }
+    this.figura.vestirTime(team);
   }
 
-  /**
-   * Aquecimento: os dois figurinos aparecem juntos, pra que o esqueleto de cada
-   * um suba pra GPU na tela de carregamento e nao na troca de lado.
-   */
-  showBothBodies(on: boolean): void {
-    if (!this.corpos) return;
-    this.corpos.atk.raiz.visible = on || this.team === 'atk';
-    this.corpos.def.raiz.visible = on || this.team === 'def';
-  }
-
-  /** O corpo de modelo em uso, se houver. */
-  private get corpo(): BotBody | null {
-    return this.corpos ? this.corpos[this.team] : null;
-  }
+  /** Aquecimento: os dois figurinos em quadro. */
+  showBothBodies(on: boolean): void { this.figura.osDois(on); }
 
   // ------------------------------------------------------------------
   // inventario
@@ -538,8 +334,11 @@ export class Bot implements Agent {
     if (this.current === id || !this.weapons.get(id)!.available) return;
     this.weapon.cancelReload();
     this.current = id;
-    this.gunMesh.geometry = sharedGeo().guns.get(id)!;
+    this.figura.vestirArma(id);
     this.drawTime = id === 'knife' ? 0.3 : 0.55;
+    // Acompanhar o lance ja' era tempo de saque: surpreendido no meio do gesto, ele nao paga os dois.
+    if (this.depoisDoLance > 0) this.drawTime = Math.max(0, this.drawTime - (GRENADES.recover - this.depoisDoLance));
+    this.depoisDoLance = 0;
     this.burstLeft = 0;
   }
 
@@ -562,10 +361,7 @@ export class Bot implements Agent {
     this.pitch = 0;
     this.alive = true;
     this.health = 100;
-    this.group.visible = true;
-    this.group.rotation.set(0, yaw, 0);
-    this.group.position.copy(at);
-    this.deathT = 0;
+    this.figura.nascer(at, yaw);
     this.clearCombat();
     this.route = [];
     this.path = [];
@@ -578,12 +374,14 @@ export class Bot implements Agent {
     this.role = '';
     if (!this.weapons.get('knife')!.unlocked) this.weapons.get('knife')!.unlocked = true;
     this.current = 'knife';
+    this.figura.vestirArma('knife');
     this.equipBest();
     this.drawTime = 0;
     this.syncBoxes();
   }
 
   clearCombat(): void {
+    this.depoisDoLance = 0;
     this.target = null;
     this.targetVisible = false;
     this.lastKnown = null;
@@ -632,21 +430,34 @@ export class Bot implements Agent {
     this.targetVisible = false;
   }
 
-  throwGrenade(kind: WeaponId, target: THREE.Vector3, lob = false): boolean {
+  /** Onde ele esta' no gesto do arremesso (ver `PoseDaFigura.lance`). */
+  private get lance(): number {
+    const pt = this.pendingThrow;
+    if (pt) {
+      return pt.solta >= 0 ? 1 - (1 - LANCE_ARMADO) * (pt.solta / GRENADES.solta)
+        : Math.max(0.01, LANCE_ARMADO * Math.min(1, pt.t / (BOTS.windup - GRENADES.solta)));
+    }
+    return this.depoisDoLance > 0 ? 2 - this.depoisDoLance / GRENADES.recover : 0;
+  }
+
+  /** `jogada`: o nome da jogada combinada, pra outro poder faze-la se esta granada nao sair. */
+  throwGrenade(kind: GrenadeKind, target: THREE.Vector3, jogada = ''): boolean {
     if (this.grenades(kind) <= 0 || this.pendingThrow || this.targetVisible) return false;
-    this.pendingThrow = { kind, target: target.clone(), t: 0, lob };
+    this.pendingThrow = { kind, target: target.clone(), t: 0, plano: null, jogada, solta: -1 };
+    this.depoisDoLance = 0;
     this.equip(kind);
     return true;
   }
 
   get throwing(): boolean { return this.pendingThrow !== null; }
+  get jogada(): string { return this.pendingThrow?.jogada ?? ''; }
 
   // ------------------------------------------------------------------
   // quadro
   // ------------------------------------------------------------------
 
   update(dt: number, world: BotWorld): void {
-    if (!this.alive) { this.updateDeath(dt); return; }
+    if (!this.alive) { this.figura.cair(dt, world.level.paraCorpo); return; }
 
     this.blind = Math.max(0, this.blind - dt);
     this.drawTime = Math.max(0, this.drawTime - dt);
@@ -711,7 +522,9 @@ export class Bot implements Agent {
         const d = _aim.distanceTo(_eye);
         const lateral = 1 - Math.max(0, fwdX * (_aim.x - _eye.x) / d + fwdZ * (_aim.z - _eye.z) / d);
         // Reacao: base da dificuldade, mais lenta pra quem aparece no canto do olho.
-        this.reaction = sk.reaction * randRange(0.8, 1.3) * (1 + lateral * 0.8);
+        const v = Math.hypot(this.velocity.x, this.velocity.z);
+        this.reaction = sk.reaction * randRange(0.8, 1.3) * (1 + lateral * 0.8)
+          * (v < 0.3 && this.idle ? BOTS.reactHolding : v > 3 ? BOTS.reactRunning : 1);
         if (best === this.target && world.time - this.lastKnownTime < 1.2) this.reaction *= 0.4;
         const speed = Math.hypot(best.velocity.x, best.velocity.z);
         const erro = sk.aimError * (1 + speed / 5) * randRange(0.7, 1.2);
@@ -725,29 +538,40 @@ export class Bot implements Agent {
       this.target = best;
       this.targetVisible = true;
       this.lastKnown = (this.lastKnown ?? new THREE.Vector3()).copy(best.position);
+      this.lembraLook.copy(best.position);
       this.lastKnownTime = world.time;
+      this.lembrado = best;
     } else {
       this.targetVisible = false;
+      if (this.lembrado && !this.lembrado.alive && world.time - this.lastKnownTime > 0.7) {
+        this.lastKnown = null;
+        this.lembrado = null;
+      }
       if (this.target && (!this.target.alive || world.time - this.lastKnownTime > BOTS.memory)) {
         this.target = null;
       }
+      if (this.lastKnown && world.time - this.lastKnownTime < BOTS.memory) {
+        abrirDaParede(world.level, _eye, this.lembraLook.copy(this.lastKnown));
+      }
     }
 
-    if (this.holdLook && this.idle && this.visadaOrdem !== this.ordem) this.conferirVisada(world);
+    if (this.holdLook && this.idle
+      && (this.visadaOrdem !== this.ordem || this.visadaDe.distanceToSquared(this.position) > 0.01)) this.conferirVisada(world);
     if (this.alertPos && world.time - this.alertTime < this.alertDur && this.alertPos.distanceToSquared(this.alertDe) > 2) {
       this.alertDe.copy(this.alertPos);
       if (!this.pontoDeAparicao(world, this.alertPos, this.alertLook)) this.alertLook.copy(this.alertPos);
+      abrirDaParede(world.level, _eye, this.alertLook);
     }
 
     // Recarrega quando esta' calmo e o pente esta' baixo.
     const w = this.weapon;
     if (!this.targetVisible && w.def.kind === 'gun' && !w.reloading
-      && w.ammoInMag < w.magSize * 0.45 && world.time - this.lastKnownTime > 1.5) {
-      w.startReload();
+      && w.ammoInMag < w.magSize * 0.45 && world.time - this.lastKnownTime > 1.5 && w.startReload()) {
+      world.botReload(this);
     }
     // Sem bala na principal e nenhuma reserva: saca a pistola.
     if (w.def.kind === 'gun' && w.ammoInMag === 0 && !w.canReload) this.equipBest();
-    if (!this.pendingThrow && w.def.kind === 'grenade') this.equipBest();
+    if (!this.pendingThrow && this.depoisDoLance <= 0 && w.def.kind === 'grenade') this.equipBest();
   }
 
   /** `pontoDeAparicao` visto do olho deste bot. */
@@ -759,9 +583,11 @@ export class Bot implements Agent {
   private conferirVisada(world: BotWorld): void {
     const look = this.holdLook!;
     this.visadaOrdem = this.ordem;
+    this.visadaDe.copy(this.position);
     this.eye(_eye);
     if (world.level.hasLineOfSight(_eye, _to.set(look.x, look.y + 1.0, look.z))
       || !this.pontoDeAparicao(world, look, this.olharEf)) this.olharEf.copy(look);
+    abrirDaParede(world.level, _eye, this.olharEf);
     const olhar = this.olharEf;
     _aim.set(this.position.x, this.position.y + BOT_HEIGHT * CROUCH_SCALE - 0.14, this.position.z);
     _to.set(olhar.x, olhar.y + 1.0, olhar.z);
@@ -812,7 +638,7 @@ export class Bot implements Agent {
       if (Math.abs(this.errPitch) < piso * 0.6) this.errPitch = (Math.random() - 0.5) * piso * 1.2;
       if (this.blind > 0) { wantYaw += Math.sin(world.time * 3 + this.id) * 0.6; }
     } else if (this.lastKnown && world.time - this.lastKnownTime < BOTS.memory) {
-      _aim.set(this.lastKnown.x, this.lastKnown.y + 1.4, this.lastKnown.z);
+      _aim.set(this.lembraLook.x, this.lastKnown.y + 1.4, this.lembraLook.z);
       _to.subVectors(_aim, _eye);
       wantYaw = Math.atan2(-_to.x, -_to.z);
       wantPitch = Math.atan2(_to.y, Math.hypot(_to.x, _to.z));
@@ -861,7 +687,7 @@ export class Bot implements Agent {
     if (w.def.kind === 'grenade') { this.equipBest(); return; }
     if (w.reloading) return;
     if (w.def.kind === 'gun' && w.ammoInMag === 0) {
-      if (!w.startReload()) this.equipBest();
+      if (w.startReload()) world.botReload(this); else this.equipBest();
       return;
     }
 
@@ -893,14 +719,7 @@ export class Bot implements Agent {
     const p = this.pitch + this.recPitch;
     const y = this.yaw + this.recYaw;
     _dir.set(-Math.sin(y) * Math.cos(p), Math.sin(p), -Math.cos(y) * Math.cos(p)).normalize();
-    const ctx: SpreadContext = {
-      ads: w.def.scoped ? 1 : 0,
-      move: clamp((Math.hypot(this.velocity.x, this.velocity.z) - TACTICAL.accurateSpeed) / 3, 0, 1),
-      airborne: false,
-      crouch: this.crouchT > 0.5,
-      tactical: true,
-    };
-    const spread = w.currentSpread(ctx, TACTICAL.spread);
+    const spread = w.currentSpread(this.spreadContext, TACTICAL.spread);
     _right.crossVectors(_dir, UP).normalize();
     _up.crossVectors(_right, _dir).normalize();
     world.botFired(this, w);
@@ -929,23 +748,46 @@ export class Bot implements Agent {
 
   private updateThrow(dt: number, world: BotWorld): void {
     const pt = this.pendingThrow;
-    if (!pt) return;
-    if (this.targetVisible) { this.pendingThrow = null; this.equipBest(); return; }
-    pt.t += dt;
-    if (pt.t < 0.55) return;
-    this.eye(_eye);
-    _eye.y += 0.1;
-    const vel = solveThrow(_eye, pt.target, pt.lob ? GRENADES.lobSpeed : GRENADES.throwSpeed, world.level)
-      ?? solveThrow(_eye, pt.target, GRENADES.throwSpeed, world.level);
-    this.pendingThrow = null;
-    if (vel) {
-      const w = this.weapons.get(pt.kind)!;
-      w.ammoInMag = Math.max(0, w.ammoInMag - 1);
-      if (w.ammoInMag === 0) w.unlocked = false;
-      vel.add(_to.copy(this.velocity).multiplyScalar(0.5));
-      world.botThrow(this, pt.kind, _eye.clone(), vel);
+    if (!pt) {
+      // A mao acompanha o lance antes de buscar a arma.
+      if (this.depoisDoLance <= 0) return;
+      this.depoisDoLance = Math.max(1e-3, this.depoisDoLance - dt);
+      if (this.depoisDoLance <= 1e-3) this.equipBest();
+      return;
     }
-    this.equipBest();
+    if (this.targetVisible && pt.solta < 0) {
+      this.pendingThrow = null;
+      world.botDesistiu(this, pt.jogada, false);
+      this.equipBest();
+      return;
+    }
+    pt.t += dt;
+    if (!pt.plano) {
+      // Planejar correndo erra: o lance sairia de outro lugar.
+      if (Math.hypot(this.velocity.x, this.velocity.z) > 0.3 && pt.t < 1) return;
+      this.eye(_eye);
+      pt.plano = new Arremesso(world.level, pt.kind, new THREE.Vector3(_eye.x, _eye.y + 0.1, _eye.z), pt.target);
+    }
+    if (pt.solta < 0) {
+      if (!pt.plano.pensar(2) || pt.t < BOTS.windup - GRENADES.solta) return;
+      if (!pt.plano.serve) {
+        // Sem lance que preste, a granada fica na mao: melhor que na parede.
+        this.pendingThrow = null;
+        world.botDesistiu(this, pt.jogada, true);
+        this.equipBest();
+        return;
+      }
+      pt.solta = GRENADES.solta;
+      world.botArremessa(this);
+    }
+    pt.solta -= dt;
+    if (pt.solta > 0) return;
+    this.pendingThrow = null;
+    this.depoisDoLance = GRENADES.recover;
+    const w = this.weapons.get(pt.kind)!;
+    w.ammoInMag = Math.max(0, w.ammoInMag - 1);
+    if (w.ammoInMag === 0) w.unlocked = false;
+    world.botThrow(this, pt.kind, pt.plano.de, pt.plano.vel);
   }
 
   private updateMove(dt: number, world: BotWorld): void {
@@ -1026,7 +868,7 @@ export class Bot implements Agent {
     this.velocity.y = Math.max(this.velocity.y - PLAYER.gravity * dt, -PLAYER.maxFallSpeed);
 
     const antes = _antes.copy(this.position);
-    moveCharacter(this.position, this.velocity, BOT_RADIUS, this.height, world.level.colliders, dt, PLAYER.stepHeight);
+    moveCharacter(this.position, this.velocity, BOT_RADIUS, this.height, world.level.paraCorpo, dt, PLAYER.stepHeight);
 
     // Passos: so' correndo. Andando e' em silencio, como o jogador.
     const hs = Math.hypot(this.position.x - antes.x, this.position.z - antes.z);
@@ -1079,25 +921,27 @@ export class Bot implements Agent {
     const agacha = this.crouching && this.agachaVe && this.visadaOrdem === this.ordem;
     const want = (agacha && parado) || this.task !== 'none' ? 1 : 0;
     this.crouchT = damp(this.crouchT, want, 10, dt);
-    if (this.corpo) { this.updateBody(dt); return; }
-    const sy = 1 - (1 - CROUCH_SCALE) * this.crouchT;
-
-    const hs = Math.hypot(this.velocity.x, this.velocity.z);
-    this.legPhase += hs * dt * 3.4;
-    const amp = Math.min(hs / 5, 1) * 0.55;
-    this.legs[0]!.rotation.x = Math.sin(this.legPhase) * amp;
-    this.legs[1]!.rotation.x = -Math.sin(this.legPhase) * amp;
-
-    this.group.position.copy(this.position);
-    this.group.rotation.set(0, this.yaw, 0);
-    this.group.scale.set(1, sy, 1);
-    this.gunMesh.rotation.x = clamp(this.pitch, -0.6, 0.6) * 0.8;
-    this.gunMesh.visible = this.weapon.def.kind !== 'grenade' || this.pendingThrow !== null;
+    this.vestir(dt);
   }
 
-  die(): void {
+  private vestir(dt: number, descanso = false, cabeca = 0): void {
+    this.figura.animar(dt, {
+      position: this.position, velocity: this.velocity, yaw: this.yaw, pitch: this.pitch,
+      agachado: this.crouchT, arma: this.current, lance: this.lance, descanso, cabeca,
+    });
+  }
+
+  /** So' pro menu: anima parado onde esta', sem pensar, mirar nem colidir. */
+  posar(dt: number, jeito: JeitoDePosar, cabeca: number): void {
+    this.velocity.set(0, 0, 0);
+    this.crouchT = jeito === 'agachado' ? 1 : 0;
+    this.vestir(dt, jeito === 'descanso', cabeca);
+  }
+
+  /** Cai com o empurrao do que o matou. O corpo no chao fica pro resto da rodada. */
+  die(golpe: Golpe | null = null): void {
+    this.figura.tombar(this.velocity, golpe);
     this.alive = false;
-    this.deathT = 0;
     this.target = null;
     this.targetVisible = false;
     this.task = 'none';
@@ -1107,63 +951,14 @@ export class Bot implements Agent {
     this.path = [];
   }
 
-  /**
-   * Corpo de modelo: a clipe de andar no tronco e nas pernas, e os bracos indo
-   * ate' a arma por IK. A arma sai do PEITO da pose (e nao de um ponto fixo),
-   * pra balancar junto com o passo — e e' a mira, nao a clipe, que diz pra onde
-   * ela aponta.
-   */
-  private updateBody(dt: number): void {
-    const corpo = this.corpo!;
-    this.group.position.copy(this.position);
-    this.group.rotation.set(0, this.yaw, 0);
-    this.group.scale.set(1, 1, 1);
-    this.group.updateMatrixWorld(true);
+  /** Bala ou explosao num corpo que ja' caiu: ele responde. */
+  empurrar(g: Golpe): void { if (!this.alive) this.figura.empurrar(g); }
 
-    const sy = Math.sin(this.yaw);
-    const cy = Math.cos(this.yaw);
-    // Frente do bot e' (-sen, 0, -cos); a direita, (cos, 0, -sen).
-    const frente = -this.velocity.x * sy - this.velocity.z * cy;
-    const lado = this.velocity.x * cy - this.velocity.z * sy;
-    const def = this.weapon.def;
-    const empunhadura: Empunhadura = def.kind === 'melee' ? 'faca'
-      : def.kind === 'grenade' ? 'granada'
-        : def.compSlot === 2 ? 'curta' : 'longa';
-    const pitch = clamp(this.pitch, -0.9, 0.9);
-    corpo.animar(dt, { frente, lado, agachado: this.crouchT, pitch, empunhadura });
+  /** Onde o corpo caiu, e quanto ele bateu no chao desde a ultima pergunta. */
+  caido(out: THREE.Vector3): number { return this.figura.caido(out); }
 
-    const pega = PEGADA[empunhadura];
-    const peito = corpo.peito(_peito);
-    this.gunMesh.position.set(peito.x + pega.arma[0], peito.y + pega.arma[1], peito.z + pega.arma[2]);
-    this.gunMesh.rotation.set(empunhadura === 'faca' ? pitch * 0.3 - 0.5 : pitch, 0, 0);
-    this.gunMesh.visible = !this.povHidden && (def.kind !== 'grenade' || this.pendingThrow !== null);
-    const len = gunLength(this.current);
-    _telha.set(pega.telha[0], pega.telha[1], pega.telha[2] - len * pega.telhaFracao);
-    _punho.set(pega.punho[0], pega.punho[1], pega.punho[2]);
-    corpo.bracos({ frente, lado, agachado: this.crouchT, pitch, empunhadura, arma: this.gunMesh, punho: _punho, telha: _telha });
-
-    this.packMesh.position.set(peito.x, peito.y - PACK_ALTURA, peito.z - 0.02);
-    corpo.raiz.visible = !this.povHidden;
-  }
-
-  /** Cai de costas e fica: o corpo no chao e' informacao pro resto da rodada. */
-  private updateDeath(dt: number): void {
-    if (!this.group.visible) return;
-    this.deathT = Math.min(1, this.deathT + dt * 2.4);
-    const e = 1 - Math.pow(1 - this.deathT, 3);
-    this.group.rotation.set(-Math.PI / 2 * e * 0.97, this.yaw, 0);
-    this.group.position.set(this.position.x, this.position.y + 0.12 * e, this.position.z);
-    this.group.scale.set(1, 1, 1);
-    const corpo = this.corpo;
-    if (corpo) {
-      // A arma ja' esta' no chao (o Competitive solta uma); o corpo para de
-      // respirar enquanto cai.
-      this.gunMesh.visible = false;
-      this.group.updateMatrixWorld(true);
-      corpo.animar(dt * (1 - this.deathT), { frente: 0, lado: 0, agachado: 0, pitch: 0, empunhadura: 'granada' });
-      corpo.raiz.visible = !this.povHidden;
-    }
-  }
+  /** A arma na mao, pra soltar uma igual do mesmo lugar. */
+  get armaNaMao(): THREE.Mesh { return this.figura.arma; }
 
   syncBoxes(): void {
     const h = this.height;
@@ -1177,24 +972,6 @@ export class Bot implements Agent {
 
   /** Ponto de onde o tracer sai: a ponta da arma desenhada. */
   muzzle(out: THREE.Vector3): THREE.Vector3 {
-    if (this.corpo) {
-      out.set(0, 0, 0.06 - gunLength(this.current));
-      return this.gunMesh.localToWorld(out);
-    }
-    const len = (sharedGeo().guns.get(this.current)!.boundingBox?.min.z ?? -0.7);
-    out.set(0.06, 1.27 * (1 - (1 - CROUCH_SCALE) * this.crouchT), -0.2 + len);
-    out.applyAxisAngle(UP, this.yaw);
-    return out.add(this.position);
+    return this.figura.boca(out);
   }
-}
-
-/** Precisa existir no aquecimento: compila o material e sobe a geometria. */
-export function botWarmupMeshes(): THREE.Object3D {
-  const g = sharedGeo();
-  const grupo = new THREE.Group();
-  for (const [id, geo] of g.guns) {
-    geo.computeBoundingBox();
-    if (id === 'rifle') grupo.add(new THREE.Mesh(geo, g.gunMat));
-  }
-  return grupo;
 }

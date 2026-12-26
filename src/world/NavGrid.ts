@@ -52,6 +52,25 @@ export class NavGrid {
     return out.set(this.originX + (c + 0.5) * this.cell, 0, this.originZ + (r + 0.5) * this.cell);
   }
 
+  /** Posicao da celula deste ponto em `walk`. */
+  indice(p: THREE.Vector3): number {
+    const { c, r } = this.cellOf(p.x, p.z);
+    return r * this.cols + c;
+  }
+
+  /** Quantos passos, andando, de cada celula ate' `p`; -1 de onde nao se chega. */
+  passosAte(p: THREE.Vector3): Int16Array {
+    const out = new Int16Array(this.walk.length).fill(-1);
+    const fila = [this.indice(p)];
+    out[fila[0]!] = 0;
+    for (const i of fila) for (const d of [1, -1, this.cols, -this.cols]) {
+      if (this.walk[i + d] !== 1 || out[i + d] !== -1) continue;
+      out[i + d] = out[i]! + 1;
+      fila.push(i + d);
+    }
+    return out;
+  }
+
   /** Celula andavel mais proxima, em aneis crescentes. */
   nearestWalkable(c: number, r: number): { c: number; r: number } | null {
     if (this.walkable(c, r)) return { c, r };

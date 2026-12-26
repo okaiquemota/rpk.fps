@@ -23,4 +23,9 @@ usa meia duzia.
 **O jogo funciona sem esta pasta.** Faltando um arquivo, aquela arma continua
 usando o modelo procedural — nada quebra, e da' pra trocar uma de cada vez.
 
+Trocar um modelo por outro pede mais do que o arquivo: tamanho e orientacao em
+`SPECS`, as pecas que se mexem em `vestidas.ts` e onde a mao pega em
+`empunhaduras.ts`. Sem isso a arma aparece, so' que parada. O caminho esta' no
+`CLAUDE.md`, em "Arma nova".
+
 Credito do pacote em `CREDITS.md`, na raiz.

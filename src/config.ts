@@ -85,6 +85,61 @@ export const WORLD = {
   gravityProjectile: 0,
 } as const;
 
+export type Qualidade = 'baixa' | 'media' | 'alta';
+
+/**
+ * O que cada nivel grafico liga. O custo aqui e' todo por PIXEL (ver
+ * Desempenho no CLAUDE.md), entao e' isto que decide o fps de quem joga.
+ *
+ * `amostras` e' a suavizacao de borda; `sombra`, o lado do mapa em texels;
+ * `borda`, o quanto a sombra amacia, tambem em texels. No nivel baixo a propria
+ * tela encolhe junto com a resolucao (o navegador estica de graca); nos outros,
+ * quem estica e' o passe final, que devolve a nitidez.
+ */
+export const QUALIDADES: Record<Qualidade, {
+  amostras: number; oclusao: boolean; brilho: boolean; nitidez: number;
+  sombra: number; borda: number; encolheTela: boolean;
+  /** Sombra do sol da arma sobre a mao e vice-versa. */
+  sombraDaArma: boolean;
+}> = {
+  baixa: { amostras: 0, oclusao: false, brilho: false, nitidez: 0, sombra: 1024, borda: 1, encolheTela: true, sombraDaArma: false },
+  media: { amostras: 4, oclusao: false, brilho: true, nitidez: 0.1, sombra: 2048, borda: 1.4, encolheTela: false, sombraDaArma: true },
+  alta: { amostras: 4, oclusao: true, brilho: true, nitidez: 0.12, sombra: 4096, borda: 2.2, encolheTela: false, sombraDaArma: true },
+};
+
+/** Oclusao de ambiente: alcance em metros e peso do canto escuro. */
+export const OCLUSAO = { raio: 0.6, forca: 2.2 } as const;
+
+/**
+ * Dentro da fumaca: quanto ela tapa por metro, ate' onde vale somar, em quantos passos,
+ * e quanto passa por cima da arma. Mexeu na `densa`, confira com `GRENADES.smokeTouch`:
+ * o vulto tem que sumir na distancia em que os bots tambem param de ver.
+ */
+export const NEVOA = { densa: 1.7, alcance: 4.5, passos: 14, naArma: 0.16 } as const;
+
+/** A cor do quadro inteiro (ver `FRAG_FINAL` em `core/Pos`). */
+export const COR = {
+  /** Brilho acima deste valor vaza pros vizinhos. */
+  limiar: 1.15,
+  brilho: 0.34,
+  /** Quanto cada nivel mais largo do halo soma no de cima. */
+  espalha: 0.8,
+  contraste: 0.24,
+  saturacao: 1.1,
+  vinheta: 0.2,
+  sombra: [0.93, 0.99, 1.08],
+  luz: [1.03, 1.0, 0.95],
+} as const;
+
+/** A resolucao que se ajusta sozinha pra segurar os 60 quadros. */
+export const FLUIDEZ = {
+  /** Quadro mais lento que isto, em media, e' motivo pra encolher (s). */
+  lento: 1 / 54,
+  /** E mais rapido que isto, pra tentar crescer de volta. */
+  folga: 1 / 57,
+  minimo: 0.6,
+} as const;
+
 export const COMBAT = {
   headshotMultiplier: 2.4,
   headHeightFraction: 0.78, // acima disso do corpo do inimigo conta como cabeca
@@ -113,11 +168,72 @@ export const WAVES = {
   upgradeDelay: 1.5,
 } as const;
 
+/** A queda dos corpos (`comp/Boneco.ts`). So' imagem: nenhuma regra le' daqui. */
+export const TOMBO = {
+  gravidade: 14,
+  /** Fracao da velocidade que o ar tira por segundo. */
+  ar: 0.35,
+  atrito: 0.5,
+  /** Movimento das partes entre si que morre por segundo: carne, e nao elastico. */
+  amortece: 5,
+  /** Segundos ate' o corpo soltar de vez; as pernas cedem antes do tronco. */
+  tensao: 0.55,
+  perna: 0.34,
+  /** Ate' quando joelho, quadril e ombro respeitam o lado em que dobram. */
+  junta: 1.1,
+  /** Quanto do empurrao do tiro vai pro corpo inteiro, alem do ponto atingido. */
+  arrasta: 0.3,
+  /** Giro maximo no proprio eixo, em rad/s. */
+  giro: 1.3,
+  /** Depois disto ele para de ser calculado, mesmo tremendo. */
+  dorme: 5.5,
+  /** Nas ondas e no confronto: segundos no chao, e a quantos m/s ele afunda depois. */
+  fica: 6,
+  afunda: 0.22,
+  /** Metros por segundo que o ponto atingido ganha com cada arma. */
+  forca: { pistol: 1.6, deagle: 3, smg: 1.5, rifle: 2.3, shotgun: 0.7, sniper: 4, knife: 1.3, he: 6, flash: 1, smoke: 1 },
+  /** A cabeca e' leve: o mesmo tiro joga ela mais longe. */
+  naCabeca: 1.4,
+  /** A carga explodindo; o empurrao cai com a distancia. */
+  carga: 30,
+} as const;
+
+/** A camera quando voce morre: sai da cabeca e mostra a queda e quem atirou. */
+export const MORTE = {
+  /** Metros atras e acima do corpo. */
+  recuo: 2.6,
+  altura: 1.6,
+  /** Segundos de JOGO ate' chegar la' (a camera lenta estica isto). */
+  sai: 0.6,
+  fov: 58,
+  /** Quanto ela roda em volta do corpo, em rad/s. */
+  volta: 0.07,
+  /** Competitivo: ate' passar pros olhos de um aliado. Um clique pula, depois do minimo. */
+  assiste: 2.1,
+  pula: 0.5,
+  /** Ondas: ate' a tela de fim. */
+  fim: 2.6,
+} as const;
+
+/** Camera lenta: a que fracao o tempo cai, e por quantos segundos de relogio. */
+export const LENTA = {
+  morte: { fundo: 0.35, dura: 1.1 },
+  /** O abate que fecha a rodada, a onda ou o confronto. */
+  ultimo: { fundo: 0.28, dura: 1.15 },
+  carga: { fundo: 0.3, dura: 1.3 },
+} as const;
+
 export const FX = {
-  maxDecals: 90,
-  maxParticles: 700,
-  maxSmoke: 260,
+  /** Quantos cabem de cada coisa ao mesmo tempo. Cheio, o mais velho da' lugar. */
+  maxDecals: 180,
+  maxSparks: 420,
+  maxTracers: 40,
+  maxPuffs: 420,
+  maxChips: 170,
+  maxShells: 36,
+  /** Metros por segundo, e o comprimento do risco. */
   tracerSpeed: 260,
+  tracerLength: 5.5,
   /** Quanto mais alto, mais rapido o tremor da tela assenta. Era 7. */
   screenShakeDecay: 12,
 } as const;
@@ -198,6 +314,8 @@ export const COMP = {
   buyRadius: 16,
   roundTime: 115,
   bombTime: 40,
+  /** Faltando isto, a musica entra e o bipe sobe. */
+  bombClimax: 10,
   plantTime: 3.2,
   defuseTime: 10,
   defuseTimeKit: 5,
@@ -240,6 +358,8 @@ export const GRENADES = {
   lobLift: 1.2,
   /** Fracao da velocidade do jogador que a granada herda — correr e lancar vai mais longe. */
   inherit: 0.6,
+  /** Do comeco do gesto ate' a granada sair da mao. Casa com o arremesso do `ViewModel`. */
+  solta: 0.16,
   /** Depois de lancar: tempo ate' a mao sacar a proxima coisa. */
   recover: 0.3,
   gravity: 16,
@@ -258,6 +378,11 @@ export const GRENADES = {
   smokeRadius: 3.6,
   smokeHeight: 3.2,
   smokeLife: 17,
+  /** Clarao do proprio time: quem ouviu o aviso no radio vira o rosto. O jogador, menos. */
+  flashAviso: 0.22,
+  flashAvisoJogador: 0.35,
+  /** Dentro da fumaca, ate' esta distancia (m) da' pra ver quem esta' encostado. */
+  smokeTouch: 1.8,
   /** Quanto tempo a nuvem leva pra crescer inteira. */
   smokeGrow: 0.9,
 } as const;
@@ -306,14 +431,21 @@ export const BOTS = {
    */
   alertNear: 6,
   alertFar: 2.5,
+  /** Quem segura um angulo parado reage antes de quem entra correndo nele. */
+  reactHolding: 0.85,
+  reactRunning: 1.2,
   /** Intervalo entre "pensadas" (visao, alvo, caminho). */
   think: 0.1,
+  /** Quanto levam armando o braco antes de soltar a granada (s). */
+  windup: 0.55,
   /** Quanto tempo seguram a mira onde viram o inimigo sumir. */
   memory: 3.2,
+  /** Quanto sobra da cegueira pra quem virou o rosto a tempo (`desvia` e' a chance, por nivel). */
+  flashDesviado: 0.3,
   levels: {
-    facil: { reaction: 0.6, aimError: 0.12, aimFloor: 0.024, settle: 2.0, turn: 4.5, head: 0.12, spray: 0.3 },
-    normal: { reaction: 0.38, aimError: 0.08, aimFloor: 0.013, settle: 3.0, turn: 7.5, head: 0.32, spray: 0.55 },
-    dificil: { reaction: 0.24, aimError: 0.055, aimFloor: 0.007, settle: 4.3, turn: 11, head: 0.55, spray: 0.8 },
+    facil: { reaction: 0.6, aimError: 0.12, aimFloor: 0.024, settle: 2.0, turn: 4.5, head: 0.12, spray: 0.3, desvia: 0.15 },
+    normal: { reaction: 0.38, aimError: 0.08, aimFloor: 0.013, settle: 3.0, turn: 7.5, head: 0.32, spray: 0.55, desvia: 0.4 },
+    dificil: { reaction: 0.24, aimError: 0.055, aimFloor: 0.007, settle: 4.3, turn: 11, head: 0.55, spray: 0.8, desvia: 0.65 },
   },
 } as const;
 

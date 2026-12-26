@@ -8,6 +8,7 @@ import type { Level } from '../world/Level';
 import type { Player } from '../player/Player';
 import type { Weapon } from './Weapon';
 import { hitGroupAt, type Agent, type HitGroup, type Team } from '../comp/types';
+import { golpeDeTiro } from '../comp/Boneco';
 
 /** Um pellet que acertou alguem no competitivo. Quem aplica o dano e' o modo. */
 export interface AgentHit {
@@ -132,18 +133,10 @@ export class CombatSystem {
       let hitTarget: ShootableTarget | null = null;
       let hitAgent: Agent | null = null;
       let hitHead = false;
-      let hitNormal: THREE.Vector3 | null = null;
 
       // --- geometria do nivel ---
-      for (const box of this.level.colliders) {
-        const t = rayAABB(origin, _dir, box, closest, _normal);
-        if (t >= 0 && t < closest) {
-          closest = t;
-          hitEnemy = null;
-          hitAgent = null;
-          hitNormal = _normal.clone();
-        }
-      }
+      closest = this.level.tocar(origin, _dir, closest, _normal);
+      const parede = this.level.tocada;
 
       // --- inimigos (podem estar na frente da parede) ---
       for (const enemy of targets) {
@@ -152,7 +145,6 @@ export class CombatSystem {
           closest = t;
           hitEnemy = enemy;
           hitTarget = null;
-          hitNormal = null;
         }
       }
 
@@ -161,11 +153,11 @@ export class CombatSystem {
         if (!a.alive || a.team === this.shooterTeam) continue;
         const th = rayAABB(origin, _dir, a.head, closest);
         if (th >= 0 && th < closest) {
-          closest = th; hitAgent = a; hitHead = true; hitEnemy = null; hitTarget = null; hitNormal = null;
+          closest = th; hitAgent = a; hitHead = true; hitEnemy = null; hitTarget = null;
         }
         const tb = rayAABB(origin, _dir, a.body, closest);
         if (tb >= 0 && tb < closest) {
-          closest = tb; hitAgent = a; hitHead = false; hitEnemy = null; hitTarget = null; hitNormal = null;
+          closest = tb; hitAgent = a; hitHead = false; hitEnemy = null; hitTarget = null;
         }
       }
 
@@ -178,7 +170,6 @@ export class CombatSystem {
           hitEnemy = null;
           hitAgent = null;
           hitTarget = target;
-          hitNormal = null;
         }
       }
 
@@ -201,6 +192,8 @@ export class CombatSystem {
         const result = hitEnemy.takeDamage(damage);
         _knock.copy(_dir).setY(0).normalize();
         hitEnemy.applyKnockback(_knock, weapon.def.kickback * 8);
+        // Este tiro matou (ou o chumbo anterior ja' tinha matado): o corpo vai com ele.
+        if (!hitEnemy.isAlive) hitEnemy.empurrar(golpeDeTiro(weapon.def.id, headshot, _dir, _point));
 
         this.effects.blood(_point, _dir, headshot || weapon.def.pellets > 1);
 
@@ -226,7 +219,7 @@ export class CombatSystem {
         const headshot = _point.y >= hitTarget.aabb.min.y
           + (hitTarget.aabb.max.y - hitTarget.aabb.min.y) * COMBAT.headHeightFraction;
         hitTarget.onHit(_point.clone(), damage, headshot);
-        this.effects.impact(_point, _dir.clone().negate(), _dir, false);
+        this.effects.impact(_point, _normal.copy(_dir).negate(), _dir, hitTarget.aabb, false);
         report.pelletsHit++;
         report.targetHits++;
         report.anyHit = true;
@@ -235,14 +228,14 @@ export class CombatSystem {
         // Um buraco por pellet empilha 9 decais no mesmo palmo de parede e vira
         // uma mancha preta; espalhar em alguns ja' le' como padrao de chumbo.
         const withDecal = !weapon.isMelee && (weapon.def.pellets === 1 || i % 3 === 0);
-        this.effects.impact(_point, hitNormal ?? _dir.clone().negate(), _dir, withDecal);
+        this.effects.impact(_point, _normal, _dir, parede, withDecal, weapon.def.pellets > 1 ? 0.55 : weapon.def.muzzleScale > 1.2 ? 1.3 : 1);
         report.surfaceHits++;
         report.surfacePoints.push(_point.clone());
       }
 
       // Um tracer por pellet polui demais na escopeta; um a cada tres resolve.
       if (!weapon.isMelee && (weapon.def.pellets === 1 || i % 3 === 0)) {
-        this.effects.tracer(muzzleWorld, _point.clone());
+        this.effects.tracer(muzzleWorld, _point);
       }
     }
 

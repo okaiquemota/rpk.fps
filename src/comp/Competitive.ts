@@ -1,19 +1,29 @@
 import * as THREE from 'three';
-import { BOTS, COMP, ECONOMY, GRENADES, MELEE, type BotLevel } from '../config';
+import { BOTS, COMP, ECONOMY, GRENADES, MELEE, MORTE, TOMBO, type BotLevel, type LENTA } from '../config';
 import { AABB, clamp, pick, randRange, rayAABB } from '../core/math';
 import type { AudioManager } from '../core/Audio';
-import { SHOT_SOUND } from '../core/Audio';
 import type { Effects } from '../fx/Effects';
+import { Solta } from '../fx/largadas';
+import { Carga } from './Carga';
+import { golpeDeExplosao, golpeDeTiro, type Golpe } from './Boneco';
+import type { CorpoDoJogador } from '../player/CorpoDoJogador';
 import type { Player } from '../player/Player';
 import type { Level } from '../world/Level';
 import type { SiteName, TacticalMap } from '../world/TacticalMap';
 import type { Weapon } from '../weapons/Weapon';
 import { GRENADE_ORDER, WEAPON_DEFS, WEAPON_ORDER, type WeaponDef, type WeaponId } from '../weapons/WeaponDefs';
 import type { AgentHit } from '../weapons/Combat';
-import { angleDiff, Bot, gunGeometry, gunMaterial, pontoDeAparicao, type BotSkill, type BotWorld } from './Bot';
-import type { GrenadeOwner, GrenadeSystem } from './Grenades';
-import { otherTeam, tacticalDamage, TEAM_NAME, type Agent, type HitGroup, type Team } from './types';
-import type { BuyItem, BuyState, CompHUD, ScoreRow } from '../ui/CompHUD';
+import { armaDeFora } from '../weapons/armasDeFora';
+import { angleDiff, Bot, pontoDeAparicao, type BotSkill, type BotWorld } from './Bot';
+import type { GrenadeKind, GrenadeOwner, GrenadeSystem } from './Grenades';
+import { HOLDS, REGIAO_SITE, RETOMADA, ROTAS, ROTAS_DO_SITE, Terreno, UTIL_DEFESA, type Cell, type Lance } from './plano';
+import { otherTeam, tacticalDamage, type Agent, type HitGroup, type Team } from './types';
+import { precoNaLoja, type BuyItem, type BuyState, type CompHUD, type Destaque, type Vivo } from '../ui/CompHUD';
+import type { HUD } from '../ui/HUD';
+import type { RadarDot } from '../ui/Minimap';
+import type { ComoAcabou, DadosDoPlacar, RodadaJogada, ScoreRow } from '../ui/Placar';
+import { ICONE } from '../ui/icones';
+import { frase } from '../ui/texto';
 
 // ---------------------------------------------------------------------------
 // Quem joga
@@ -28,6 +38,16 @@ interface Fighter {
   kills: number;
   deaths: number;
   assists: number;
+  /** Dano causado na partida inteira, pra media por rodada do placar. */
+  dano: number;
+  cabecas: number;
+  /** Rodadas em que foi o destaque. */
+  mvps: number;
+  armou: number;
+  desarmou: number;
+  /** So' desta rodada: quem decide o destaque sao estes dois. */
+  abatesRodada: number;
+  danoRodada: number;
   /** Dano levado nesta rodada, por atacante — vira assistencia. */
   dmgFrom: Map<number, number>;
   /** Morreu nesta rodada: na proxima comeca so' com a pistola. */
@@ -41,7 +61,7 @@ class PlayerAgent implements Agent {
   readonly body = new AABB();
   team: Team = 'atk';
   inMatch = false;
-  constructor(private p: Player, readonly name: string) {}
+  constructor(private p: Player, public name: string) {}
   get alive(): boolean { return this.inMatch && this.p.alive; }
   get position(): THREE.Vector3 { return this.p.position; }
   get velocity(): THREE.Vector3 { return this.p.velocity; }
@@ -60,79 +80,16 @@ class PlayerAgent implements Agent {
 }
 
 type Phase = 'idle' | 'freeze' | 'live' | 'planted' | 'end' | 'over';
-type RoundWin = 'elimination' | 'bomb' | 'defuse' | 'time';
 
 interface Dropped {
   active: boolean;
   id: WeaponId;
   mesh: THREE.Mesh;
+  solta: Solta;
   pos: THREE.Vector3;
   mag: number;
   reserve: number;
 }
-
-/** Celula (coluna, linha) do mapa — e' assim que rotas e posicoes sao escritas. */
-type Cell = [number, number];
-interface Hold { at: Cell; look: Cell }
-
-/**
- * Rotas de ataque. O ultimo ponto e' a ESPERA: perto da entrada da area, sem
- * entrar. Quem decide a hora de entrar e' o plano do time.
- */
-const ROTAS: Record<string, { site: SiteName; pts: Cell[]; entry: Cell }> = {
-  longoA: { site: 'A', pts: [[9, 34], [4, 33], [4, 26], [4, 22], [4, 18], [5, 15]], entry: [5, 12] },
-  meioA: { site: 'A', pts: [[23, 31], [23, 24], [22, 19], [17, 16], [12, 13]], entry: [10, 10] },
-  corredorB: { site: 'B', pts: [[32, 32], [38, 31], [38, 25], [40, 21], [41, 16], [42, 14]], entry: [42, 10] },
-  meioB: { site: 'B', pts: [[23, 31], [23, 24], [22, 19], [23, 15], [24, 11], [30, 11]], entry: [34, 10] },
-};
-const ROTAS_DO_SITE: Record<SiteName, string[]> = { A: ['longoA', 'meioA'], B: ['corredorB', 'meioB'] };
-
-/**
- * Onde a defesa segura cada area, olhando pra entrada mais provavel.
- *
- * Cada posto precisa ENXERGAR o ponto que segura, de pe', com folga dos dois
- * lados. Metade da tabela original nao enxergava: um olhava a entrada atraves
- * de um contentor de 2.6 m, outro colado num engradado com caixa por cima —
- * o defensor passava a rodada encarando a parede. Mexeu no mapa ou aqui,
- * confira por script (linha de visada do olho a 1.66 m ate' o `look` a 1 m).
- */
-const HOLDS: Record<'A' | 'B' | 'M', Hold[]> = {
-  A: [
-    { at: [8, 9], look: [5, 15] },
-    { at: [2, 6], look: [11, 11] },
-    { at: [8, 4], look: [11, 12] },
-    { at: [4, 10], look: [5, 15] },
-  ],
-  B: [
-    { at: [36, 10], look: [42, 14] },
-    { at: [39, 5], look: [30, 11] },
-    { at: [36, 6], look: [30, 11] },
-    { at: [42, 9], look: [42, 15] },
-  ],
-  M: [
-    { at: [22, 9], look: [22, 20] },
-    { at: [21, 12], look: [22, 20] },
-  ],
-};
-
-/** Por onde a defesa volta pra retomar. */
-const RETOMADA: Record<SiteName, Cell> = { A: [14, 3], B: [33, 5] };
-
-/** Granadas da execucao: fumaca na rota de rotacao, flash por cima da area. */
-const UTIL_ATAQUE: Record<SiteName, { smoke: Cell[]; flash: Cell; he: Cell }> = {
-  A: { smoke: [[13, 4], [12, 12]], flash: [6, 7], he: [8, 9] },
-  B: { smoke: [[33, 5], [31, 11]], flash: [38, 8], he: [36, 10] },
-};
-
-/** Regiao -> area que ela ameaca. Meio e bases nao denunciam nada. */
-const REGIAO_SITE: Record<string, SiteName> = {
-  A: 'A', LONGO: 'A', 'CURTO A': 'A', 'FUNDO A': 'A', PATIO: 'A',
-  B: 'B', CORREDOR: 'B', 'FUNDO B': 'B', CONECTOR: 'B',
-};
-/** Onde a defesa joga granada quando ouve gente chegando por ali. */
-const UTIL_DEFESA: Record<string, Cell> = {
-  LONGO: [5, 16], CORREDOR: [41, 17], PATIO: [13, 14], 'CURTO A': [12, 13], CONECTOR: [27, 11], MEIO: [22, 18],
-};
 
 const NOMES = [
   'Tatu', 'Bigode', 'Caju', 'Zeca', 'Pipoca', 'Coruja', 'Farol', 'Bagre', 'Marreta',
@@ -143,6 +100,21 @@ const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _n = new THREE.Vector3();
+const _vel = new THREE.Vector3();
+const _giro = new THREE.Vector3();
+const _escala = new THREE.Vector3();
+
+/** O que o jogador esta' apertando neste quadro. */
+export interface CompKeys {
+  use: boolean;
+  buy: boolean;
+  score: boolean;
+  click: boolean;
+  /** Numero apertado neste quadro (0..9), ou -1. So' a loja usa. */
+  digito: number;
+  /** R com a loja aberta: leva a sugestao inteira. */
+  rapida: boolean;
+}
 
 /** Tudo que o competitivo precisa do Game. */
 export interface CompHost {
@@ -152,10 +124,20 @@ export interface CompHost {
   audio: AudioManager;
   grenades: GrenadeSystem;
   ui: CompHUD;
+  /** O HUD comum: feed de abates, medalha e nome da regiao saem por ele. */
+  hud: HUD;
   /** Fim de partida: o Game mostra a tela final. */
   onMatchEnd(won: boolean, us: number, them: number): void;
   /** Loja aberta solta o mouse; fechada, captura de novo. */
   setPointerFree(free: boolean): void;
+  /** O corpo do jogador em cena: e' da mao dele que a arma cai. */
+  corpo: CorpoDoJogador;
+  /** O jogador morreu, com este golpe. `algoz` e' quem a camera vai mostrar. */
+  jogadorCaiu(golpe: Golpe, algoz: Agent | null): void;
+  lenta(motivo: keyof typeof LENTA): void;
+  /** O aliado que voce assiste atirou ou golpeou: a arma na tela reage. Devolve a boca do cano. */
+  tiroNaTela(weapon: Weapon): THREE.Vector3;
+  lanceNaTela(): void;
   /** Tiro ou golpe do jogador acertou: marcador de dano na tela. */
   showDamage(point: THREE.Vector3, damage: number, head: boolean, killed: boolean): void;
 }
@@ -178,6 +160,7 @@ export class Competitive implements BotWorld {
   readonly group = new THREE.Group();
   readonly level: Level;
   readonly map: TacticalMap;
+  private readonly terreno: Terreno;
   readonly playerAgent: PlayerAgent;
   readonly bots: Bot[] = [];
   private fighters: Fighter[] = [];
@@ -194,6 +177,12 @@ export class Competitive implements BotWorld {
   us = 0;
   them = 0;
   private lossStreak: Record<Team, number> = { atk: 0, def: 0 };
+  private historico: RodadaJogada[] = [];
+  /** Quem armou e quem desarmou nesta rodada: sao os primeiros a merecer o destaque. */
+  private armouRodada: Fighter | null = null;
+  private desarmouRodada: Fighter | null = null;
+  /** O relogio do topo congela no fim da rodada, em vez de pular pra 0:00. */
+  private relogio = '';
   private brainTimer = 0;
   private plantedThisRound = false;
 
@@ -208,8 +197,7 @@ export class Competitive implements BotWorld {
   private defuseProgress = 0;
   private plantProgress = 0;
   private planter: Fighter | null = null;
-  private bombMesh: THREE.Group;
-  private bombLed: THREE.MeshStandardMaterial;
+  private readonly carga = new Carga();
   private tickTimer = 0;
   /** Cadencia do barulho de armar/desarmar que o outro time ouve. */
   private bombNoiseTimer = 0;
@@ -222,9 +210,23 @@ export class Competitive implements BotWorld {
   private atkSite: SiteName = 'A';
   private atkStyle: 'rush' | 'default' | 'split' = 'default';
   private executeAt = 40;
+  /** Chamou a entrada: as granadas saem. */
   private executed = false;
+  private executouEm = 0;
+  /** E o time saiu do esconderijo atras delas. */
+  private entrou = false;
+  private entrouEm = 0;
+  /** Granadas da entrada que faltam sair, por quem vai jogar. */
+  private lances = new Map<Bot, Lance[]>();
+  /** Quem jogou estilhaco em cima de quem desarmava, e quando: ele espera estourar pra ir. */
+  private heNaCarga = { quem: -1, quando: 0 };
   private rotated: Record<SiteName, boolean> = { A: false, B: false };
+  /** Granadas ja' dadas nesta rodada, por jogada; e, com o id junto, quem tentou e nao tinha angulo. */
   private utilUsed = new Set<string>();
+  /** Estilhaco da defesa em esconderijo conhecido, as cegas. */
+  private palpites: { quando: number; onde: THREE.Vector3; chave: string }[] = [];
+  /** Regiao -> onde e quando a defesa ouviu ou viu gente ali pela ultima vez. */
+  private ouvido = new Map<string, { onde: THREE.Vector3; quando: number }>();
   private contactCount: Record<SiteName, number> = { A: 0, B: 0 };
   private radioTimer = new Map<string, number>();
 
@@ -240,6 +242,7 @@ export class Competitive implements BotWorld {
   constructor(private host: CompHost) {
     this.level = host.level;
     this.map = host.level.tactical;
+    this.terreno = new Terreno(this.map, this.level);
     this.playerAgent = new PlayerAgent(host.player, 'Voce');
 
     for (let i = 1; i <= COMP.teamSize * 2 - 1; i++) {
@@ -248,33 +251,14 @@ export class Competitive implements BotWorld {
       this.group.add(bot.group);
     }
 
-    // A carga: caixa com visor e um LED que pisca. Emissiva, NAO luz —
-    // luz nova em pleno jogo recompila todos os materiais.
-    this.bombMesh = new THREE.Group();
-    const corpo = new THREE.Mesh(
-      new THREE.BoxGeometry(0.34, 0.13, 0.24),
-      new THREE.MeshStandardMaterial({ color: 0x3e4a2e, roughness: 0.7, metalness: 0.3 }),
-    );
-    corpo.position.y = 0.065;
-    corpo.castShadow = true;
-    this.bombLed = new THREE.MeshStandardMaterial({ color: 0x300000, emissive: 0xff2a1a, emissiveIntensity: 0.2 });
-    const led = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.05), this.bombLed);
-    led.position.set(0.1, 0.14, 0.05);
-    const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.02, 0.08),
-      new THREE.MeshStandardMaterial({ color: 0x0c1a10, emissive: 0x2bd46a, emissiveIntensity: 0.6 }),
-    );
-    visor.position.set(-0.05, 0.135, 0);
-    this.bombMesh.add(corpo, led, visor);
-    this.bombMesh.visible = false;
-    this.group.add(this.bombMesh);
+    this.group.add(this.carga.grupo);
 
     for (let i = 0; i < 16; i++) {
-      const mesh = new THREE.Mesh(gunGeometry('rifle'), gunMaterial());
+      const mesh = new THREE.Mesh(armaDeFora('rifle').geo, armaDeFora('rifle').mat);
       mesh.visible = false;
       mesh.castShadow = true;
       this.group.add(mesh);
-      this.dropped.push({ active: false, id: 'rifle', mesh, pos: new THREE.Vector3(), mag: 0, reserve: 0 });
+      this.dropped.push({ active: false, id: 'rifle', mesh, solta: new Solta(mesh), pos: new THREE.Vector3(), mag: 0, reserve: 0 });
     }
     this.group.visible = false;
   }
@@ -284,20 +268,22 @@ export class Competitive implements BotWorld {
   // ==================================================================
 
   get active(): boolean { return this.phase !== 'idle'; }
+  /** Os bonecos, pro menu posar com eles quando nao ha' partida. */
+  get elenco(): readonly Bot[] { return this.bots; }
   get playerTeam(): Team { return this.you.team; }
   get playerSpectating(): Bot | null { return this.spectating; }
   get buyOpenAllowed(): boolean { return this.canBuyNow(this.you); }
-  /** Numeros do jogador pra tela final. */
-  get playerStats(): { kills: number; deaths: number; assists: number } {
-    return { kills: this.you.kills, deaths: this.you.deaths, assists: this.you.assists };
-  }
+  /** Numeros do jogador pra tela final e pra carreira. */
+  get playerStats(): Omit<Fighter, 'bot' | 'dmgFrom'> { return this.you; }
 
-  startMatch(): void {
+  startMatch(nome = 'Voce'): void {
     this.group.visible = true;
     this.fighters = [];
-    const nomes = [...NOMES].sort(() => Math.random() - 0.5);
+    const nomes = NOMES.filter((n) => n.toLowerCase() !== nome.toLowerCase()).sort(() => Math.random() - 0.5);
     const lado: Team = Math.random() < 0.5 ? 'atk' : 'def';
-    this.you = this.makeFighter(0, 'Voce', lado, null);
+    // Bot com o seu nome no placar confundiria quem matou quem.
+    this.playerAgent.name = nome;
+    this.you = this.makeFighter(0, nome, lado, null);
     this.fighters.push(this.you);
     this.bots.forEach((bot, i) => {
       const team: Team = i < COMP.teamSize - 1 ? lado : otherTeam(lado);
@@ -314,6 +300,10 @@ export class Competitive implements BotWorld {
     this.them = 0;
     this.time = 0;
     this.lossStreak = { atk: 0, def: 0 };
+    this.historico = [];
+    this.savedArmor = 0;
+    this.savedHelmet = false;
+    this.savedGrenades = {};
     this.stripPlayer();
     this.host.ui.reset();
     this.host.ui.show(true);
@@ -334,6 +324,7 @@ export class Competitive implements BotWorld {
   private makeFighter(id: number, name: string, team: Team, bot: Bot | null): Fighter {
     return {
       id, name, team, bot, money: ECONOMY.start, kills: 0, deaths: 0, assists: 0,
+      dano: 0, cabecas: 0, mvps: 0, armou: 0, desarmou: 0, abatesRodada: 0, danoRodada: 0,
       dmgFrom: new Map(), diedThisRound: false,
     };
   }
@@ -367,21 +358,28 @@ export class Competitive implements BotWorld {
     this.buyTimeLeft = COMP.freezeTime + COMP.buyTime;
     this.plantedThisRound = false;
     this.executed = false;
+    this.entrou = false;
+    this.lances.clear();
+    this.ouvido.clear();
     this.rotated = { A: false, B: false };
     this.contactCount = { A: 0, B: 0 };
     this.utilUsed.clear();
+    this.heNaCarga.quem = -1;
     this.radioTimer.clear();
     this.host.grenades.clear();
     this.host.effects.clear();
     for (const d of this.dropped) { d.active = false; d.mesh.visible = false; }
-    this.bombMesh.visible = false;
+    this.carga.sumir();
     this.defuser = null;
     this.defuseProgress = 0;
     this.plantProgress = 0;
     this.planter = null;
     this.spectating = null;
-    this.host.ui.setSpectate(null);
+    this.armouRodada = null;
+    this.desarmouRodada = null;
+    this.host.ui.setSpectate(null, this.you.team);
     this.host.ui.hideBanner();
+    this.host.ui.hideDeath();
     this.flashAmount = 0;
 
     const atk = this.fighters.filter((f) => f.team === 'atk');
@@ -395,6 +393,8 @@ export class Competitive implements BotWorld {
       const facing = this.lookAlongPath(at, goal, 8);
       const yaw = Math.atan2(-(facing.x - at.x), -(facing.z - at.z));
       f.dmgFrom.clear();
+      f.abatesRodada = 0;
+      f.danoRodada = 0;
       if (f.bot) {
         if (!f.bot.secondary) f.bot.give('pistol');
         f.bot.refill();
@@ -435,15 +435,16 @@ export class Competitive implements BotWorld {
 
     this.botsBuy();
     this.planRound();
-    this.host.audio.roundStart();
+    this.host.audio.compraAberta(COMP.freezeTime);
     const half = this.round === COMP.halfRounds + 1;
     const ultima = this.us === COMP.roundsToWin - 1 || this.them === COMP.roundsToWin - 1;
+    const objetivo = this.you.team === 'atk' ? 'Arme a carga na area A ou B.' : 'Nao deixe armarem a carga em A nem em B.';
     this.host.ui.banner(
-      half ? 'TROCA DE LADO' : `RODADA ${this.round}`,
-      `${TEAM_NAME[this.you.team]} · ${this.you.team === 'atk' ? 'ARME A CARGA NA AREA A OU B' : 'DEFENDA AS AREAS A E B'}${ultima ? ' · PONTO DE PARTIDA' : ''}`,
-      'neutral', 2.6,
+      half ? 'Troca de lado' : ultima ? 'Pode ser a ultima' : `Rodada ${this.round}`,
+      half ? `Agora voces ${this.you.team === 'atk' ? 'atacam' : 'defendem'}. ${objetivo}` : objetivo,
+      this.you.team, 3.2,
     );
-    if (this.carrier === this.you) this.host.ui.radio('', 'Voce esta' + "'" + ' com a CARGA', this.you.team);
+    if (this.carrier === this.you) this.host.ui.radio('', 'Voce est\u00e1 com a carga', this.you.team);
   }
 
   /** Ponto a `dist` metros ao longo do caminho de `from` ate' `to`. */
@@ -480,7 +481,7 @@ export class Competitive implements BotWorld {
     }
   }
 
-  private endRound(winner: Team, how: RoundWin): void {
+  private endRound(winner: Team, how: ComoAcabou): void {
     if (this.phase === 'end' || this.phase === 'over') return;
     this.phase = 'end';
     this.phaseTime = COMP.roundEndDelay;
@@ -489,10 +490,12 @@ export class Competitive implements BotWorld {
     this.host.player.frozen = false;
     this.planter = null;
     this.defuser = null;
-    this.host.ui.setProgress(null, 0);
+    this.host.ui.setProgress(null, 0, 1);
 
     const venceu = winner === this.you.team;
     if (venceu) this.us++; else this.them++;
+    this.historico.push({ vencedor: winner, como: how, nossa: venceu });
+    const destaque = this.escolherDestaque(winner, how);
 
     // Dinheiro: vitoria por tipo, derrota com bonus que cresce na sequencia.
     const premio = how === 'bomb' ? ECONOMY.winBomb : how === 'defuse' ? ECONOMY.winDefuse
@@ -501,29 +504,47 @@ export class Competitive implements BotWorld {
     this.lossStreak[winner] = Math.max(0, this.lossStreak[winner] - 1);
     const bonus = Math.min(ECONOMY.lossMax, ECONOMY.lossBase + ECONOMY.lossStep * (this.lossStreak[loser] - 1));
     for (const f of this.fighters) {
-      if (f.team === winner) this.addMoney(f, premio, f === this.you ? 'VITORIA DA RODADA' : '');
+      if (f.team === winner) this.addMoney(f, premio, f === this.you ? 'rodada vencida' : '');
       else {
         // Ataque que segurou o relogio sem armar e sobreviveu nao recebe nada:
         // salvar a arma tem preco.
         if (how === 'time' && f.team === 'atk' && this.alive(f)) continue;
         let v = bonus;
         if (f.team === 'atk' && this.plantedThisRound) v += ECONOMY.plantedLossBonus;
-        this.addMoney(f, v, f === this.you ? 'BONUS DE DERROTA' : '');
+        this.addMoney(f, v, f === this.you ? 'ajuda pela derrota' : '');
       }
     }
 
-    const textos: Record<RoundWin, string> = {
-      elimination: 'Time adversario eliminado',
-      bomb: 'A carga explodiu',
-      defuse: 'A carga foi desarmada',
-      time: 'O tempo acabou',
+    const textos: Record<ComoAcabou, string> = {
+      elimination: venceu ? 'Ninguem deles ficou de pe.' : 'Ninguem do seu time ficou de pe.',
+      bomb: 'A carga explodiu.',
+      defuse: 'A carga foi desarmada.',
+      time: 'O tempo acabou sem a carga armada.',
     };
-    this.host.ui.banner(
-      venceu ? 'RODADA VENCIDA' : 'RODADA PERDIDA',
-      `${TEAM_NAME[winner]} vencem · ${textos[how]}`,
-      venceu ? 'win' : 'loss', COMP.roundEndDelay,
-    );
+    this.host.ui.banner(venceu ? 'Rodada vencida' : 'Rodada perdida', textos[how], winner, COMP.roundEndDelay, destaque);
     this.host.audio.roundEnd(venceu);
+  }
+
+  /**
+   * O destaque da rodada, sempre de quem venceu. Resolver a carga vale mais que
+   * abate: quem desarma (ou arma a que explodiu) leva, tenha ou nao atirado.
+   * Fora isso, quem mais abateu, e o dano desempata.
+   */
+  private escolherDestaque(winner: Team, how: ComoAcabou): Destaque | null {
+    let f: Fighter | null = null;
+    let motivo = '';
+    if (how === 'defuse') { f = this.desarmouRodada; motivo = 'desarmou a carga'; }
+    else if (how === 'bomb') { f = this.armouRodada; motivo = 'armou a carga'; }
+    if (!f) {
+      const time = this.fighters.filter((x) => x.team === winner && x.danoRodada > 0)
+        .sort((a, b) => b.abatesRodada - a.abatesRodada || b.danoRodada - a.danoRodada);
+      f = time[0] ?? null;
+      if (!f) return null;
+      motivo = f.abatesRodada === 0 ? `${Math.round(f.danoRodada)} de dano`
+        : f.abatesRodada === 1 ? '1 abate na rodada' : `${f.abatesRodada} abates na rodada`;
+    }
+    f.mvps++;
+    return { nome: f.name, motivo };
   }
 
   private nextRoundOrEnd(): void {
@@ -562,7 +583,7 @@ export class Competitive implements BotWorld {
   // quadro
   // ==================================================================
 
-  update(dt: number, keys: { use: boolean; buy: boolean; score: boolean; click: boolean }): void {
+  update(dt: number, keys: CompKeys): void {
     if (this.phase === 'idle' || this.phase === 'over') return;
     this.time += dt;
     this.playerAgent.sync();
@@ -598,6 +619,7 @@ export class Competitive implements BotWorld {
       this.teamBrain();
     }
     this.updateBotTasks(dt);
+    this.updateSoltas(dt);
     this.updatePickups();
 
     // ---- jogador ----
@@ -605,20 +627,16 @@ export class Competitive implements BotWorld {
     this.updateSpectate(dt, keys.click);
 
     // ---- carga caida/plantada: pisca ----
-    if (this.bombState === 'dropped' || this.bombState === 'planted') {
-      this.bombMesh.visible = true;
-      this.bombMesh.position.copy(this.bombPos);
-      const piscando = this.bombState === 'planted' ? (this.beepTimer < 0.08 ? 4 : 0.2) : (Math.sin(this.time * 6) > 0 ? 1.5 : 0.1);
-      this.bombLed.emissiveIntensity = piscando;
-    } else {
-      this.bombMesh.visible = false;
-    }
+    if (this.bombState === 'planted') {
+      this.carga.grupo.position.copy(this.bombPos);
+      this.carga.armada(this.bombTimer, this.beepTimer < 0.08);
+    } else if (this.bombState === 'dropped') this.carga.caida(this.time);
+    else if (this.bombState === 'done' && this.desarmouRodada) this.carga.desarmada();
+    else this.carga.sumir();
 
-    // ---- veu de flash e de fumaca ----
+    // ---- veu de flash ----
     this.flashAmount = Math.max(0, this.flashAmount - dt);
     this.host.ui.setFlash(clamp(this.flashAmount / 1.4, 0, 1));
-    const cam = this.host.player.camera.position;
-    this.host.ui.setSmoke(this.host.grenades.densityAt(cam));
 
     this.updateHud();
   }
@@ -651,7 +669,8 @@ export class Competitive implements BotWorld {
       team: this.you.team,
       owned,
       canBuy: pode,
-      reason: pode ? '' : this.buyTimeLeft <= 0 ? 'TEMPO DE COMPRA ENCERRADO' : 'FORA DA AREA DE COMPRA',
+      reason: pode ? '' : this.buyTimeLeft <= 0 ? 'O tempo de compra acabou.' : 'Volte pra base pra comprar.',
+      sugestao: this.sugerirCompra(),
       grenades: {
         he: p.weapons.get('he')!.ammoInMag,
         flash: p.weapons.get('flash')!.ammoInMag,
@@ -660,12 +679,56 @@ export class Competitive implements BotWorld {
     };
   }
 
+  /**
+   * O que a compra rapida leva: o melhor que cabe no bolso, sem raspar a conta
+   * num fuzil sem colete. Devolve vazio quando o certo e' economizar.
+   */
+  private sugerirCompra(): BuyItem[] {
+    const p = this.host.player;
+    let resto = this.you.money;
+    const lista: BuyItem[] = [];
+    const leva = (item: BuyItem, sobra = 0): boolean => {
+      const preco = precoNaLoja(item, p.armor, p.helmet);
+      if (resto - sobra < preco) return false;
+      resto -= preco;
+      lista.push(item);
+      return true;
+    };
+    const semColete = p.armor < 60;
+    const temPrimaria = WEAPON_ORDER.some((id) => WEAPON_DEFS[id].compSlot === 1 && p.weapons.get(id)!.unlocked);
+    if (!temPrimaria) {
+      // Fuzil pede ao menos o colete simples junto; sem isso, desce um degrau.
+      const comFuzil = leva('rifle', semColete ? ECONOMY.armor : 0);
+      if (!comFuzil && !leva('smg', semColete ? ECONOMY.armor : 0) && !this.rodadaDePistola) return [];
+    }
+    if (semColete || (p.armor >= 100 && !p.helmet)) {
+      if (!leva('vesthelm') && semColete) leva('vest');
+    }
+    if (this.you.team === 'def' && !this.playerKit) leva('kit');
+    const cinto = GRENADE_ORDER.reduce((s, g) => s + p.weapons.get(g)!.ammoInMag, 0);
+    let cabe = 4 - cinto;
+    for (const g of ['smoke', 'flash', 'he'] as const) {
+      if (cabe > 0 && p.weapons.get(g)!.ammoInMag === 0 && leva(g)) cabe--;
+    }
+    return lista;
+  }
+
+  private get rodadaDePistola(): boolean { return this.round === 1 || this.round === COMP.halfRounds + 1; }
+
+  comprarSugestao(): boolean {
+    const lista = this.sugerirCompra();
+    let alguma = false;
+    for (const item of lista) alguma = this.buy(item) || alguma;
+    if (lista.length === 0) this.host.audio.deny();
+    return alguma;
+  }
+
   /** Compra do jogador (clique na loja). */
   buy(item: BuyItem): boolean {
     const f = this.you;
     const p = this.host.player;
     if (!this.canBuyNow(f)) { this.host.audio.deny(); return false; }
-    const preco = itemPrice(item, p.armor, p.helmet);
+    const preco = precoNaLoja(item, p.armor, p.helmet);
     if (preco <= 0 || f.money < preco) { this.host.audio.deny(); return false; }
 
     if (item === 'vest' || item === 'vesthelm') {
@@ -705,7 +768,7 @@ export class Competitive implements BotWorld {
     return true;
   }
 
-  private updatePlayerActions(dt: number, keys: { use: boolean; buy: boolean; score: boolean }): void {
+  private updatePlayerActions(dt: number, keys: CompKeys): void {
     const ui = this.host.ui;
     const p = this.host.player;
 
@@ -717,16 +780,18 @@ export class Competitive implements BotWorld {
         this.host.setPointerFree(true);
       } else {
         this.host.audio.deny();
-        ui.setHint(this.buyTimeLeft <= 0 ? 'Tempo de compra encerrado' : 'Volte pra base pra comprar', 1.6);
+        ui.setHint(this.buyTimeLeft <= 0 ? 'O tempo de compra acabou' : 'Volte pra base pra comprar', 1.6);
       }
     }
     if (ui.buyOpen) {
+      if (keys.digito >= 0) ui.teclaDaLoja(keys.digito);
+      if (keys.rapida && ui.podeCompraRapida) this.comprarSugestao();
       if (!this.canBuyNow(this.you)) this.closeBuy();
       else ui.refreshBuy(this.buyState());
     }
 
     // ---- placar ----
-    if (keys.score) ui.showScoreboard(this.scoreRows(), this.us, this.them, this.round, this.you.team);
+    if (keys.score) ui.showScoreboard(this.placar());
     else ui.hideScoreboard();
 
     if (!p.alive || this.phase === 'end' || this.phase === 'freeze') {
@@ -746,7 +811,7 @@ export class Competitive implements BotWorld {
       this.plantProgress += dt;
       this.tick(dt, false);
       this.bombNoise(dt, this.you, p.position, false);
-      ui.setProgress('ARMANDO A CARGA', this.plantProgress / COMP.plantTime);
+      ui.setProgress('Armando a carga', this.plantProgress / COMP.plantTime, COMP.plantTime);
       if (this.plantProgress >= COMP.plantTime) {
         p.frozen = false;
         this.plant(this.you, p.position, naArea);
@@ -760,15 +825,17 @@ export class Competitive implements BotWorld {
       this.defuseProgress += dt;
       this.tick(dt, true);
       this.bombNoise(dt, this.you, p.position, true);
-      ui.setProgress(this.playerKit ? 'DESARMANDO (KIT)' : 'DESARMANDO', this.defuseProgress / tempo);
+      ui.setProgress('Desarmando a carga', this.defuseProgress / tempo, tempo);
       if (this.defuseProgress >= tempo) this.defuse(this.you);
       return;
     }
     this.cancelPlayerAction();
 
     // ---- dicas ----
-    if (temCarga && naArea && this.phase === 'live') ui.setHint('Segure E para armar a carga', 0.2);
-    else if (pertoDaCarga) ui.setHint(this.playerKit ? 'Segure E para desarmar (5s)' : 'Segure E para desarmar (10s)', 0.2);
+    const noChao = this.armaPerto();
+    if (temCarga && naArea && this.phase === 'live') ui.setHint('[E] segure para armar a carga', 0.2);
+    else if (pertoDaCarga) ui.setHint('[E] segure para desarmar', 0.2);
+    else if (noChao) ui.setHint(`[E] pegar ${WEAPON_DEFS[noChao.id].name}`, 0.2);
 
     // ---- pegar arma no chao (tocar E) ----
     if (keys.use && this.useHeld === 0) this.tryPlayerPickup();
@@ -777,8 +844,8 @@ export class Competitive implements BotWorld {
 
   private cancelPlayerAction(): void {
     const p = this.host.player;
-    if (this.planter === this.you) { this.planter = null; this.plantProgress = 0; this.host.ui.setProgress(null, 0); }
-    if (this.defuser === this.you) { this.defuser = null; this.defuseProgress = 0; this.host.ui.setProgress(null, 0); }
+    if (this.planter === this.you) { this.planter = null; this.plantProgress = 0; this.host.ui.setProgress(null, 0, 1); }
+    if (this.defuser === this.you) { this.defuser = null; this.defuseProgress = 0; this.host.ui.setProgress(null, 0, 1); }
     if (this.phase !== 'freeze') p.frozen = false;
   }
 
@@ -808,15 +875,25 @@ export class Competitive implements BotWorld {
     if (this.tickTimer <= 0) { this.tickTimer = 0.25; this.host.audio.progressTick(defusing); }
   }
 
-  private tryPlayerPickup(): void {
-    const p = this.host.player;
+  /** A arma no chao que o E pegaria agora. */
+  private armaPerto(): Dropped | null {
+    const p = this.host.player.position;
     let best: Dropped | null = null;
     let bd = 1.8;
+    const { weapons } = this.host.player;
     for (const d of this.dropped) {
       if (!d.active) continue;
-      const dist = Math.hypot(d.pos.x - p.position.x, d.pos.z - p.position.z);
+      // Pistola de quem caiu e' cenario pra quem ja' tem uma na cinta.
+      if (d.id === 'pistol' && (weapons.get('pistol')!.unlocked || weapons.get('deagle')!.unlocked)) continue;
+      const dist = Math.hypot(d.pos.x - p.x, d.pos.z - p.z);
       if (dist < bd) { bd = dist; best = d; }
     }
+    return best;
+  }
+
+  private tryPlayerPickup(): void {
+    const p = this.host.player;
+    const best = this.armaPerto();
     if (!best) return;
     const def = WEAPON_DEFS[best.id];
     for (const other of WEAPON_ORDER) {
@@ -833,7 +910,7 @@ export class Competitive implements BotWorld {
     best.active = false;
     best.mesh.visible = false;
     p.switchWeapon(best.id);
-    this.host.audio.pickup('ammo');
+    this.host.audio.pickup('weapon');
   }
 
   // ==================================================================
@@ -842,6 +919,7 @@ export class Competitive implements BotWorld {
 
   private plant(f: Fighter, at: THREE.Vector3, site: SiteName): void {
     this.bombState = 'planted';
+    this.carga.grupo.rotation.set(0, (f.bot ?? this.host.player).yaw, 0);
     this.bombPos.set(at.x, this.level.groundHeightAt(at.x, at.z, at.y + 0.5), at.z);
     this.bombSite = site;
     this.bombTimer = COMP.bombTime;
@@ -852,10 +930,14 @@ export class Competitive implements BotWorld {
     this.plantedThisRound = true;
     if (f.bot) f.bot.carrying = false;
     this.phase = 'planted';
-    this.addMoney(f, ECONOMY.plantReward, f === this.you ? 'CARGA ARMADA' : '');
-    this.host.ui.setProgress(null, 0);
+    f.armou++;
+    this.armouRodada = f;
+    this.addMoney(f, ECONOMY.plantReward, f === this.you ? 'por armar a carga' : '');
+    this.host.ui.setProgress(null, 0, 1);
     this.host.audio.bombPlanted();
-    this.host.ui.banner('CARGA ARMADA', `Area ${site} · ${COMP.bombTime} segundos`, 'neutral', 2.2);
+    this.host.ui.banner(`Carga armada em ${site}`,
+      this.you.team === 'atk' ? `Segurem a area por ${COMP.bombTime} segundos.` : `Voces tem ${COMP.bombTime} segundos pra desarmar.`,
+      'atk', 2.6, null, ICONE.carga);
     this.planPostPlant();
   }
 
@@ -863,10 +945,11 @@ export class Competitive implements BotWorld {
     this.bombState = 'done';
     this.defuser = null;
     this.defuseProgress = 0;
-    this.host.ui.setProgress(null, 0);
+    f.desarmou++;
+    this.desarmouRodada = f;
+    this.host.ui.setProgress(null, 0, 1);
     this.host.audio.bombDefused();
-    this.addMoney(f, ECONOMY.defuseReward, f === this.you ? 'CARGA DESARMADA' : '');
-    this.bombMesh.visible = false;
+    this.addMoney(f, ECONOMY.defuseReward, f === this.you ? 'por desarmar a carga' : '');
     if (f.bot) f.bot.task = 'none';
     this.endRound('def', 'defuse');
   }
@@ -876,11 +959,13 @@ export class Competitive implements BotWorld {
     // Bipe acelerando: de um por segundo ate' quase continuo no fim.
     const t = 1 - this.bombTimer / COMP.bombTime;
     const intervalo = 1.0 - 0.88 * Math.pow(clamp(t, 0, 1), 1.6);
+    this.host.ui.setBipe(intervalo);
     this.beepTimer += dt;
     if (this.beepTimer >= intervalo) {
       this.beepTimer = 0;
-      this.host.audio.bombBeep(this.bombPos);
+      this.host.audio.bombBeep(this.bombPos, this.bombTimer);
     }
+    if (this.bombTimer <= COMP.bombClimax && this.bombTimer + dt > COMP.bombClimax) this.host.audio.cargaNoFim(this.bombTimer);
     if (this.bombTimer <= 0) this.explodeBomb();
   }
 
@@ -889,17 +974,29 @@ export class Competitive implements BotWorld {
     // A rodada acaba ANTES do dano: quem morre na explosao nao pode virar
     // "ataque eliminado" e trocar o vencedor.
     this.endRound('atk', 'bomb');
-    const at = _a.copy(this.bombPos).setY(this.bombPos.y + 0.4);
+    const at = this.bombPos.clone();
+    at.y += 0.4;
     this.host.effects.explosion(at, true);
     this.host.audio.explosion(at, true);
+    if (this.naTela(at)) this.host.lenta('carga');
+    this.empurrarCaidos(at, TOMBO.carga, COMP.bombRadius);
     for (const f of this.fighters) {
       if (!this.alive(f)) continue;
       const ag = this.agentOf(f);
       const d = ag.position.distanceTo(this.bombPos);
       if (d > COMP.bombRadius) continue;
       const dano = COMP.bombDamage * Math.pow(1 - d / COMP.bombRadius, 1.4);
-      this.applyRaw(null, f, dano, 0, 'he', false, at);
+      this.applyRaw(null, f, dano, 0, 'he', false, at, golpeDeExplosao(at, TOMBO.carga));
     }
+  }
+
+  /** Explosao: quem ja' estava no chao voa junto. */
+  private empurrarCaidos(onde: THREE.Vector3, forca: number, raio: number): void {
+    for (const b of this.bots) {
+      if (!b.alive && b.position.distanceTo(onde) < raio) b.empurrar(golpeDeExplosao(onde, forca));
+    }
+    const { player, corpo } = this.host;
+    if (!player.alive && player.position.distanceTo(onde) < raio) corpo.empurrar(golpeDeExplosao(onde, forca));
   }
 
   /** G: larga a carga (se estiver com ela) ou a arma que esta' na mao. */
@@ -934,7 +1031,13 @@ export class Competitive implements BotWorld {
 
   private dropBomb(at: THREE.Vector3): void {
     this.bombState = 'dropped';
-    this.bombPos.set(at.x, this.level.groundHeightAt(at.x, at.z, at.y + 1) , at.z);
+    this.bombPos.set(at.x, this.level.groundHeightAt(at.x, at.z, at.y + 1), at.z);
+    // Cai das costas de quem carregava, ou da mao de quem largou.
+    const de = this.agentOf(this.carrier ?? this.you).position;
+    this.carga.grupo.position.set(de.x, de.y + 1.05, de.z);
+    this.carga.grupo.rotation.set(0, Math.random() * Math.PI * 2, 0);
+    // Quase sem rolar: de cabeca pra baixo, o LED que a denuncia fica escondido.
+    this.lancar(this.carga.solta, this.bombPos, 1);
     this.carrier = null;
     this.radioTeam('atk', '', 'A carga caiu!');
   }
@@ -956,25 +1059,27 @@ export class Competitive implements BotWorld {
       const l = Math.hypot(dx, dz) || 1;
       if ((fwdX * dx + fwdZ * dz) / l < -0.3) mult *= MELEE.backstabMult;
     }
-    const r = this.applyWeapon(this.you, victim, weapon.def, hit.group, hit.distance, mult, this.playerAgent.eye(_b));
+    const r = this.applyWeapon(this.you, victim, weapon.def, hit.group, hit.distance, mult, this.playerAgent.eye(_b), hit.point);
     return { damage: r.damage, killed: r.killed, head: hit.group === 'head' };
   }
 
   private applyWeapon(
     attacker: Fighter | null, victim: Fighter, def: WeaponDef, group: HitGroup,
-    distance: number, scale: number, from: THREE.Vector3,
+    distance: number, scale: number, from: THREE.Vector3, onde: THREE.Vector3,
   ): { damage: number; killed: boolean } {
     const ag = this.agentOf(victim);
-    if (!ag.alive) return { damage: 0, killed: false };
+    const golpe = golpeDeTiro(def.id, group === 'head', _vel.subVectors(onde, from).normalize(), onde);
+    // O resto do chumbo de um tiro que ja' matou: so' empurra o corpo.
+    if (!ag.alive) { (victim.bot ?? this.host.corpo).empurrar(golpe); return { damage: 0, killed: false }; }
     const armor = victim.bot ? victim.bot.armor : this.host.player.armor;
     const helmet = victim.bot ? victim.bot.helmet : this.host.player.helmet;
     const dmg = tacticalDamage(def, group, falloffOf(def, distance), armor, helmet, scale);
-    return this.applyRaw(attacker, victim, dmg.health, dmg.armorLost, def.id, group === 'head', from);
+    return this.applyRaw(attacker, victim, dmg.health, dmg.armorLost, def.id, group === 'head', from, golpe);
   }
 
   private applyRaw(
     attacker: Fighter | null, victim: Fighter, health: number, armorLost: number,
-    weapon: WeaponId, head: boolean, from: THREE.Vector3,
+    weapon: WeaponId, head: boolean, from: THREE.Vector3, golpe: Golpe,
   ): { damage: number; killed: boolean } {
     let antes: number;
     let morreu: boolean;
@@ -993,17 +1098,26 @@ export class Competitive implements BotWorld {
       morreu = !p.alive;
     }
     const aplicado = Math.min(antes, health);
-    if (attacker && attacker !== victim) victim.dmgFrom.set(attacker.id, (victim.dmgFrom.get(attacker.id) ?? 0) + aplicado);
-    if (morreu) this.onKill(attacker, victim, weapon, head);
+    if (attacker && attacker !== victim) {
+      victim.dmgFrom.set(attacker.id, (victim.dmgFrom.get(attacker.id) ?? 0) + aplicado);
+      if (attacker.team !== victim.team) { attacker.dano += aplicado; attacker.danoRodada += aplicado; }
+    }
+    if (morreu) this.onKill(attacker, victim, weapon, head, golpe);
     return { damage: Math.round(aplicado), killed: morreu };
   }
 
-  private onKill(killer: Fighter | null, victim: Fighter, weapon: WeaponId, head: boolean): void {
+  private onKill(killer: Fighter | null, victim: Fighter, weapon: WeaponId, head: boolean, golpe: Golpe): void {
     victim.deaths++;
     victim.diedThisRound = true;
     if (killer && killer.team !== victim.team) {
       killer.kills++;
-      this.addMoney(killer, WEAPON_DEFS[weapon].killReward, killer === this.you ? `ABATE (${WEAPON_DEFS[weapon].name})` : '');
+      killer.abatesRodada++;
+      if (head) killer.cabecas++;
+      this.addMoney(killer, WEAPON_DEFS[weapon].killReward, killer === this.you ? 'pelo abate' : '');
+      if (killer === this.you) {
+        this.host.hud.showKill({ vitima: victim.name, arma: weapon, cabeca: head, sequencia: killer.abatesRodada });
+        this.host.audio.abate(killer.abatesRodada, head);
+      }
     }
     for (const [id, dano] of victim.dmgFrom) {
       if (killer && id === killer.id) continue;
@@ -1015,37 +1129,57 @@ export class Competitive implements BotWorld {
     // Cai a melhor arma, e a carga se for o portador.
     if (victim.bot) {
       const b = victim.bot;
-      const melhor = b.primary ?? (b.secondary !== 'pistol' ? b.secondary : null);
+      this.botDesistiu(b, b.jogada, false);
+      const melhor = b.primary ?? b.secondary;
       if (melhor) {
         const w = b.weapons.get(melhor)!;
-        this.dropWeapon(melhor, pos, w.ammoInMag, w.reserve);
+        this.dropWeapon(melhor, pos, w.ammoInMag, w.reserve, b.current === melhor ? b.armaNaMao : null);
       }
-      b.die();
+      b.die(golpe);
       b.strip();
       this.host.audio.enemyDeath(_a.copy(pos).setY(pos.y + 1));
     } else {
-      const p = this.host.player;
+      const { player: p, corpo } = this.host;
       for (const slot of [1, 2] as const) {
         const id = WEAPON_ORDER.find((w) => WEAPON_DEFS[w].compSlot === slot && p.weapons.get(w)!.unlocked);
-        if (id && id !== 'pistol') {
+        if (id) {
           const w = p.weapons.get(id)!;
-          this.dropWeapon(id, pos, w.ammoInMag, w.reserve);
+          this.dropWeapon(id, pos, w.ammoInMag, w.reserve, p.currentWeaponId === id ? corpo.arma : null);
           break;
         }
       }
+      this.host.jogadorCaiu(golpe, killer && killer !== this.you ? this.agentOf(killer) : null);
       this.deadTimer = 0;
       this.host.ui.closeBuy();
       this.host.setPointerFree(false);
+      const tirei = Math.round(killer?.dmgFrom.get(this.you.id) ?? 0);
+      this.host.ui.showDeath({
+        quem: killer === this.you ? '' : killer?.name ?? '',
+        time: killer && killer !== this.you ? killer.team : null,
+        arma: weapon,
+        detalhe: `${WEAPON_DEFS[weapon].name}${head ? ', tiro na cabeca' : ''}. `
+          + (tirei > 0 ? `Voce tinha tirado ${tirei} de vida.` : 'Voce nao acertou nenhum tiro.'),
+      });
     }
     if (this.carrier === victim) this.dropBomb(pos);
     if (this.planter === victim) { this.planter = null; this.plantProgress = 0; }
     if (this.defuser === victim) { this.defuser = null; this.defuseProgress = 0; }
 
-    this.host.ui.killfeed(
-      killer?.name ?? 'Explosao', killer?.team ?? null, victim.name, victim.team, weapon, head,
-      killer === this.you || victim === this.you, this.you.team,
-    );
+    this.host.hud.feed({
+      quem: killer?.name ?? 'Explosao', time: killer?.team ?? null, vitima: victim.name, timeVitima: victim.team,
+      arma: weapon, cabeca: head, eu: killer === this.you || victim === this.you,
+    });
+    const rodada = this.historico.length;
     this.checkRoundEnd();
+    // O abate que fechou a rodada, se foi seu ou aconteceu na sua frente.
+    if (this.historico.length > rodada && (killer === this.you || this.naTela(pos.setY(pos.y + 1)))) this.host.lenta('ultimo');
+  }
+
+  /** A camera enxerga este ponto? A sua, ou a do aliado que voce assiste. */
+  private naTela(p: THREE.Vector3): boolean {
+    const { camera } = this.host.player;
+    const { x, y, z } = _n.copy(p).project(camera);
+    return z < 1 && Math.abs(x) < 0.95 && Math.abs(y) < 0.95 && this.canSee(camera.position, p);
   }
 
   private checkRoundEnd(): void {
@@ -1063,19 +1197,55 @@ export class Competitive implements BotWorld {
   // armas no chao
   // ==================================================================
 
-  private dropWeapon(id: WeaponId, at: THREE.Vector3, mag: number, reserve: number): void {
+  /** Cai perto de `at`. Com `mao`, sai girando dela; sem, da altura da cintura. */
+  private dropWeapon(id: WeaponId, at: THREE.Vector3, mag: number, reserve: number, mao: THREE.Object3D | null = null): void {
     if (WEAPON_DEFS[id].kind !== 'gun') return;
     const d = this.dropped.find((x) => !x.active) ?? this.dropped[0]!;
     d.active = true;
     d.id = id;
     d.mag = mag;
     d.reserve = reserve;
-    const x = at.x + randRange(-0.4, 0.4), z = at.z + randRange(-0.4, 0.4);
-    d.pos.set(x, this.level.groundHeightAt(x, z, at.y + 1) + 0.04, z);
-    d.mesh.geometry = gunGeometry(id);
-    d.mesh.position.copy(d.pos);
-    d.mesh.rotation.set(0, Math.random() * Math.PI * 2, Math.PI / 2);
-    d.mesh.visible = true;
+    const { mesh } = d;
+    mesh.geometry = armaDeFora(id).geo;
+    mesh.material = armaDeFora(id).mat;
+    mesh.visible = true;
+    if (mao) {
+      mao.updateWorldMatrix(true, false);
+      mao.matrixWorld.decompose(mesh.position, mesh.quaternion, _escala);
+    } else {
+      mesh.position.set(at.x, at.y + 1.05, at.z);
+      mesh.rotation.set(0, Math.random() * Math.PI * 2, randRange(-0.6, 0.6));
+    }
+    this.lancar(d.solta, at);
+    d.pos.copy(mesh.position);
+  }
+
+  /** Meio segundo de voo, de onde a peca esta' ate' um ponto sorteado perto de `alvo`. */
+  private lancar(solta: Solta, alvo: THREE.Vector3, rola = 3): void {
+    const p = solta.malha.position;
+    _vel.set((alvo.x + randRange(-0.45, 0.45) - p.x) * 2, randRange(0.3, 1.3), (alvo.z + randRange(-0.45, 0.45) - p.z) * 2);
+    solta.soltar(_vel, _giro.set(randRange(-rola, rola), randRange(-4, 4), randRange(-rola, rola)));
+  }
+
+  /** O que esta' no ar cai, e onde a arma para e' onde se pega. */
+  private updateSoltas(dt: number): void {
+    const chao = this.level.paraCorpo, { audio } = this.host;
+    for (const d of this.dropped) {
+      if (!d.active || d.solta.parada) continue;
+      d.solta.update(dt, chao);
+      d.pos.copy(d.mesh.position);
+      if (d.solta.baque() > 1.4) audio.armaNoChao(d.pos);
+    }
+    const { solta } = this.carga;
+    if (this.bombState === 'dropped' && !solta.parada) {
+      solta.update(dt, chao);
+      if (solta.baque() > 1.4) audio.armaNoChao(this.bombPos);
+    }
+    for (const b of this.bots) {
+      if (b.alive) continue;
+      const q = b.caido(_a);
+      if (q > 3) audio.corpoNoChao(_a, clamp(q / 8, 0.35, 1));
+    }
   }
 
   private updatePickups(): void {
@@ -1089,7 +1259,7 @@ export class Competitive implements BotWorld {
           this.bombState = 'carried';
           this.carrier = f;
           if (f.bot) { f.bot.carrying = true; f.bot.stop(); this.reassignCarrier(f.bot); }
-          if (f === this.you) this.host.ui.radio('', 'Voce pegou a CARGA', f.team);
+          if (f === this.you) this.host.ui.radio('', 'Voce pegou a carga', f.team);
           break;
         }
       }
@@ -1150,7 +1320,7 @@ export class Competitive implements BotWorld {
           else if (f.money >= 700 && !b.weapons.get('deagle')!.unlocked) { gasta(700); b.give('deagle'); }
         }
         if (b.armor < 100 || !b.helmet) {
-          if (f.money >= ECONOMY.armorHelmet && gasta(itemPrice('vesthelm', b.armor, b.helmet))) { b.armor = 100; b.helmet = true; }
+          if (f.money >= ECONOMY.armorHelmet && gasta(precoNaLoja('vesthelm', b.armor, b.helmet))) { b.armor = 100; b.helmet = true; }
           else if (b.armor < 100 && gasta(ECONOMY.armor)) b.armor = 100;
         }
         if (team === 'def' && !b.kit && f.money >= ECONOMY.kit + 300 && Math.random() < 0.6 && gasta(ECONOMY.kit)) b.kit = true;
@@ -1168,7 +1338,7 @@ export class Competitive implements BotWorld {
   // cabeca dos times
   // ==================================================================
 
-  private cellPt(c: Cell): THREE.Vector3 { return this.map.at(c[0], c[1]); }
+  private cellPt(c: Cell): THREE.Vector3 { return this.terreno.ponto(c); }
 
   private planRound(): void {
     // ---- ataque ----
@@ -1176,8 +1346,9 @@ export class Competitive implements BotWorld {
     const atkBots = this.bots.filter((b) => b.team === 'atk' && b.alive);
     const r = Math.random();
     this.atkStyle = r < 0.22 ? 'rush' : r < 0.5 ? 'split' : 'default';
-    this.executeAt = this.atkStyle === 'rush' ? 0 : randRange(28, 50);
-    const [principal, secundaria] = ROTAS_DO_SITE[this.atkSite].sort(() => Math.random() - 0.5) as [string, string];
+    this.executeAt = this.atkStyle === 'rush' ? 0 : randRange(20, 40);
+    const duas = ROTAS_DO_SITE[this.atkSite], cara = Math.random() < 0.5 ? 0 : 1;
+    const principal = duas[cara], secundaria = duas[1 - cara]!;
     const outroSite: SiteName = this.atkSite === 'A' ? 'B' : 'A';
     // O lobo solitario nunca e' o portador: a carga tem que ir com o time.
     const semCarga = atkBots.filter((b) => !b.carrying);
@@ -1186,14 +1357,7 @@ export class Competitive implements BotWorld {
       if (b === lobo) return pick(ROTAS_DO_SITE[outroSite]);
       return this.atkStyle === 'split' && i % 2 === 1 ? secundaria : principal;
     });
-    // Cada um espera num lugar seu: com o mesmo ponto final pra todo mundo da
-    // rota, os cinco ficavam colados um no outro ate' 30 s, um bolo so'.
-    const espera = new Map<string, THREE.Vector3[]>();
-    for (const rota of new Set(rotas)) {
-      const R = ROTAS[rota]!;
-      const n = rotas.filter((x) => x === rota).length;
-      espera.set(rota, this.espalhar(this.cellPt(R.pts[R.pts.length - 1]!), n, this.cellPt(R.entry)));
-    }
+    const ocupados: THREE.Vector3[] = [];
     atkBots.forEach((b, i) => {
       const rota = rotas[i]!;
       // O lobo solitario: vai fazer barulho do outro lado.
@@ -1203,15 +1367,18 @@ export class Competitive implements BotWorld {
       if (this.atkStyle === 'rush') {
         pts.push(this.cellPt(R.entry), this.map.randomNear(this.map.sites[this.atkSite].center, 2));
         b.role = 'exec';
-      } else {
-        pts[pts.length - 1] = espera.get(rota)!.shift()!;
-      }
+      } else pts.push(this.lugarDeEspera(rota, ocupados));
       b.goTo(pts, false, this.cellPt(R.entry), this.time);
       b.plan = rota;
     });
+    const por = ROTAS[principal]!.nome;
+    this.radioTeam('atk', pick(atkBots)?.name ?? '', this.atkStyle === 'rush' ? `Correria no ${this.atkSite}, sem parar!`
+      : this.atkStyle === 'split' ? `${this.atkSite} pelos dois lados: ${por} e ${ROTAS[secundaria]!.nome}` : `${this.atkSite} pelo ${por}. Espera a chamada!`);
 
     // ---- defesa ----
     const defBots = this.bots.filter((b) => b.team === 'def' && b.alive);
+    this.palpites = Object.keys(ROTAS).filter(() => Math.random() < 0.35)
+      .map((rota) => ({ quando: randRange(12, 32), onde: pick(this.terreno.espera(rota).slice(0, 3)), chave: `palpite ${rota}` }));
     const esquemas: ('A' | 'B' | 'M')[][] = [
       ['A', 'B', 'M', 'A', 'B'], ['A', 'B', 'A', 'M', 'A'], ['B', 'A', 'B', 'M', 'B'], ['A', 'B', 'A', 'B', 'B'],
     ];
@@ -1228,6 +1395,18 @@ export class Competitive implements BotWorld {
       b.crouching = Math.random() < 0.3;
       b.goTo([this.cellPt(h.at)], false, this.cellPt(h.look), this.time);
     });
+    // O time diz onde vai estar: e' assim que da' pra saber qual lado ficou fraco.
+    const quem = (l: string): string => defBots.filter((b) => b.role === `hold${l}`).map((b) => b.name).join(' e ');
+    this.radioTeam('def', defBots[0]?.name ?? '', (['A', 'B', 'M'] as const)
+      .filter((l) => quem(l)).map((l) => `${quem(l)} no ${l === 'M' ? 'meio' : l}`).join(', '));
+  }
+
+  /** O melhor esconderijo da rota que ainda esta' livre. */
+  private lugarDeEspera(rota: string, ocupados: THREE.Vector3[]): THREE.Vector3 {
+    const lista = this.terreno.espera(rota);
+    const p = lista.find((q) => ocupados.every((o) => o.distanceTo(q) > 1.5)) ?? pick(lista);
+    ocupados.push(p);
+    return p;
   }
 
   /** O portador mudou (pegou do chao): ele vai pra area do plano. */
@@ -1239,41 +1418,9 @@ export class Competitive implements BotWorld {
       const R = ROTAS[ROTAS_DO_SITE[this.atkSite][0]!]!;
       b.role = 'stage';
       b.plan = ROTAS_DO_SITE[this.atkSite][0]!;
-      const pts = R.pts.map((c) => this.cellPt(c));
-      // Um lugar de espera que nao esteja ocupado por um aliado.
-      const livres = this.espalhar(pts[pts.length - 1]!, 5, this.cellPt(R.entry));
-      const livre = livres.find((p) => !this.bots.some((o) => o !== b && o.alive && o.team === 'atk' && o.position.distanceTo(p) < 1.5));
-      if (livre) pts[pts.length - 1] = livre;
-      b.goTo(pts, false, this.cellPt(R.entry), this.time);
+      const aliados = this.bots.filter((o) => o !== b && o.alive && o.team === 'atk').map((o) => o.position);
+      b.goTo([this.lugarDeEspera(b.plan, aliados)], false, this.cellPt(R.entry), this.time);
     }
-  }
-
-  /**
-   * `n` lugares distintos perto de `centro`, pra um grupo esperar sem virar um
-   * bolo. Celula vizinha a 2 m basta pra separar; o que conta e' nao passar
-   * adiante do ponto de espera (mais perto da `frente`, a entrada da area, e'
-   * mais exposto) nem cair do outro lado de um muro.
-   */
-  private espalhar(centro: THREE.Vector3, n: number, frente: THREE.Vector3): THREE.Vector3[] {
-    const nav = this.map.nav;
-    const { c: c0, r: r0 } = nav.cellOf(centro.x, centro.z);
-    const dFrente = Math.hypot(centro.x - frente.x, centro.z - frente.z);
-    const de = _a.set(centro.x, 1.6, centro.z);
-    const ate = _b;
-    const cand: { p: THREE.Vector3; nota: number }[] = [];
-    for (let r = r0 - 2; r <= r0 + 2; r++) {
-      for (let c = c0 - 2; c <= c0 + 2; c++) {
-        if (!nav.walkable(c, r)) continue;
-        const p = nav.center(c, r);
-        if (!this.level.hasLineOfSight(de, ate.set(p.x, 1.6, p.z))) continue;
-        const adiante = dFrente - Math.hypot(p.x - frente.x, p.z - frente.z);
-        cand.push({ p, nota: Math.hypot(p.x - centro.x, p.z - centro.z) + Math.max(0, adiante) * 1.5 });
-      }
-    }
-    cand.sort((a, b) => a.nota - b.nota);
-    const out = cand.slice(0, n).map((k) => k.p);
-    while (out.length < n) out.push(centro.clone());
-    return out;
   }
 
   private teamBrain(): void {
@@ -1310,37 +1457,29 @@ export class Competitive implements BotWorld {
       }
     }
 
-    // Hora de entrar: no tempo marcado, ou cedo se o relogio apertar.
-    const deveExecutar = !this.executed && (this.liveElapsed >= this.executeAt || restante < 38);
-    if (deveExecutar) {
+    // Hora de entrar: no tempo marcado, cedo se o relogio apertar, ou assim que sobrar gente.
+    const vivos = (t: Team): number => this.fighters.filter((f) => f.team === t && this.alive(f)).length;
+    if (!this.executed && (this.liveElapsed >= this.executeAt || restante < 38
+      || (this.liveElapsed > 8 && vivos('atk') >= vivos('def') + 2))) {
       this.executed = true;
+      this.executouEm = this.liveElapsed;
+      this.distribuirLances(atkBots);
       this.radioTeam('atk', pick(atkBots)?.name ?? '', `Vamos pro ${this.atkSite}!`);
-      const util = UTIL_ATAQUE[this.atkSite];
-      let fumacas = 0;
-      for (const b of atkBots) {
-        const rota = ROTAS[b.plan] ?? ROTAS[ROTAS_DO_SITE[this.atkSite][0]!]!;
-        const entrada = rota.site === this.atkSite ? this.cellPt(rota.entry) : this.cellPt(ROTAS[ROTAS_DO_SITE[this.atkSite][0]!]!.entry);
-        const destino = this.map.randomNear(site.center, 3);
-        // Dentro da area, de olho em quem vem retomar — e nao no centro dela,
-        // que no B e' um contentor a um metro do nariz.
-        b.goTo([entrada, destino], false, this.cellPt(RETOMADA[this.atkSite]), this.time);
-        b.role = 'exec';
-        // Granadas da entrada.
-        if (fumacas < util.smoke.length && b.grenades('smoke') > 0) {
-          if (b.throwGrenade('smoke', this.cellPt(util.smoke[fumacas]!))) fumacas++;
-        } else if (b.grenades('flash') > 0 && Math.random() < 0.7) {
-          b.throwGrenade('flash', this.cellPt(util.flash).setY(2));
-        } else if (b.grenades('he') > 0 && Math.random() < 0.5) {
-          b.throwGrenade('he', this.cellPt(util.he));
-        }
-      }
+    }
+    if (this.executed) this.jogarLances();
+    // Quem corre junto com a granada chega antes dela: o time sai quando a fumaca esta' no ar.
+    if (this.executed && !this.entrou && (this.atkStyle === 'rush' || this.liveElapsed - this.executouEm > 5
+      || ![...this.lances].some(([b, fila]) => b.throwing || fila.some((l) => l.tipo === 'smoke' && !l.depois)))) {
+      this.entrou = true;
+      this.entrouEm = this.liveElapsed;
+      for (const b of atkBots) if (b.role === 'stage') this.entrar(b);
     }
 
     for (const b of atkBots) {
       // Portador: entra quando o time entra, e arma assim que chegar.
       if (this.carrier?.bot === b && this.bombState === 'carried' && b.task === 'none') {
         const naArea = this.map.siteAt(b.position.x, b.position.z);
-        if (!this.executed) {
+        if (!this.entrou) {
           // segue o grupo
         } else if (naArea) {
           const local = this.map.sites[naArea];
@@ -1356,7 +1495,11 @@ export class Competitive implements BotWorld {
           b.goTo([this.map.randomNear(site.center, 2)], false, null, this.time);
         }
       }
-      // Lobo: fica no lugar ate' um tempo depois da execucao e volta pro time.
+      // Lobo: barulho do outro lado um pouco antes da entrada de verdade, e depois volta pro time.
+      if (b.role === 'lurk' && !this.executed && this.liveElapsed > this.executeAt - 4) {
+        const { entry } = ROTAS[b.plan]!;
+        if (!this.jogar(b, 'he', this.cellPt(entry), 'isca')) this.jogar(b, 'flash', this.terreno.noAlto(entry), 'isca');
+      }
       if (b.role === 'lurk' && this.executed && this.liveElapsed > this.executeAt + 10) {
         b.role = 'exec';
         b.goTo([this.map.randomNear(site.center, 3)], false, this.cellPt(RETOMADA[this.atkSite]), this.time);
@@ -1368,6 +1511,81 @@ export class Competitive implements BotWorld {
       // Granada de oportunidade: inimigo lembrado e escondido, perto.
       this.maybeNadeLastKnown(b);
     }
+  }
+
+  /** A chamada: cada granada da rota vai pra quem tem uma e esta' mais perto do ponto de onde ela sai. */
+  private distribuirLances(atkBots: Bot[]): void {
+    this.lances.clear();
+    for (const rota of new Set(atkBots.map((b) => b.plan))) {
+      const R = ROTAS[rota];
+      if (!R || R.site !== this.atkSite) continue;
+      for (const l of R.lances) {
+        const de = this.cellPt(l.de);
+        let dono: Bot | null = null, menor = Infinity;
+        for (const b of atkBots) {
+          // A carga entra com o time.
+          if (b.plan !== rota || b.carrying || (b.role !== 'stage' && b.role !== 'exec' && b.role !== 'lance')) continue;
+          const fila = this.lances.get(b) ?? [];
+          if (b.grenades(l.tipo) <= fila.filter((f) => f.tipo === l.tipo).length) continue;
+          // Quem ja' tem uma so' pega outra se for do mesmo lugar, ou se nao houver mais ninguem.
+          const d = b.position.distanceTo(de) + (fila.some((f) => f.de.join() !== l.de.join()) ? 30 : 0);
+          if (d < menor) { menor = d; dono = b; }
+        }
+        if (!dono) continue;
+        this.lances.set(dono, [...this.lances.get(dono) ?? [], l]);
+        if (dono.role === 'lance') continue;
+        dono.role = 'lance';
+        dono.goTo([...(this.atkStyle === 'rush' ? R.pts.map((c) => this.cellPt(c)) : []), de], false, this.cellPt(l.em), this.time);
+      }
+    }
+  }
+
+  private jogarLances(): void {
+    const faz = this.liveElapsed - this.executouEm, pressa = this.atkStyle === 'rush';
+    for (const [b, fila] of this.lances) {
+      const l = fila[0];
+      if (!b.alive || b.role !== 'lance' || !l || faz > (pressa ? 20 : 12)) {
+        if (b.throwing) continue;
+        this.lances.delete(b);
+        if (b.role === 'lance') this.entrar(b);
+        continue;
+      }
+      if (b.throwing || b.targetVisible || !b.idle) continue;
+      const de = this.cellPt(l.de);
+      if (Math.hypot(b.position.x - de.x, b.position.z - de.z) > 1.2) {
+        b.goTo([de], false, this.cellPt(l.em), this.time);
+        continue;
+      }
+      // O clarao estoura com o time chegando na porta; antes disso so' avisa que ele vem.
+      if (l.tipo === 'flash' && !pressa && !(this.entrou && this.liveElapsed - this.entrouEm > 1.2)) continue;
+      b.throwGrenade(l.tipo, this.terreno.alvo(l), 'lance');
+      fila.shift();
+    }
+  }
+
+  private entrar(b: Bot): void {
+    const sua = ROTAS[b.plan], rota = sua?.site === this.atkSite ? sua : ROTAS[ROTAS_DO_SITE[this.atkSite][0]]!;
+    // Dentro da area, de olho em quem vem retomar — e nao no centro dela, que no B e' um
+    // contentor a um metro do nariz.
+    b.goTo([this.cellPt(rota.entry), this.map.randomNear(this.map.sites[this.atkSite].center, 3)], false, this.cellPt(RETOMADA[this.atkSite]), this.time);
+    b.role = 'exec';
+  }
+
+  /** Granada com nome: cada jogada sai uma vez por rodada, seja de quem for. */
+  private jogar(b: Bot, kind: GrenadeKind, alvo: THREE.Vector3, chave: string): boolean {
+    if (b.throwing || b.targetVisible || b.grenades(kind) <= 0) return false;
+    if (this.utilUsed.has(chave) || this.utilUsed.has(`${chave}/${b.id}`)) return false;
+    const d = Math.hypot(b.position.x - alvo.x, b.position.z - alvo.z);
+    if (d < (kind === 'he' ? 7 : 5) || d > 27 || !b.throwGrenade(kind, alvo, chave)) return false;
+    this.utilUsed.add(chave);
+    return true;
+  }
+
+  botDesistiu(bot: Bot, jogada: string, semAngulo: boolean): void {
+    if (!jogada) return;
+    this.utilUsed.delete(jogada);
+    if (semAngulo) this.utilUsed.add(`${jogada}/${bot.id}`);
+    if (this.heNaCarga.quem === bot.id) this.heNaCarga.quem = -1;
   }
 
   private defenseBrain(): void {
@@ -1389,22 +1607,23 @@ export class Competitive implements BotWorld {
       }
       if (vao.length) this.radioTeam('def', vao[0]!.name, `Indo ajudar no ${site}`);
     }
+    for (const p of this.palpites) {
+      const faz = this.liveElapsed - p.quando;
+      if (faz > 0 && faz < 4) defBots.some((b) => b.idle && this.jogar(b, 'he', p.onde, p.chave));
+    }
+    // Gente chegando: estilhaco e clarao em quem vem, fumaca na passagem.
+    for (const [reg, { onde, quando }] of this.ouvido) {
+      const u = UTIL_DEFESA[reg];
+      // No comeco da regiao ele ainda nao esta' chegando: a granada estouraria no vazio.
+      if (!u || this.time - quando > 1 || onde.distanceTo(this.cellPt(u.pega)) > 15) continue;
+      for (const b of defBots) {
+        if (this.jogar(b, 'he', this.cellPt(u.pega), `he ${reg}`)) continue;
+        if (this.jogar(b, 'flash', this.terreno.noAlto(u.pega), `flash ${reg}`)) continue;
+        this.jogar(b, 'smoke', this.cellPt(u.fecha), `smoke ${reg}`);
+      }
+    }
     for (const b of defBots) {
       this.maybeNadeLastKnown(b);
-      // Ouviu gente chegando: granada na entrada.
-      if (!b.targetVisible && b.lastKnown && this.time - b.lastKnownTime < 3) {
-        const reg = this.map.regionAt(b.lastKnown.x, b.lastKnown.z);
-        const alvo = UTIL_DEFESA[reg];
-        const chave = `def${reg}`;
-        if (alvo && !this.utilUsed.has(chave)) {
-          const p = this.cellPt(alvo);
-          if (b.position.distanceTo(p) < 26) {
-            const tipo: WeaponId | null = b.grenades('smoke') > 0 && !this.host.grenades.smokeNear(p, 4) ? 'smoke'
-              : b.grenades('he') > 0 ? 'he' : b.grenades('flash') > 0 ? 'flash' : null;
-            if (tipo && b.throwGrenade(tipo, tipo === 'flash' ? p.setY(1.5) : p)) this.utilUsed.add(chave);
-          }
-        }
-      }
       // Sem nada a fazer depois de muito tempo, quem esta' no meio vai pra
       // area menos defendida.
       if (b.role === 'holdM' && this.liveElapsed > 60 && b.idle && Math.random() < 0.02) {
@@ -1544,6 +1763,9 @@ export class Competitive implements BotWorld {
     for (const b of this.bots) {
       if (b.team !== 'atk' || !b.alive) continue;
       const d = b.position.distanceTo(this.bombPos);
+      // Granada em cima de quem desarma; e quem jogou espera ela estourar antes de correr pra la'.
+      if (desarmando && d < BOTS.hearBomb && this.jogar(b, 'he', this.bombPos, 'heNaCarga')) this.heNaCarga = { quem: b.id, quando: this.time };
+      if (this.heNaCarga.quem === b.id && this.time - this.heNaCarga.quando < BOTS.windup + GRENADES.heFuse + 0.1) continue;
       if (desarmando && d < BOTS.hearBomb && !b.targetVisible && b.role !== 'impedir') {
         b.role = 'impedir';
         b.goTo([this.bombPos.clone()], false, this.bombPos, this.time, true);
@@ -1568,6 +1790,12 @@ export class Competitive implements BotWorld {
     }
     const alguemVendo = def.some((b) => b.targetVisible);
     for (const b of def) {
+      // Retomada: clarao na area antes de entrar, e fumaca na carga pra desarmar dentro dela.
+      if (atkVivos.length > 0 && this.bombTimer > COMP.defuseTimeKit + 4) {
+        const d = b.position.distanceTo(this.bombPos);
+        if (d < 20 && this.jogar(b, 'flash', _b.copy(this.bombPos).setY(2), 'claraoNaRetomada')) continue;
+        if (d < 16 && this.jogar(b, 'smoke', this.bombPos, 'fumacaNaCarga')) continue;
+      }
       if (b === candidato && (!alguemVendo || tempoCurto || atkVivos.length === 0)) {
         if (b.position.distanceTo(this.bombPos) <= COMP.defuseRange) {
           if (b.task !== 'defuse') { b.task = 'defuse'; b.stop(); this.radioTeam('def', b.name, 'Desarmando!'); }
@@ -1660,38 +1888,45 @@ export class Competitive implements BotWorld {
   }
 
   canSee(from: THREE.Vector3, to: THREE.Vector3): boolean {
-    return this.level.hasLineOfSight(from, to) && !this.host.grenades.blocksSight(from, to);
+    return this.level.hasLineOfSight(from, to)
+      && (from.distanceToSquared(to) < GRENADES.smokeTouch ** 2 || !this.host.grenades.blocksSight(from, to));
   }
 
   findPath(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3[] {
     return this.map.nav.findPath(from, to);
   }
 
+  /** De onde sai o tracer: vale pros `botShoot` que vem logo depois do `botFired`. */
+  private bocaDoTiro = new THREE.Vector3();
+
   botFired(bot: Bot, weapon: Weapon): void {
-    const at = bot.muzzle(_a);
-    if (weapon.isMelee) { this.host.audio.knifeSwing(false); return; }
-    this.host.audio.shot(SHOT_SOUND[weapon.def.id] ?? 'pistol', at, weapon.def.id);
-    this.host.effects.muzzleBlast(at, _d.set(-Math.sin(bot.yaw), 0, -Math.cos(bot.yaw)), 0.55 * weapon.def.muzzleScale);
+    // Pelos olhos dele, a arma que aparece e' a da tela: o clarao e a capsula saem dela.
+    const naTela = bot === this.spectating;
+    const at = this.bocaDoTiro;
+    if (naTela) at.copy(this.host.tiroNaTela(weapon)); else bot.muzzle(at);
+    if (weapon.isMelee) { this.host.audio.knifeSwing(false, at); return; }
+    this.host.audio.shot(weapon.def.id, naTela ? undefined : at);
+    if (!naTela) this.host.effects.muzzleBlast(at, _d.set(-Math.sin(bot.yaw), 0, -Math.cos(bot.yaw)), 0.55 * weapon.def.muzzleScale, true);
+    if (!naTela && weapon.def.id !== 'shotgun' && weapon.def.id !== 'sniper') {
+      _d.set(Math.cos(bot.yaw), 0.9, -Math.sin(bot.yaw)).multiplyScalar(randRange(1.5, 2.4));
+      this.host.effects.ejectShell(weapon.def.id, _b.copy(at).lerp(bot.eye(_n), 0.4), _d, false);
+    }
     this.noise(at, bot.team, BOTS.hearShot);
   }
 
   botShoot(bot: Bot, origin: THREE.Vector3, dir: THREE.Vector3, weapon: Weapon): void {
     const def = weapon.def;
     const max = Math.min(def.range, 160);
-    let closest = max;
-    let normal: THREE.Vector3 | null = null;
-    for (const box of this.level.colliders) {
-      const t = rayAABB(origin, dir, box, closest, _n);
-      if (t >= 0 && t < closest) { closest = t; normal = _n.clone(); }
-    }
+    let closest = this.level.tocar(origin, dir, max, _n);
+    const parede = this.level.tocada;
     let hit: Agent | null = null;
     let head = false;
     for (const a of this.enemiesOf(bot.team)) {
       if (!a.alive) continue;
       const th = rayAABB(origin, dir, a.head, closest);
-      if (th >= 0 && th < closest) { closest = th; hit = a; head = true; normal = null; }
+      if (th >= 0 && th < closest) { closest = th; hit = a; head = true; }
       const tb = rayAABB(origin, dir, a.body, closest);
-      if (tb >= 0 && tb < closest) { closest = tb; hit = a; head = false; normal = null; }
+      if (tb >= 0 && tb < closest) { closest = tb; hit = a; head = false; }
     }
     const ponto = _b.copy(origin).addScaledVector(dir, closest);
     if (hit) {
@@ -1700,14 +1935,23 @@ export class Competitive implements BotWorld {
       const group = head ? 'head' : groupFromY(ponto.y, hit);
       this.host.effects.blood(ponto, dir, group === 'head');
       if (victim === this.you) this.host.audio.hitFlesh(group === 'head');
-      this.applyWeapon(attacker, victim, def, group, closest, 1, bot.eye(_d));
+      this.applyWeapon(attacker, victim, def, group, closest, 1, bot.eye(_d), ponto);
       if (weapon.isMelee) this.host.audio.knifeHit(true, ponto);
     } else if (closest < max) {
-      if (!weapon.isMelee) this.host.effects.impact(ponto, normal ?? dir.clone().negate(), dir, true);
+      if (!weapon.isMelee) this.host.effects.impact(ponto, _n, dir, parede);
       else this.host.audio.knifeHit(false, ponto);
     }
-    if (!weapon.isMelee && Math.random() < 0.7) this.host.effects.tracer(bot.muzzle(_a), ponto.clone());
+    if (weapon.isMelee) return;
+    if (Math.random() < 0.7) this.host.effects.tracer(this.bocaDoTiro, ponto);
+    // Passou rente a` sua cabeca e nao pegou: da' pra ouvir, e saber de que lado veio.
+    if (!hit && this.playerAgent.alive && bot.team !== this.you.team) {
+      const olho = this.host.player.eyePosition;
+      const t = _a.subVectors(olho, origin).dot(dir);
+      if (t > 3 && t < closest + 1 && _a.copy(origin).addScaledVector(dir, t).distanceToSquared(olho) < 1.5) this.host.audio.zunido(_a);
+    }
   }
+
+  botArremessa(bot: Bot): void { if (bot === this.spectating) this.host.lanceNaTela(); }
 
   botThrow(bot: Bot, kind: WeaponId, origin: THREE.Vector3, velocity: THREE.Vector3): void {
     this.host.grenades.throw(kind, origin, velocity, { id: bot.id, team: bot.team });
@@ -1718,15 +1962,20 @@ export class Competitive implements BotWorld {
   }
 
   botStep(bot: Bot): void {
-    this.host.audio.enemyStep(bot.position);
+    this.host.audio.enemyStep(bot.position, this.level.pisoEm(bot.position), bot.team === this.you.team);
     this.noise(bot.position, bot.team, BOTS.hearStep);
+  }
+
+  botReload(bot: Bot): void {
+    if (bot !== this.spectating) this.host.audio.recargaDe(bot.eye(_a), bot.weapon.reloadTime);
   }
 
   botSpotted(bot: Bot, enemy: Agent): void {
     const reg = this.map.regionAt(enemy.position.x, enemy.position.z);
     const site = REGIAO_SITE[reg];
     if (bot.team === 'def' && site) this.contactCount[site]++;
-    if (reg) this.radio(bot, `Inimigo no ${reg}`, `ini${reg}`);
+    if (bot.team === 'def') this.anotar(enemy.position);
+    if (reg) this.radio(bot, `Inimigo no ${frase(reg)}`, `ini${reg}`);
     // O time inteiro fica sabendo, de leve: quem nao esta' ocupado olha pra la'.
     for (const a of this.alliesOf(bot.team)) {
       if (a instanceof Bot && a !== bot && a.alive && !a.targetVisible
@@ -1738,8 +1987,16 @@ export class Competitive implements BotWorld {
   noise(pos: THREE.Vector3, team: Team, range: number): void {
     for (const b of this.bots) {
       if (!b.alive || b.team === team) continue;
-      if (b.position.distanceTo(pos) < range) b.hear(pos, this.time);
+      if (b.position.distanceTo(pos) >= range) continue;
+      b.hear(pos, this.time);
+      // Passo diz POR ONDE vem gente; tiro longe, nao.
+      if (team === 'atk' && range === BOTS.hearStep) this.anotar(pos);
     }
+  }
+
+  private anotar(pos: THREE.Vector3): void {
+    const reg = this.map.regionAt(pos.x, pos.z), o = this.ouvido.get(reg);
+    if (o) { o.onde.copy(pos); o.quando = this.time; } else this.ouvido.set(reg, { onde: pos.clone(), quando: this.time });
   }
 
   /** Passo de corrida do jogador: chamado pelo Game. */
@@ -1761,11 +2018,13 @@ export class Competitive implements BotWorld {
       if (this.time - ultimo < 6) return;
       this.radioTimer.set(chave, this.time);
     }
+    this.host.audio.radio();
     this.host.ui.radio(bot.name, text, bot.team);
   }
 
   private radioTeam(team: Team, name: string, text: string): void {
     if (team !== this.you.team) return;
+    this.host.audio.radio();
     this.host.ui.radio(name, text, team);
   }
 
@@ -1776,6 +2035,7 @@ export class Competitive implements BotWorld {
   onGrenadeExplode(pos: THREE.Vector3, owner: GrenadeOwner): void {
     if (!this.active) return;
     const atacante = this.fighters.find((f) => f.id === owner.id) ?? null;
+    this.empurrarCaidos(pos, TOMBO.forca.he, GRENADES.heRadius * 0.7);
     for (const f of this.fighters) {
       if (!this.alive(f)) continue;
       if (atacante && f.team === atacante.team && f !== atacante) continue;
@@ -1789,7 +2049,7 @@ export class Competitive implements BotWorld {
       const dmg = tacticalDamage(WEAPON_DEFS.he, 'chest', falloff, armor, false);
       // Granada propria machuca menos: e' aviso, nao suicidio.
       const self = atacante === f ? 0.5 : 1;
-      const r = this.applyRaw(atacante, f, Math.round(dmg.health * self), dmg.armorLost, 'he', false, pos);
+      const r = this.applyRaw(atacante, f, Math.round(dmg.health * self), dmg.armorLost, 'he', false, pos, golpeDeExplosao(pos, TOMBO.forca.he));
       if (atacante === this.you && f !== this.you && r.damage > 0) {
         this.host.showDamage(_d.clone(), r.damage, false, r.killed);
       }
@@ -1798,7 +2058,7 @@ export class Competitive implements BotWorld {
   }
 
   /** Cegueira proporcional a quanto se olhava pra flash, e a` distancia. */
-  onGrenadeFlash(pos: THREE.Vector3): void {
+  onGrenadeFlash(pos: THREE.Vector3, owner: GrenadeOwner): void {
     for (const f of this.fighters) {
       if (!this.alive(f)) continue;
       const ag = this.agentOf(f);
@@ -1816,7 +2076,11 @@ export class Competitive implements BotWorld {
       const olhando = fwd.dot(_d);
       const angulo = olhando > 0.5 ? 1 : olhando > -0.2 ? 0.35 + 0.65 * (olhando + 0.2) / 0.7 : 0.12;
       const perto = Math.pow(1 - d / GRENADES.flashRange, 0.6);
-      const segundos = GRENADES.flashMax * angulo * perto;
+      const avisado = owner.team !== f.team || (owner.id === f.id && !f.bot)
+        // O do inimigo tambem se ouve quicar: quem e' bom vira o rosto.
+        ? f.bot && Math.random() < this.skill.desvia ? BOTS.flashDesviado : 1
+        : f.bot ? GRENADES.flashAviso : GRENADES.flashAvisoJogador;
+      const segundos = GRENADES.flashMax * angulo * perto * avisado;
       if (segundos < 0.15) continue;
       if (f.bot) f.bot.flash(segundos);
       else {
@@ -1833,31 +2097,22 @@ export class Competitive implements BotWorld {
   private updateSpectate(dt: number, click: boolean): void {
     const p = this.host.player;
     if (p.alive || this.phase === 'freeze') {
-      if (this.spectating) { this.spectating = null; this.host.ui.setSpectate(null); }
+      if (this.spectating) { this.spectating = null; this.host.ui.setSpectate(null, this.you.team); }
       return;
     }
     this.deadTimer += dt;
-    if (this.deadTimer < 1.6) return;
+    if (this.deadTimer < (click ? MORTE.pula : MORTE.assiste) && !this.spectating) return;
     const vivos = this.bots.filter((b) => b.alive && b.team === this.you.team);
     if (vivos.length === 0) {
-      if (this.spectating) { this.spectating = null; this.host.ui.setSpectate(null); }
+      if (this.spectating) { this.spectating = null; this.host.ui.setSpectate(null, this.you.team); }
       return;
     }
     if (!this.spectating || !this.spectating.alive || click) {
       const i = this.spectating ? vivos.indexOf(this.spectating) : -1;
       this.spectating = vivos[(i + 1) % vivos.length]!;
-      this.host.ui.setSpectate(this.spectating.name);
+      this.host.ui.setSpectate(this.spectating.name, this.you.team);
+      this.host.ui.hideDeath();
     }
-  }
-
-  /** Depois do `updateCamera` do jogador: poe a camera no olho de quem assiste. */
-  applySpectateCamera(camera: THREE.PerspectiveCamera): void {
-    const b = this.spectating;
-    if (!b) return;
-    b.eye(_a);
-    camera.position.copy(_a);
-    camera.rotation.order = 'YXZ';
-    camera.rotation.set(b.pitch, b.yaw, 0);
   }
 
   // ==================================================================
@@ -1867,34 +2122,56 @@ export class Competitive implements BotWorld {
   private updateHud(): void {
     const ui = this.host.ui;
     const p = this.host.player;
-    let timer: string;
-    if (this.phase === 'planted') timer = '';
-    else {
-      const t = Math.max(0, Math.ceil(this.phase === 'end' ? 0 : this.phaseTime));
-      timer = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    const visto = this.spectating?.position ?? p.position;
+    if (this.phase !== 'planted') {
+      const t = Math.max(0, Math.ceil(this.phaseTime));
+      this.relogio = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     }
-    const vivosDe = (t: Team): boolean[] => this.fighters.filter((f) => f.team === t).map((f) => this.alive(f));
-    ui.setTopBar(this.us, this.them, this.you.team, timer, this.phase === 'planted', this.phase === 'freeze',
-      vivosDe(this.you.team), vivosDe(otherTeam(this.you.team)));
+    // A vida dos aliados desce no retrato deles; a dos inimigos e' so' vivo ou
+    // fora, porque quanto falta pra derrubar cada um e' informacao que ninguem tem.
+    const vivos = (t: Team): Vivo[] => this.fighters.filter((f) => f.team === t).map((f) => ({
+      vida: !this.alive(f) ? 0 : t !== this.you.team ? 1
+        : f.bot ? Math.max(0.05, f.bot.health / 100) : Math.max(0.05, p.health / p.maxHealth),
+      eu: f === this.you,
+    }));
+    ui.setTopBar(this.us, this.them, this.you.team, this.relogio, this.phase === 'planted',
+      this.phase === 'freeze' ? 'Compra' : this.phase === 'end' ? 'Intervalo' : '',
+      vivos(this.you.team), vivos(otherTeam(this.you.team)));
     ui.setMoney(this.you.money);
-    ui.setEquipment(p.armor, p.helmet, this.playerKit, this.carrier === this.you && this.bombState === 'carried');
-    ui.setRegion(this.map.regionAt(p.position.x, p.position.z));
-    if (this.phase === 'freeze' || (this.buyTimeLeft > 0 && this.canBuyNow(this.you))) {
-      ui.setBuyHint(this.canBuyNow(this.you) ? `B · LOJA (${Math.ceil(this.buyTimeLeft)}s)` : '');
-    } else ui.setBuyHint('');
+    this.host.hud.setRegiao(this.map.regionAt(visto.x, visto.z));
+    ui.setBuyHint(this.buyTimeLeft > 0 && !ui.buyOpen && this.canBuyNow(this.you) ? Math.ceil(this.buyTimeLeft) : null);
     // Progresso de quem esta' armando/desarmando, visivel pro jogador so' se
     // for ele (ou o bot que ele assiste).
     const meu = this.planter === this.you || this.defuser === this.you;
     const assistido = this.spectating && (this.planter?.bot === this.spectating || this.defuser?.bot === this.spectating);
     if (!meu && assistido) {
-      if (this.planter) ui.setProgress('ARMANDO A CARGA', this.plantProgress / COMP.plantTime);
+      if (this.planter) ui.setProgress('Armando a carga', this.plantProgress / COMP.plantTime, COMP.plantTime);
       else if (this.defuser) {
-        ui.setProgress('DESARMANDO', this.defuseProgress / (this.defuser.bot?.kit ? COMP.defuseTimeKit : COMP.defuseTime));
+        const tempo = this.defuser.bot?.kit ? COMP.defuseTimeKit : COMP.defuseTime;
+        ui.setProgress('Desarmando a carga', this.defuseProgress / tempo, tempo);
       }
-    } else if (!meu) ui.setProgress(null, 0);
+    } else if (!meu) ui.setProgress(null, 0, 1);
   }
 
-  scoreRows(): ScoreRow[] {
+  /** Colete, capacete, kit e carga de quem esta' na tela: voce, ou quem voce assiste. */
+  get equipamento(): { helmet: boolean; kit: boolean; carga: boolean } {
+    const f = this.spectating ? this.fighterOf(this.spectating) : this.you;
+    return {
+      helmet: this.spectating ? this.spectating.helmet : this.host.player.helmet,
+      kit: this.spectating ? this.spectating.kit : this.playerKit,
+      carga: this.bombState === 'carried' && this.carrier === f,
+    };
+  }
+
+  /** O placar inteiro, pro Tab e pra tela de fim. */
+  placar(): DadosDoPlacar {
+    return {
+      rows: this.scoreRows(), us: this.us, them: this.them,
+      playerTeam: this.you.team, historico: this.historico,
+    };
+  }
+
+  private scoreRows(): ScoreRow[] {
     return this.fighters.map((f) => {
       const ag = this.agentOf(f);
       let arma: WeaponId | null = null;
@@ -1904,34 +2181,33 @@ export class Competitive implements BotWorld {
         arma = WEAPON_ORDER.find((id) => WEAPON_DEFS[id].compSlot === 1 && p.weapons.get(id)!.unlocked)
           ?? WEAPON_ORDER.find((id) => WEAPON_DEFS[id].compSlot === 2 && p.weapons.get(id)!.unlocked) ?? null;
       }
+      const nosso = f.team === this.you.team;
       return {
         name: f.name, team: f.team, isPlayer: f === this.you, alive: ag.alive,
         kills: f.kills, deaths: f.deaths, assists: f.assists,
-        money: f.team === this.you.team ? f.money : null,
+        damage: f.dano / Math.max(this.round, 1), mvps: f.mvps,
+        money: nosso ? f.money : null,
         // A arma do adversario nao aparece: seria informacao de graca.
-        weapon: ag.alive && f.team === this.you.team ? arma : null,
-        carrying: this.carrier === f && this.bombState === 'carried' && f.team === this.you.team,
+        weapon: ag.alive && nosso ? arma : null,
+        carrying: this.carrier === f && this.bombState === 'carried' && nosso,
       };
     });
   }
 
   /** Pontos pro radar: aliados sempre; inimigos so' quando algum aliado ve'. */
-  radarDots(): { x: number; z: number; color: string; big?: boolean }[] {
-    const out: { x: number; z: number; color: string; big?: boolean }[] = [];
+  radarDots(): RadarDot[] {
+    const out: RadarDot[] = [];
     const meu = this.you.team;
-    for (const b of this.bots) {
-      if (!b.alive) continue;
-      if (b.team === meu) out.push({ x: b.position.x, z: b.position.z, color: '#7fd0ff' });
-    }
+    const corAliado = meu === 'atk' ? '#f2903f' : '#61b3f4';
     const vistos = new Set<Agent>();
     for (const b of this.bots) {
-      if (b.alive && b.team === meu && b.targetVisible && b.target) vistos.add(b.target);
+      if (!b.alive || b.team !== meu) continue;
+      if (b !== this.spectating) out.push({ x: b.position.x, z: b.position.z, cor: corAliado, tipo: 'aliado', yaw: b.yaw });
+      if (b.targetVisible && b.target) vistos.add(b.target);
     }
-    for (const a of vistos) if (a.alive) out.push({ x: a.position.x, z: a.position.z, color: '#ff5040' });
-    if (this.bombState === 'dropped' || this.bombState === 'planted') {
-      if (meu === 'atk' || this.bombState === 'planted') {
-        out.push({ x: this.bombPos.x, z: this.bombPos.z, color: this.bombState === 'planted' ? '#ff3020' : '#ffb020', big: true });
-      }
+    for (const a of vistos) if (a.alive) out.push({ x: a.position.x, z: a.position.z, cor: '#ff4a2e', tipo: 'inimigo' });
+    if (this.bombState === 'planted' || (this.bombState === 'dropped' && meu === 'atk')) {
+      out.push({ x: this.bombPos.x, z: this.bombPos.z, cor: this.bombState === 'planted' ? '#ea4b2c' : '#f7bd17', tipo: 'carga' });
     }
     return out;
   }
@@ -1945,29 +2221,27 @@ export class Competitive implements BotWorld {
       b.spawn(at.clone().add(new THREE.Vector3((i - 4) * 0.9, 0, -6)), 0);
       b.showBothBodies(true);
     });
-    this.bombMesh.visible = true;
-    this.bombMesh.position.copy(at).add(new THREE.Vector3(0, 0, -4));
-    this.dropped[0]!.mesh.visible = true;
-    this.dropped[0]!.mesh.position.copy(at).add(new THREE.Vector3(0.5, 0.05, -4));
+    this.carga.caida(0);
+    this.carga.grupo.position.copy(at).add(new THREE.Vector3(0, 0, -4));
+    // Uma de cada arma: a malha de cada uma sobe pra GPU no primeiro desenho.
+    WEAPON_ORDER.forEach((id, i) => {
+      const { mesh } = this.dropped[i]!;
+      mesh.geometry = armaDeFora(id).geo;
+      mesh.material = armaDeFora(id).mat;
+      mesh.visible = true;
+      mesh.position.copy(at).add(new THREE.Vector3((i - 5) * 0.4, 0.05, -4));
+    });
   }
 
   endWarmup(): void {
     for (const b of this.bots) { b.alive = false; b.group.visible = false; b.showBothBodies(false); }
-    this.bombMesh.visible = false;
-    this.dropped[0]!.mesh.visible = false;
+    this.carga.sumir();
+    for (const d of this.dropped) d.mesh.visible = false;
     this.group.visible = false;
   }
 }
 
 // ---------------------------------------------------------------------------
-
-function itemPrice(item: BuyItem, armor: number, helmet: boolean): number {
-  if (item === 'vest') return ECONOMY.armor;
-  if (item === 'vesthelm') return armor >= 100 && !helmet ? ECONOMY.armorHelmet - ECONOMY.armor : ECONOMY.armorHelmet;
-  if (item === 'kit') return ECONOMY.kit;
-  return WEAPON_DEFS[item].price;
-}
-export { itemPrice };
 
 /** O mesmo calculo do `Weapon.damageAt`, sem precisar de uma instancia. */
 function falloffOf(def: WeaponDef, distance: number): number {

@@ -1,0 +1,117 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>mesa de som</title>
+<!--
+  Todos os sons do jogo num lugar so': clique pra ouvir, com a distancia, o lado, a parede
+  e o lugar que quiser. "Medir" renderiza cada um num OfflineAudioContext, pela mesma mesa
+  do jogo, e escreve o volume que sai de verdade.
+
+  `npm run dev` e abra /scratchpad/som.html
+-->
+<style>
+  body { margin: 0; background: #1b2127; color: #e8e2d4; font: 15px/1.45 system-ui, sans-serif; }
+  header { position: sticky; top: 0; background: #232b33; padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 10px 26px; align-items: center; }
+  label { display: flex; gap: 8px; align-items: center; } output { min-width: 4.5em; }
+  main { padding: 8px 20px 40px; } h2 { font-size: 17px; margin: 22px 0 8px; }
+  button { font: inherit; color: inherit; background: #313c46; border: 0; padding: 7px 12px; margin: 0 6px 6px 0; cursor: pointer; }
+  button:hover, button:focus-visible { background: #465562; } button.on { background: #f2b705; color: #1b2127; }
+  table { border-collapse: collapse; } td, th { padding: 2px 16px 2px 0; text-align: right; } td:first-child, th:first-child { text-align: left; }
+</style>
+<header>
+  <label>Distancia <input id="d" type="range" min="0" max="60" value="0" /><output id="do">no ouvido</output></label>
+  <label>Lado <input id="a" type="range" min="-180" max="180" value="0" /><output id="ao">frente</output></label>
+  <label>Parede <select id="w"><option value="0">nenhuma</option><option value="0.45">quina</option><option value="1">inteira</option></select></label>
+  <label>Lugar <select id="l"><option value="0">patio</option><option value="1">galpao</option></select></label>
+  <label><input id="f" type="checkbox" checked /> fone</label>
+  <button id="medir">Medir tudo</button>
+</header>
+<main></main>
+<script type="module">
+import { CATALOGO, ficha } from '/src/som/catalogo.ts';
+import { Fundicao } from '/src/som/Fundicao.ts';
+import { Mesa } from '/src/som/Mesa.ts';
+import { Musica } from '/src/som/Musica.ts';
+import { AudioManager } from '/src/core/Audio.ts';
+
+const fundicao = new Fundicao();
+const $ = (id) => document.getElementById(id);
+let mesa = null, musica = null;
+const ligar = () => {
+  if (!mesa) { mesa = new Mesa(fundicao); mesa.volume = 0.7; mesa.musica = 1; musica = new Musica(mesa); musica.intensidade = 1; setInterval(() => musica.quadro(), 50); }
+  mesa.parede = () => Number($('w').value);
+  mesa.fone = $('f').checked;
+  mesa.lugar(Number($('l').value));
+  void mesa.ctx.resume();
+};
+const lugar = () => {
+  const d = Number($('d').value), a = Number($('a').value) * Math.PI / 180;
+  return d > 0 ? { x: Math.sin(a) * d, y: 0, z: -Math.cos(a) * d } : undefined;
+};
+$('d').oninput = () => { $('do').textContent = $('d').value === '0' ? 'no ouvido' : `${$('d').value} m`; };
+$('a').oninput = () => { $('ao').textContent = `${$('a').value}\u00b0`; };
+
+const main = document.querySelector('main');
+const secao = (titulo) => { const h = document.createElement('h2'); h.textContent = titulo; const d = document.createElement('div'); main.append(h, d); return d; };
+const botao = (pai, texto, faz) => { const b = document.createElement('button'); b.textContent = texto; b.onclick = () => { ligar(); faz(b); }; pai.append(b); return b; };
+const GRUPOS = [['Armas', 'tiro-rifle'], ['Bala chegando', 'impacto-concreto'], ['Corpo', 'passo-concreto'], ['Faca e granada', 'faca-ar'], ['Carga', 'bipe'], ['Tela', 'mala'], ['Porto', 'mar'], ['Banda', 'bumbo']];
+let pai = null;
+for (const nome of Object.keys(CATALOGO)) {
+  const g = GRUPOS.find((x) => x[1] === nome);
+  if (g) pai = secao(g[0]);
+  botao(pai, nome, () => mesa.tocar(nome, { em: ficha(nome).perto ? lugar() : undefined, barra: g || ficha(nome).perto ? undefined : 'tela' }));
+}
+pai = secao('Musica');
+for (const t of ['menu', 'compra', 'carga', 'combate']) {
+  botao(pai, t, (b) => {
+    const toca = musica.tema === t;
+    for (const o of b.parentElement.children) o.classList.remove('on');
+    if (toca) musica.parar(); else { musica.tocar(t, 1, t === 'compra' ? 9 : t === 'carga' ? 10 : undefined); if (t === 'compra' || t === 'carga') musica.subir(t === 'compra' ? 9 : 10); b.classList.add('on'); }
+  });
+}
+for (const v of ['rodada', 'aviso', 'venceu', 'perdeu', 'armada', 'desarmada', 'onda', 'limpa']) botao(pai, v, () => musica.vinheta(v));
+
+// ------------------------------------------------------------------ medir
+
+const dB = (v) => 20 * Math.log10(Math.max(v, 1e-7));
+/** Renderiza `dura` segundos do que `faz` tocar e devolve os dois canais. */
+export async function renderizar(dura, faz, taxa = 48000) {
+  const ctx = new OfflineAudioContext(2, Math.round(dura * taxa), taxa);
+  const m = new Mesa(fundicao, ctx);
+  m.volume = 1; m.musica = 0.6;
+  await faz(m, ctx);
+  const b = await ctx.startRendering();
+  return [b.getChannelData(0), b.getChannelData(1)];
+}
+/**
+ * O compressor do navegador leva uns 50 ms pra acordar: som tocado no instante zero de um
+ * OfflineAudioContext sai ate' 17 dB mais baixo do que sai no jogo. Meca sempre depois disto.
+ */
+const ESPERA = 0.3;
+/** Pico, volume nos 50 ms mais altos, em quantos ms comeca e quanto dura ate' cair 50 dB. */
+export function resumo([e, d], taxa = 48000) {
+  let pico = 0; for (let i = 0; i < e.length; i++) pico = Math.max(pico, Math.abs(e[i]), Math.abs(d[i]));
+  const jan = Math.round(taxa * 0.05); let alto = 0, soma = 0;
+  for (let i = 0; i < e.length; i++) { soma += (e[i] ** 2 + d[i] ** 2) / 2; if (i >= jan) soma -= (e[i - jan] ** 2 + d[i - jan] ** 2) / 2; alto = Math.max(alto, soma / jan); }
+  let ini = -1, fim = 0; const corte = pico * 0.00316;
+  for (let i = 0; i < e.length; i++) if (Math.abs(e[i]) > corte || Math.abs(d[i]) > corte) { if (ini < 0) ini = i; fim = i; }
+  return { pico: dB(pico), rms: dB(Math.sqrt(alto)), comeca: (ini / taxa - ESPERA) * 1000, dura: (fim - ini) / taxa };
+}
+export async function medirTudo(onde) {
+  const linhas = [];
+  for (const nome of Object.keys(CATALOGO)) {
+    const seg = Math.max(...fundicao.tomadas(nome).map((t) => t.duration)) + 1.5 + ESPERA;
+    const r = resumo(await renderizar(Math.min(seg, 8), (m) => { m.tocar(nome, { quando: ESPERA, em: ficha(nome).perto ? onde : undefined }); }));
+    linhas.push([nome, r.pico, r.rms, r.comeca, r.dura]);
+  }
+  return linhas;
+}
+$('medir').onclick = async () => {
+  const t = document.createElement('table');
+  t.innerHTML = '<tr><th>som</th><th>pico dB</th><th>50 ms mais altos</th><th>comeca em</th><th>dura</th></tr>';
+  for (const [n, ...v] of await medirTudo(lugar())) t.innerHTML += `<tr><td>${n}</td><td>${v[0].toFixed(1)}</td><td>${v[1].toFixed(1)}</td><td>${v[2].toFixed(1)} ms</td><td>${v[3].toFixed(2)} s</td></tr>`;
+  document.querySelector('table')?.remove();
+  main.prepend(t);
+};
+window.__som = { fundicao, Mesa, Musica, AudioManager, renderizar, resumo, medirTudo, ficha, CATALOGO };
+window.__pronto = 'mesa de som';
+</script>

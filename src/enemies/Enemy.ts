@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { luzDoLugar } from '../world/luz';
 import { AABB, clamp, damp, randRange } from '../core/math';
-import { COMBAT } from '../config';
+import { COMBAT, TOMBO } from '../config';
+import type { Golpe } from '../comp/Boneco';
 import type { Level } from '../world/Level';
 import { moveCharacter } from '../world/Physics';
 import { ENEMY_DEFS, type EnemyDef, type EnemyKind } from './EnemyTypes';
+import { devolverCorpo, pegarCorpo, type CorpoDeInimigo } from './EnemyBodies';
 
 export type EnemyState = 'spawning' | 'chasing' | 'attacking' | 'dying' | 'dead';
 
@@ -29,6 +32,9 @@ interface EnemyGeometry {
   gun: THREE.BoxGeometry;
 }
 const geometryCache = new Map<EnemyKind, EnemyGeometry>();
+
+/** Segundos entre o golpe sair e o braco voltar. */
+const DURACAO_DO_GOLPE = 0.42;
 
 /** Brilho de repouso do visor. Baixo: e' pista de direcao, nao lanterna. */
 const EYE_GLOW = 1.0;
@@ -78,6 +84,12 @@ export class Enemy {
   state: EnemyState = 'spawning';
   grounded = false;
 
+  /** Corpo de modelo, da reserva. `null` sem os arquivos: ai' valem as caixas abaixo. */
+  private corpo: CorpoDeInimigo | null;
+  /** Tempo do golpe corpo a corpo desde que ele saiu; -1 sem golpe. */
+  private golpe = -1;
+  private pitch = 0;
+
   private body!: THREE.Mesh;
   private head!: THREE.Mesh;
   private eyeMat!: THREE.MeshStandardMaterial;
@@ -114,7 +126,9 @@ export class Enemy {
     this.health = this.maxHealth;
     this.speedScale = speedScale;
     this.position.copy(spawn);
-    this.build();
+    this.corpo = pegarCorpo(kind);
+    if (this.corpo) this.corpo.entrar(this.group);
+    else this.build();
     this.syncTransform();
     this.lastPos.copy(spawn);
   }
@@ -137,14 +151,14 @@ export class Enemy {
     // `transparent: true` desde o nascimento, mesmo opaco: ligar isso so' na hora
     // da morte mudaria os parametros do material e obrigaria o three a recompilar
     // o shader bem no frame do abate — que era exatamente onde o jogo travava.
-    this.bodyMat = new THREE.MeshStandardMaterial({
+    this.bodyMat = luzDoLugar(new THREE.MeshStandardMaterial({
       color: d.color, roughness: 0.75, metalness: 0.15, transparent: true,
-    });
+    }));
     // Equipamento — capacete, colete e bracos. Antes era o corpo CLAREADO, o que
     // dava cara de boneco; escuro le' como capacete e vest, e recorta o tronco.
-    this.headMat = new THREE.MeshStandardMaterial({
+    this.headMat = luzDoLugar(new THREE.MeshStandardMaterial({
       color: d.gearColor, roughness: 0.68, metalness: 0.22, transparent: true,
-    });
+    }));
 
     const geo = geometriesFor(d.kind);
     this.body = new THREE.Mesh(geo.body, this.bodyMat);
@@ -164,10 +178,10 @@ export class Enemy {
 
     // Visor emissivo: da' pra saber pra onde ele esta' olhando de longe. O brilho
     // e' fraco de proposito — forte demais vira farol de desenho animado.
-    this.eyeMat = new THREE.MeshStandardMaterial({
+    this.eyeMat = luzDoLugar(new THREE.MeshStandardMaterial({
       color: d.eyeColor, emissive: d.eyeColor, emissiveIntensity: EYE_GLOW, roughness: 0.3,
       transparent: true,
-    });
+    }));
     const eye = new THREE.Mesh(geo.eye, this.eyeMat);
     eye.position.set(0, headY + headH * 0.08, -w * 0.31);
     this.group.add(eye);
@@ -204,9 +218,9 @@ export class Enemy {
       // Metal proprio, e nao a cor do equipamento: com o mesmo tom do colete a
       // arma existia na silhueta mas sumia na cor — quase preta sobre quase
       // preto. Arma e' arma em todo mundo, entao a cor nao vem do `gearColor`.
-      this.gunMat = new THREE.MeshStandardMaterial({
+      this.gunMat = luzDoLugar(new THREE.MeshStandardMaterial({
         color: 0x15171a, roughness: 0.42, metalness: 0.55, transparent: true,
-      });
+      }));
       const gun = new THREE.Mesh(geo.gun, this.gunMat);
       gun.position.set(w * 0.3, bodyY + bodyH * 0.02, -w * 0.46);
       gun.rotation.set(-0.12, 0.62, 0);
@@ -236,8 +250,9 @@ export class Enemy {
 
   update(dt: number, playerPos: THREE.Vector3, level: Level, neighbors: readonly Enemy[]): void {
     this.flashTimer = Math.max(0, this.flashTimer - dt);
-    this.bodyMat.emissive.setScalar(this.flashTimer > 0 ? this.flashTimer * 6 : 0);
-    this.headMat.emissive.setScalar(this.flashTimer > 0 ? this.flashTimer * 6 : 0);
+    const brilho = this.flashTimer > 0 ? this.flashTimer * 6 : 0;
+    if (this.corpo) this.corpo.brilho = brilho * 0.7;
+    else { this.bodyMat.emissive.setScalar(brilho); this.headMat.emissive.setScalar(brilho); }
 
     if (this.state === 'dying') {
       this.updateDying(dt, level);
@@ -247,12 +262,14 @@ export class Enemy {
 
     if (this.state === 'spawning') {
       this.spawnTimer -= dt;
-      this.group.scale.setScalar(clamp(1 - this.spawnTimer / 0.45, 0.01, 1));
-      this.eyeMat.emissiveIntensity = EYE_GLOW + Math.sin(this.spawnTimer * 40) * EYE_GLOW * 0.8;
+      if (!this.corpo) {
+        this.group.scale.setScalar(clamp(1 - this.spawnTimer / 0.45, 0.01, 1));
+        this.eyeMat.emissiveIntensity = EYE_GLOW + Math.sin(this.spawnTimer * 40) * EYE_GLOW * 0.8;
+      }
       if (this.spawnTimer <= 0) {
         this.state = 'chasing';
         this.group.scale.setScalar(1);
-        this.eyeMat.emissiveIntensity = EYE_GLOW;
+        if (!this.corpo) this.eyeMat.emissiveIntensity = EYE_GLOW;
       }
     }
 
@@ -281,6 +298,7 @@ export class Enemy {
         this.windupTimer = -1;
         // So' acerta se o alvo ainda estiver no alcance: recuar funciona.
         if (this.def.ranged || distance <= this.def.attackRange + 0.6) this.pendingAttack = true;
+        if (!this.def.ranged) this.golpe = 0;
         this.state = 'chasing';
       }
     } else if (
@@ -305,7 +323,7 @@ export class Enemy {
     this.velocity.y = Math.max(this.velocity.y - 22 * dt, -40);
     const res = moveCharacter(
       this.position, this.velocity, this.def.radius, this.def.height,
-      level.colliders, dt, 0.55,
+      level.paraCorpo, dt, 0.55,
     );
     this.grounded = res.grounded;
 
@@ -335,7 +353,39 @@ export class Enemy {
     }
 
     this.syncTransform();
-    this.updateAnimation(dt, _dir, distance);
+    // Encara o jogador. A frente do boneco e' -Z, como a do bot e a da camera.
+    const quero = Math.atan2(-_dir.x, -_dir.z);
+    let delta = quero - this.group.rotation.y;
+    while (delta > Math.PI) delta -= Math.PI * 2;
+    while (delta < -Math.PI) delta += Math.PI * 2;
+    this.group.rotation.y += delta * Math.min(1, dt * 9);
+    if (this.corpo) this.animarCorpo(dt, playerPos, distance);
+    else this.updateAnimation(dt, distance);
+  }
+
+  /** Corpo de modelo: passo pela velocidade, e os bracos no que ele esta' fazendo. */
+  private animarCorpo(dt: number, playerPos: THREE.Vector3, distance: number): void {
+    const s = Math.sin(this.group.rotation.y);
+    const c = Math.cos(this.group.rotation.y);
+    const alvo = this.def.ranged
+      ? clamp(Math.atan2(playerPos.y + 1.2 - (this.position.y + this.def.height * 0.75), Math.max(distance, 1)), -0.7, 0.7)
+      : 0;
+    this.pitch = damp(this.pitch, alvo, 10, dt);
+    if (this.golpe >= 0) {
+      this.golpe += dt;
+      if (this.golpe > DURACAO_DO_GOLPE) this.golpe = -1;
+    }
+    const batendo = this.golpe >= 0;
+    // Erguer acelera no fim; bater e' seco e a volta ao repouso, sem pressa.
+    const t = this.windupTimer >= 0 ? 1 - this.windupTimer / Math.max(this.def.windup, 0.001) : 0;
+    const g = batendo ? this.golpe / DURACAO_DO_GOLPE : 0;
+    this.corpo!.animar(dt, {
+      frente: -this.velocity.x * s - this.velocity.z * c,
+      lado: this.velocity.x * c - this.velocity.z * s,
+      pitch: this.pitch,
+      ergue: this.def.ranged ? 0 : batendo ? clamp(1 - g * 3, 0, 1) : t * t * (3 - 2 * t),
+      bate: batendo ? Math.min(1, g * 5) * clamp((1 - g) * 1.8, 0, 1) : 0,
+    });
   }
 
   private updateNavigation(dt: number, distance: number, level: Level, neighbors: readonly Enemy[]): void {
@@ -411,14 +461,7 @@ export class Enemy {
     return _tmp.copy(toPlayer);
   }
 
-  private updateAnimation(dt: number, toPlayer: THREE.Vector3, distance: number): void {
-    // encara o jogador
-    const targetYaw = Math.atan2(toPlayer.x, toPlayer.z);
-    let delta = targetYaw - this.group.rotation.y;
-    while (delta > Math.PI) delta -= Math.PI * 2;
-    while (delta < -Math.PI) delta += Math.PI * 2;
-    this.group.rotation.y += delta * Math.min(1, dt * 9);
-
+  private updateAnimation(dt: number, distance: number): void {
     // caminhada
     const speed = Math.hypot(this.velocity.x, this.velocity.z);
     this.walkPhase += dt * (2 + speed * 2.4);
@@ -449,12 +492,27 @@ export class Enemy {
     if (distance > 20) this.head.position.y = this.def.height * 0.885 + Math.sin(this.walkPhase * 0.5) * 0.01;
   }
 
+  /** Ha' quanto tempo caiu, em segundos. Vivo, -1. */
+  get caidoHa(): number { return this.isAlive ? -1 : this.deathTimer; }
+
+  /** Bala ou explosao num corpo que ja' caiu: ele responde. */
+  empurrar(g: Golpe): void { if (!this.isAlive) this.corpo?.empurrar(g); }
+
   private updateDying(dt: number, level: Level): void {
     this.deathTimer += dt;
+    if (this.corpo) {
+      // O corpo fica um tempo e depois afunda devagar: sumir na frente do jogador
+      // chama mais atencao do que ficar.
+      this.corpo.cair(dt, level.paraCorpo);
+      const afunda = (this.deathTimer - TOMBO.fica) * TOMBO.afunda;
+      if (afunda > 0) this.group.position.y = this.position.y - afunda;
+      if (afunda > 0.5) this.state = 'dead';
+      return;
+    }
     // tomba pra tras e afunda no chao
     this.group.rotation.x = damp(this.group.rotation.x, -Math.PI / 2, 7, dt);
     this.velocity.y -= 22 * dt;
-    moveCharacter(this.position, this.velocity, this.def.radius, 0.4, level.colliders, dt, 0);
+    moveCharacter(this.position, this.velocity, this.def.radius, 0.4, level.paraCorpo, dt, 0);
     this.group.position.copy(this.position);
     this.group.position.y -= Math.max(0, this.deathTimer - 0.9) * 1.6;
 
@@ -480,18 +538,19 @@ export class Enemy {
     if (this.health <= 0) {
       this.state = 'dying';
       this.deathTimer = 0;
+      this.corpo?.tombar(this.velocity);
       this.velocity.set(this.velocity.x * 0.4, 2.2, this.velocity.z * 0.4);
       return { applied, killed: true };
     }
     return { applied, killed: false };
   }
 
-  /** Ponto de onde sai o projetil (altura do peito). */
   /**
-   * De onde sai o tiro. Segue a arma atravessada no peito: saindo do centro,
-   * o tracante nascia do torso e nao da peca que se ve' na mao.
+   * De onde sai o tiro: da boca do cano que se ve' na mao. No corpo de caixas,
+   * da arma atravessada no peito.
    */
   muzzlePosition(out = new THREE.Vector3()): THREE.Vector3 {
+    if (this.corpo) return this.corpo.boca(out);
     const lado = this.def.radius * 1.7 * 0.42;
     const giro = this.group.rotation.y;
     return out.set(
@@ -516,6 +575,7 @@ export class Enemy {
 
   /** So' os materiais: a geometria e' compartilhada por todos do mesmo tipo. */
   dispose(): void {
+    if (this.corpo) { devolverCorpo(this.corpo); this.corpo = null; return; }
     this.bodyMat.dispose();
     this.headMat.dispose();
     this.gunMat?.dispose();
