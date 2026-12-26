@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { gltfLoader } from '../core/gltf';
+import type { EnemyKind } from '../enemies/EnemyTypes';
 import type { Team } from './types';
 
 /**
@@ -42,6 +43,9 @@ const BASE: Record<Familia, string> = {
   feminino: 'feminino-worker',
 };
 
+/** Quem pode vestir um corpo: um time do competitivo ou um tipo de inimigo. */
+export type Papel = Team | EnemyKind;
+
 interface Figurino {
   arquivo: string;
   /**
@@ -49,11 +53,15 @@ interface Figurino {
    * de longe: silhueta de personagem do pack nao basta, cada time tem homem e
    * mulher de roupa variada.
    */
-  tinta: readonly string[];
+  tinta?: readonly string[];
+  /** Quanto sobra da cor original na tinta do time (0.25 se nao disser). */
+  sobra?: number;
+  /** Materiais com cor propria, sem mistura. */
+  cores?: Readonly<Record<string, string>>;
 }
 
-/** Quem veste cada time. A ordem e' a de entrada em campo. */
-const ELENCO: Record<Team, readonly Figurino[]> = {
+/** Quem veste cada papel. A ordem e' a de entrada em campo. */
+const ELENCO: Record<Papel, readonly Figurino[]> = {
   atk: [
     { arquivo: 'masculino-punk', tinta: ['White'] },
     { arquivo: 'feminino-adventurer', tinta: ['Green'] },
@@ -66,9 +74,33 @@ const ELENCO: Record<Team, readonly Figurino[]> = {
     { arquivo: 'feminino-soldier', tinta: ['Swat'] },
     { arquivo: 'masculino-suit', tinta: ['Suit'] },
     { arquivo: 'feminino-scifi', tinta: ['LightBlue'] },
-    { arquivo: 'masculino-worker', tinta: ['Worker_Vest'] },
+    // O laranja do colete por baixo do azul dava roxo: aqui sobra quase nada dele.
+    { arquivo: 'masculino-worker', tinta: ['Worker_Vest'], sobra: 0.04 },
+  ],
+  // Inimigos: cada tipo se reconhece de longe pelo VALOR da roupa e pelo
+  // tamanho, como nas cores do `ENEMY_DEFS` — corredor claro, capanga medio,
+  // atirador azul-frio, brutamontes quase preto.
+  grunt: [
+    { arquivo: 'masculino-casual_hoodie', cores: { Purple: '#5c6347', LightBlue: '#33362d', White: '#8a8874' } },
+    { arquivo: 'masculino-punk', cores: { White: '#565d44', Red: '#2b2a24', Red_Dark: '#2b2a24', LightBlue: '#3b3d35' } },
+  ],
+  runner: [
+    { arquivo: 'feminino-punk', cores: { Pink: '#b48b45' } },
+    { arquivo: 'masculino-casual_hoodie', cores: { Purple: '#b09155', LightBlue: '#5b4c33', White: '#c9bb92' } },
+  ],
+  shooter: [
+    { arquivo: 'masculino-adventurer', cores: { Green: '#4a6078', LightGreen: '#33475b', Brown: '#39434d', Brown2: '#2a323a' } },
+    { arquivo: 'feminino-adventurer', cores: { Green: '#4a6078', LightGreen: '#33475b', Brown: '#39434d', Brown2: '#2a323a' } },
+  ],
+  brute: [
+    { arquivo: 'masculino-worker', cores: { Worker_Vest: '#7a1f14', Worker_Yellow: '#2b2a29', LightBrown: '#3a3836', Brown: '#262524', Brown2: '#1d1c1c' } },
+  ],
+  soldier: [
+    { arquivo: 'masculino-swat', cores: { Swat: '#66704e', Swat_Black: '#2f3228' } },
+    { arquivo: 'feminino-soldier', cores: { Swat: '#66704e', Swat_Black: '#2f3228' } },
   ],
 };
+const PAPEIS = Object.keys(ELENCO) as Papel[];
 
 const COR_DO_TIME: Record<Team, THREE.Color> = {
   atk: new THREE.Color('#c8641e'),
@@ -298,7 +330,7 @@ interface FamiliaPronta {
 }
 
 export interface BotBodies {
-  moldes: Record<Team, Molde[]>;
+  moldes: Record<Papel, Molde[]>;
   familias: Record<Familia, FamiliaPronta>;
 }
 
@@ -315,7 +347,7 @@ let carregados: BotBodies | null = null;
 export async function loadBotBodies(): Promise<BotBodies | null> {
   if (carregados) return carregados;
   const nomes = new Set<string>([BASE.masculino, BASE.feminino]);
-  for (const t of ['atk', 'def'] as Team[]) for (const f of ELENCO[t]) nomes.add(f.arquivo);
+  for (const p of PAPEIS) for (const f of ELENCO[p]) nomes.add(f.arquivo);
   for (const nome of nomes) if (!urlDe(nome)) return null;
 
   try {
@@ -333,22 +365,28 @@ export async function loadBotBodies(): Promise<BotBodies | null> {
       for (const nome of CLIPES) {
         const c = base.animations.find((a) => a.name === nome);
         if (!c) throw new Error(`clipe ${nome} faltando em ${BASE[fam]}`);
+        // Os dedos quem fecha e' a conta (ver `Mao`), nao a clipe. Sem as trilhas
+        // deles, sobra um terco do trabalho pra animar cada boneco por quadro.
+        c.tracks = c.tracks.filter((t) => !/^(Index|Middle|Ring|Pinky|Thumb)/.test(t.name));
         clipes.set(nome, c);
       }
       const molde = cloneSkinned(base.scene);
       familias[fam] = { clipes, passos: medirPassos(molde, clipes) };
     }
 
-    const moldes = { atk: [], def: [] } as Record<Team, Molde[]>;
-    for (const time of ['atk', 'def'] as Team[]) {
-      for (const f of ELENCO[time]) {
+    const moldes = {} as Record<Papel, Molde[]>;
+    for (const papel of PAPEIS) {
+      moldes[papel] = ELENCO[papel].map((f) => {
         const lido = lidos.get(f.arquivo)!;
         const familia: Familia = f.arquivo.startsWith('feminino') ? 'feminino' : 'masculino';
-        const raiz = montar(lido.scene, (nome, base) => (
-          f.tinta.includes(nome) ? COR_DO_TIME[time].clone().lerp(base, 0.25) : base.clone()
-        ));
-        moldes[time].push({ familia, raiz });
-      }
+        const doTime = papel === 'atk' || papel === 'def' ? COR_DO_TIME[papel] : null;
+        const raiz = montar(lido.scene, (nome, base) => {
+          const propria = f.cores?.[nome];
+          if (propria) return new THREE.Color(propria);
+          return doTime && f.tinta?.includes(nome) ? doTime.clone().lerp(base, f.sobra ?? 0.25) : base.clone();
+        });
+        return { familia, raiz };
+      });
     }
 
     // As pecas originais nao sao mais usadas: so' as juntas.
@@ -375,8 +413,8 @@ export function botBodies(): BotBodies | null {
 
 export function disposeBotBodies(): void {
   if (!carregados) return;
-  for (const t of ['atk', 'def'] as Team[]) {
-    for (const m of carregados.moldes[t]) {
+  for (const p of PAPEIS) {
+    for (const m of carregados.moldes[p]) {
       m.raiz.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose(); });
     }
   }
@@ -405,10 +443,11 @@ export interface PoseDoCorpo {
   descanso?: boolean;
   /** Giro extra da cabeca, em radianos, pra quem olha em volta. */
   cabeca?: number;
-  /** A arma, ja' posicionada: os bracos vao ate' estes dois pontos dela. */
+  /** A arma, ja' posicionada: as maos fecham no punho (a origem dela) e na telha. */
   arma: THREE.Object3D;
-  /** Onde a mao direita e a esquerda pegam, no espaco da arma. */
-  punho: THREE.Vector3;
+  /** Quanto o punho deita pra tras, em radianos (0 em pe'; coronha reta deita mais). */
+  inclinaPunho: number;
+  /** Onde a mao esquerda pega, no espaco da arma. */
   telha: THREE.Vector3;
 }
 
@@ -423,6 +462,12 @@ const _h = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _q3 = new THREE.Quaternion();
+const _qArma = new THREE.Quaternion();
+const _qMao = new THREE.Quaternion();
+const _qTorcao = new THREE.Quaternion();
+const _m4 = new THREE.Matrix4();
+const _dedos = new THREE.Vector3();
+const _palma = new THREE.Vector3();
 const _eixoY = new THREE.Vector3(0, 1, 0);
 
 const _frente = new THREE.Vector3();
@@ -505,6 +550,88 @@ interface Ossos {
   coxaR: THREE.Bone; canelaR: THREE.Bone; peR: THREE.Bone;
 }
 
+/** Quanto cada junta do dedo dobra (falange a falange), em radianos. */
+type Gesto = 'gatilho' | 'punho' | 'telha' | 'solta';
+const GESTOS: Record<Gesto, { indicador: number[]; dedos: number[]; polegar: number[] }> = {
+  gatilho: { indicador: [0.5, 0.75, 0.35], dedos: [1.25, 1.45, 0.9], polegar: [0.55, 0.35, 0.2] },
+  punho: { indicador: [1.15, 1.4, 0.9], dedos: [1.25, 1.45, 0.9], polegar: [0.6, 0.45, 0.4] },
+  telha: { indicador: [0.75, 0.95, 0.6], dedos: [0.85, 1.05, 0.7], polegar: [0.15, 0.3, 0.3] },
+  solta: { indicador: [0.25, 0.35, 0.2], dedos: [0.4, 0.5, 0.3], polegar: [0.2, 0.15, 0.1] },
+};
+
+/**
+ * Uma mao do pack: tres falanges por dedo, sem animacao de segurar nada.
+ *
+ * Os eixos saem do proprio esqueleto em repouso — pra onde os dedos apontam, de
+ * que lado esta' o polegar e pra onde a palma olha — porque cada familia do
+ * pack tem o osso do pulso virado de um jeito. Medido uma vez; dali em diante e'
+ * so' levar esses eixos pra onde a arma esta'.
+ */
+class Mao {
+  /** Do pulso ate' o meio da palma, em metros. */
+  readonly palma: number;
+  /** Leva o repouso da mao (dedos, polegar, palma) pros eixos do mundo. */
+  private readonly base = new THREE.Quaternion();
+  private readonly sinal: number;
+  private readonly juntas: { osso: THREE.Object3D; q: THREE.Quaternion; eixo: THREE.Vector3; de: 'indicador' | 'dedos' | 'polegar'; n: number }[] = [];
+  private gesto: Gesto | null = null;
+
+  constructor(modelo: THREE.Object3D, lado: 'L' | 'R') {
+    const osso = (nome: string): THREE.Object3D => {
+      const o = modelo.getObjectByName(nome + lado);
+      if (!o) throw new Error(`osso ${nome}${lado} faltando`);
+      return o;
+    };
+    const pulso = osso('Wrist');
+    const em = (o: THREE.Object3D): THREE.Vector3 => o.getWorldPosition(new THREE.Vector3());
+    const p = em(pulso);
+    const dedos = em(osso('Middle2')).sub(p);
+    this.palma = dedos.length() * 0.62;
+    dedos.normalize();
+    const polegar = em(osso('Index2')).sub(em(osso('Pinky2')));
+    polegar.addScaledVector(dedos, -polegar.dot(dedos)).normalize();
+    // A palma e' o produto dos dois, com o sinal trocado entre as maos.
+    this.sinal = lado === 'L' ? 1 : -1;
+    const palma = new THREE.Vector3().crossVectors(dedos, polegar).multiplyScalar(this.sinal);
+
+    const doPulso = pulso.getWorldQuaternion(new THREE.Quaternion()).invert();
+    this.base.setFromRotationMatrix(new THREE.Matrix4().makeBasis(
+      dedos.clone(), polegar.clone(), palma.clone().multiplyScalar(this.sinal),
+    )).premultiply(doPulso).invert();
+
+    // Dedo dobra levando a ponta pra palma; o polegar fecha por cima deles.
+    const dobra = new THREE.Vector3().crossVectors(dedos, palma).normalize();
+    const oposto = new THREE.Vector3().crossVectors(polegar, palma).normalize();
+    for (const [nome, de] of [['Index', 'indicador'], ['Middle', 'dedos'], ['Ring', 'dedos'], ['Pinky', 'dedos'], ['Thumb', 'polegar']] as const) {
+      for (let n = 0; n < 3; n++) {
+        // Nos dedos o osso 1 e' o da palma: quem dobra comeca no 2.
+        const o = modelo.getObjectByName(`${nome}${de === 'polegar' ? n + 1 : n + 2}${lado}`);
+        if (!o) continue;
+        const inv = o.getWorldQuaternion(new THREE.Quaternion()).invert();
+        const e = de === 'polegar' ? oposto.clone().lerp(dobra, n * 0.35).normalize() : dobra.clone();
+        this.juntas.push({ osso: o, q: o.quaternion.clone(), eixo: e.applyQuaternion(inv), de, n });
+      }
+    }
+  }
+
+  /** Giro do pulso, no mundo, com os dedos em `dedos` e a palma em `palma`. */
+  orientar(dedos: THREE.Vector3, palma: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion {
+    const z = _g.copy(palma).multiplyScalar(this.sinal);
+    const y = _h.crossVectors(z, dedos);
+    return out.setFromRotationMatrix(_m4.makeBasis(dedos, y, z)).multiply(this.base);
+  }
+
+  /** As clipes nao tem trilha de dedo, entao so' custa quando o gesto muda. */
+  fechar(gesto: Gesto): void {
+    if (gesto === this.gesto) return;
+    this.gesto = gesto;
+    const g = GESTOS[gesto];
+    for (const j of this.juntas) {
+      j.osso.quaternion.copy(j.q).multiply(_q.setFromAxisAngle(j.eixo, g[j.de][j.n]!));
+    }
+  }
+}
+
 export class BotBody {
   /** Vai dentro do `group` do bot: herda posicao, giro e o tombo da morte. */
   readonly raiz = new THREE.Group();
@@ -518,8 +645,11 @@ export class BotBody {
   /** Pose local de repouso dos ossos que a conta mexe: volta antes de cada quadro. */
   private readonly repouso: { osso: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion }[] = [];
   private readonly antebraco: { L: number; R: number };
+  private readonly maos: { L: Mao; R: Mao };
   private fase = 0;
   private pesos = new Map<Clipe, number>();
+  /** Tamanho em relacao ao personagem do pack (o brutamontes e' 1,4). */
+  private escala = 1;
 
   constructor(molde: Molde, familia: FamiliaPronta) {
     this.modelo = cloneSkinned(molde.raiz);
@@ -542,6 +672,8 @@ export class BotBody {
       coxaL: osso('UpperLegL'), canelaL: osso('LowerLegL'), peL: osso('FootL'),
       coxaR: osso('UpperLegR'), canelaR: osso('LowerLegR'), peR: osso('FootR'),
     };
+    this.modelo.updateMatrixWorld(true);
+    this.maos = { L: new Mao(this.modelo, 'L'), R: new Mao(this.modelo, 'R') };
     // Sem isto, osso que a clipe nao anima acumularia o giro de quadro em quadro.
     for (const b of Object.values(this.ossos)) {
       this.repouso.push({ osso: b, p: b.position.clone(), q: b.quaternion.clone() });
@@ -571,8 +703,19 @@ export class BotBody {
     };
   }
 
+  /** Corpo maior ou menor. As medidas dos ossos acompanham: o IK trabalha no mundo. */
+  escalar(k: number): void {
+    const r = k / this.escala;
+    this.escala = k;
+    this.raiz.scale.setScalar(k);
+    for (const m of [this.canela, this.antebraco]) { m.L *= r; m.R *= r; }
+  }
+
   /** Locomocao: pesos que somam 1, com os ciclos andando na mesma fase. */
   private locomover(dt: number, frente: number, lado: number): void {
+    // Perna maior cobre mais chao por passo: a mesma velocidade e' um andar mais lento.
+    frente /= this.escala;
+    lado /= this.escala;
     const v = Math.hypot(frente, lado);
     const anda = THREE.MathUtils.smoothstep(v, 0.15, 0.9);
     const cf = v > 0.01 ? Math.max(0, frente / v) : 0;
@@ -626,7 +769,7 @@ export class BotBody {
    * esta' no lugar, e o `Bot` posiciona a arma a partir dele (`peito`) antes de
    * chamar `bracos`.
    */
-  animar(dt: number, pose: Omit<PoseDoCorpo, 'arma' | 'punho' | 'telha'>): void {
+  animar(dt: number, pose: Omit<PoseDoCorpo, 'arma' | 'inclinaPunho' | 'telha'>): void {
     for (const r of this.repouso) { r.osso.position.copy(r.p); r.osso.quaternion.copy(r.q); }
     this.locomover(dt, pose.frente, pose.lado);
     this.mixer.update(dt);
@@ -668,20 +811,68 @@ export class BotBody {
 
   /** Segunda metade: as maos vao ate' a arma, ja' posicionada. */
   bracos(pose: PoseDoCorpo): void {
-    if (pose.empunhadura === 'granada') return;
-    const o = this.ossos;
     const direita = _direita.set(1, 0, 0).applyQuaternion((this.raiz.parent ?? this.raiz).getWorldQuaternion(_q2));
     pose.arma.updateMatrixWorld(true);
-    // Mao direita no punho; a esquerda na telha (arma longa) ou junto da direita.
-    const punho = pose.arma.localToWorld(_alvo.copy(pose.punho));
-    const poloR = o.bracoR.getWorldPosition(_polo).addScaledVector(direita, 0.35);
-    poloR.y -= 0.5;
-    ik(o.bracoR, o.anteR, this.antebraco.R, punho, poloR);
-    if (pose.empunhadura === 'faca') return;
-    const telha = pose.arma.localToWorld(_alvo.copy(pose.telha));
-    const poloL = o.bracoL.getWorldPosition(_polo).addScaledVector(direita, -0.35);
-    poloL.y -= 0.5;
-    ik(o.bracoL, o.anteL, this.antebraco.L, telha, poloL);
+    const giroDaArma = pose.arma.getWorldQuaternion(_qArma);
+    const duasMaos = pose.empunhadura === 'longa' || pose.empunhadura === 'curta';
+    this.maos.R.fechar(duasMaos ? 'gatilho' : 'punho');
+    this.maos.L.fechar(pose.empunhadura === 'longa' ? 'telha' : pose.empunhadura === 'curta' ? 'punho' : 'solta');
+
+    // Direita: a palma encosta no lado direito do punho, dedos pra frente.
+    const t = pose.inclinaPunho;
+    this.levarMao('R', pose.arma.localToWorld(_alvo.set(0, 0, 0)), giroDaArma,
+      _dedos.set(0, -Math.sin(t), -Math.cos(t)), _palma.set(-1, 0, 0), 0.032, direita);
+    if (!duasMaos) return;
+    if (pose.empunhadura === 'longa') {
+      // Esquerda por baixo da telha: palma pra cima, dedos subindo pela direita.
+      this.levarMao('L', pose.arma.localToWorld(_alvo.copy(pose.telha)), giroDaArma,
+        _dedos.set(0.8, 0.12, -0.58), _palma.set(-0.12, 1, 0), 0.042, direita);
+    } else {
+      // Pistola: a esquerda abraca os dedos da direita, pelo outro lado.
+      this.levarMao('L', pose.arma.localToWorld(_alvo.copy(pose.telha)), giroDaArma,
+        _dedos.set(0.3, -0.25, -0.92), _palma.set(1, 0.05, 0.3), 0.05, direita);
+    }
+  }
+
+  /**
+   * Leva a PALMA de uma mao ate' `alvo`, com os dedos apontando pra `dedos` e a
+   * palma virada pra `palma` (os dois no espaco da arma). O que o IK resolve e'
+   * o pulso, entao ele recebe o alvo ja' recuado do tamanho da mao; depois o
+   * pulso gira pra orientacao pedida, dividindo a torcao com o antebraco.
+   */
+  private levarMao(
+    lado: 'L' | 'R', alvo: THREE.Vector3, arma: THREE.Quaternion,
+    dedos: THREE.Vector3, palma: THREE.Vector3, raio: number, direita: THREE.Vector3,
+  ): void {
+    const o = this.ossos;
+    const [braco, ante, pulso] = lado === 'L' ? [o.bracoL, o.anteL, o.pulsoL] : [o.bracoR, o.anteR, o.pulsoR];
+    const mao = this.maos[lado];
+    dedos.normalize().applyQuaternion(arma);
+    palma.applyQuaternion(arma);
+    palma.addScaledVector(dedos, -palma.dot(dedos)).normalize();
+    alvo.addScaledVector(dedos, -mao.palma * this.escala).addScaledVector(palma, -raio * this.escala);
+
+    const polo = braco.getWorldPosition(_polo).addScaledVector(direita, lado === 'L' ? -0.35 : 0.35);
+    polo.y -= 0.5;
+    ik(braco, ante, this.antebraco[lado], alvo, polo);
+
+    const quero = mao.orientar(dedos, palma, _qMao);
+    // Metade da torcao em volta do antebraco vai nele: toda no pulso, a pele do
+    // punho enrosca feito papel de bala.
+    const atual = pulso.getWorldQuaternion(_q2).invert();
+    const falta = _q3.copy(quero).multiply(atual);
+    if (falta.w < 0) falta.set(-falta.x, -falta.y, -falta.z, -falta.w);
+    const e = eixo(ante, _g);
+    const torcao = 2 * Math.atan2(falta.x * e.x + falta.y * e.y + falta.z * e.z, falta.w);
+    girarNoMundo(ante, _qTorcao.setFromAxisAngle(e, torcao * 0.5));
+    pulso.quaternion.copy(ante.getWorldQuaternion(_q2).invert().multiply(quero));
+    pulso.updateMatrixWorld(true);
+  }
+
+  /** Mao vazia ou corpo caido: dedos soltos, sem perseguir arma nenhuma. */
+  soltarMaos(): void {
+    this.maos.L.fechar('solta');
+    this.maos.R.fechar('solta');
   }
 
   /** Ponto do peito no espaco do bot: e' dali que a arma sai. */
@@ -696,11 +887,11 @@ export class BotBody {
   }
 }
 
-/** Corpo pro bot de indice `i` no time. `null` sem os modelos. */
-export function makeBotBody(team: Team, i: number): BotBody | null {
+/** Corpo de indice `i` pro papel. `null` sem os modelos. */
+export function makeBotBody(papel: Papel, i: number): BotBody | null {
   const c = carregados;
   if (!c) return null;
-  const lista = c.moldes[team];
+  const lista = c.moldes[papel];
   const molde = lista[i % lista.length]!;
   return new BotBody(molde, c.familias[molde.familia]);
 }

@@ -20,6 +20,8 @@ export interface ArmaDeFora {
   /** Mao de apoio e boca do cano, no espaco da arma. */
   telha: THREE.Vector3;
   boca: THREE.Vector3;
+  /** Quanto o punho deita pra tras, em radianos. */
+  inclinaPunho: number;
 }
 
 /**
@@ -30,7 +32,10 @@ const COMPRIMENTO: Partial<Record<WeaponId, number>> = {
   rifle: 0.84, smg: 0.6, shotgun: 0.9, sniper: 1.08, pistol: 0.23, deagle: 0.28, knife: 0.3,
 };
 
-let prontas: Map<WeaponId, ArmaDeFora> | null = null;
+/** O que os inimigos corpo a corpo carregam: nao e' arma do jogador, so' aparencia. */
+export type Aderecos = 'cano' | 'facao' | 'marreta';
+
+let prontas: Map<WeaponId | Aderecos, ArmaDeFora> | null = null;
 let matCor: THREE.MeshStandardMaterial | null = null;
 let matFuzil: THREE.MeshStandardMaterial | null = null;
 
@@ -44,9 +49,10 @@ export function prepararArmasDeFora(modelos: ReadonlyMap<WeaponId, WeaponModel>)
     const modelo = modelos.get(id);
     prontas.set(id, (modelo && doModelo(id, modelo)) ?? deCaixas(id));
   }
+  for (const id of ['cano', 'facao', 'marreta'] as const) prontas.set(id, adereco(id));
 }
 
-export function armaDeFora(id: WeaponId): ArmaDeFora {
+export function armaDeFora(id: WeaponId | Aderecos): ArmaDeFora {
   if (!prontas) prepararArmasDeFora(new Map());
   return prontas!.get(id)!;
 }
@@ -109,7 +115,7 @@ function doModelo(id: WeaponId, modelo: WeaponModel): ArmaDeFora | null {
     const v = p instanceof THREE.Vector3 ? p.clone() : new THREE.Vector3(...p);
     return v.sub(new THREE.Vector3(...pega.punho)).multiplyScalar(k);
   };
-  return { geo: junta, mat, telha: levar(pega.telha), boca: levar(modelo.muzzle) };
+  return { geo: junta, mat, telha: levar(pega.telha), boca: levar(modelo.muzzle), inclinaPunho: pega.inclina };
 }
 
 /** A malha no espaco do rig, com a pose do esqueleto aplicada e a cor nos vertices. */
@@ -182,6 +188,7 @@ function deCaixas(id: WeaponId): ArmaDeFora {
   const partes: THREE.BufferGeometry[] = [];
   const def = WEAPON_DEFS[id];
   const len = COMPRIMENTO[id] ?? 0.1;
+  let inclinaPunho = 0.2;
   const boca = new THREE.Vector3(0, 0.06, 0.13 - len);
   const telha = new THREE.Vector3(0, 0.01, 0.13 - len * 0.42);
   if (def.kind === 'grenade') {
@@ -201,6 +208,8 @@ function deCaixas(id: WeaponId): ArmaDeFora {
       bloco(0.006, 0.02, 0.04, 0, 0.01, -0.235, 0xb9c0c5),
     );
     boca.set(0, 0, -0.25);
+    // Faca em punho de martelo: o cabo corre pelo punho fechado.
+    inclinaPunho = Math.PI / 2;
   } else {
     partes.push(
       bloco(0.05, 0.075, len * 0.62, 0, 0.06, 0.13 - len * 0.36, 0x25282b),
@@ -209,9 +218,49 @@ function deCaixas(id: WeaponId): ArmaDeFora {
     );
     if (len > 0.4) partes.push(bloco(0.034, 0.15, 0.06, 0, -0.03, -0.14, 0x1a1c1e));
   }
-  // `mergeGeometries` exige os mesmos atributos e o mesmo tipo de indice.
+  return { geo: juntar(partes), mat: matCor!, telha, boca, inclinaPunho };
+}
+
+function juntar(partes: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const geo = mergeGeometries(partes, false)!;
   for (const p of partes) p.dispose();
   geo.computeBoundingSphere();
-  return { geo, mat: matCor!, telha, boca };
+  return geo;
+}
+
+/** Tubo ao longo de Z, de `z0` ate' `z1`. */
+const tubo = (r: number, z0: number, z1: number, hex: number, lados = 8): THREE.BufferGeometry =>
+  pintar(new THREE.CylinderGeometry(r, r, Math.abs(z1 - z0), lados)
+    .rotateX(Math.PI / 2).translate(0, 0, (z0 + z1) / 2), hex);
+
+function adereco(id: Aderecos): ArmaDeFora {
+  const partes: THREE.BufferGeometry[] = [];
+  let ponta = -0.5;
+  if (id === 'cano') {
+    // Cano de vapor arrancado, com o flange na ponta.
+    ponta = -0.62;
+    partes.push(
+      tubo(0.019, 0.12, -0.56, 0x7d8587), tubo(0.024, 0.13, 0.02, 0x3a2a22),
+      tubo(0.034, -0.52, -0.62, 0x6e4a35, 6), tubo(0.052, -0.585, -0.605, 0x565d60, 6),
+    );
+  } else if (id === 'facao') {
+    ponta = -0.52;
+    partes.push(
+      bloco(0.028, 0.036, 0.13, 0, 0, 0.01, 0x2b211a), bloco(0.03, 0.05, 0.012, 0, 0, -0.06, 0x4a4f52),
+      bloco(0.006, 0.052, 0.36, 0, -0.004, -0.245, 0x9aa3a7), bloco(0.005, 0.036, 0.09, 0, 0.004, -0.465, 0x9aa3a7),
+      bloco(0.0075, 0.008, 0.44, 0, 0.024, -0.285, 0x3f4649),
+    );
+  } else {
+    // Marreta de estaleiro: cabo longo de madeira, cabeca de aco com a faixa gasta.
+    ponta = -0.86;
+    partes.push(
+      tubo(0.021, 0.16, -0.8, 0x7a5a36), tubo(0.025, 0.17, 0.02, 0x2a2521),
+      bloco(0.13, 0.3, 0.13, 0, 0, -0.8, 0x4b5256), bloco(0.136, 0.05, 0.136, 0, 0.1, -0.8, 0xc9a227),
+      bloco(0.136, 0.05, 0.136, 0, -0.1, -0.8, 0xc9a227),
+    );
+  }
+  return {
+    geo: juntar(partes), mat: matCor!, inclinaPunho: Math.PI / 2,
+    telha: new THREE.Vector3(0, 0, -0.3), boca: new THREE.Vector3(0, 0, ponta),
+  };
 }

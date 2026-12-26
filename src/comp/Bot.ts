@@ -154,7 +154,7 @@ export function disposeBotGeometries(): void {
  * telha da propria arma (ver `armasDeFora`).
  */
 const PEGADA: Record<Empunhadura, [number, number, number]> = {
-  longa: [0.11, 0.02, -0.17],
+  longa: [0.11, 0.055, -0.18],
   curta: [0.05, 0.02, -0.36],
   faca: [0.2, -0.3, -0.24],
   granada: [0.22, 0.25, 0.05],
@@ -165,8 +165,6 @@ const DESCANSO = { arma: [0.1, -0.2, -0.24], giro: [-0.5, 1.02] } as const;
 const PACK_ALTURA = 1.32;
 
 const _peito = new THREE.Vector3();
-const _punho = new THREE.Vector3();
-const _telha = new THREE.Vector3();
 
 // ---------------------------------------------------------------------------
 
@@ -1118,11 +1116,14 @@ export class Bot implements Agent {
     const peito = corpo.peito(_peito);
     this.gunMesh.position.set(peito.x + pega[0], peito.y + pega[1], peito.z + pega[2]);
     if (descanso) this.gunMesh.rotation.set(DESCANSO.giro[0], DESCANSO.giro[1], 0, 'YXZ');
-    else this.gunMesh.rotation.set(empunhadura === 'faca' ? pitch * 0.3 - 0.5 : pitch, 0, 0, 'XYZ');
+    else this.gunMesh.rotation.set(empunhadura === 'faca' ? pitch * 0.3 + 0.55 : pitch, 0, 0, 'XYZ');
     this.gunMesh.visible = !this.povHidden && (def.kind !== 'grenade' || this.pendingThrow !== null);
-    _telha.copy(armaDeFora(this.current).telha);
-    _punho.set(0, 0, 0);
-    corpo.bracos({ frente, lado, agachado: this.crouchT, pitch, empunhadura, arma: this.gunMesh, punho: _punho, telha: _telha });
+    // Granada so' ocupa a mao no gesto do lance; fora dele os bracos seguem a clipe.
+    if (empunhadura === 'granada' && this.pendingThrow === null) corpo.soltarMaos();
+    else {
+      const { telha, inclinaPunho } = armaDeFora(this.current);
+      corpo.bracos({ frente, lado, agachado: this.crouchT, pitch, empunhadura, arma: this.gunMesh, telha, inclinaPunho });
+    }
 
     this.packMesh.position.set(peito.x, peito.y - PACK_ALTURA, peito.z - 0.02);
     corpo.raiz.visible = !this.povHidden;
@@ -1143,6 +1144,7 @@ export class Bot implements Agent {
       this.gunMesh.visible = false;
       this.group.updateMatrixWorld(true);
       corpo.animar(dt * (1 - this.deathT), { frente: 0, lado: 0, agachado: 0, pitch: 0, empunhadura: 'granada' });
+      corpo.soltarMaos();
       corpo.raiz.visible = !this.povHidden;
     }
   }

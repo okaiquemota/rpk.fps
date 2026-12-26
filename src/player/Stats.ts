@@ -50,22 +50,22 @@ export interface Upgrade {
 export const UPGRADES: Upgrade[] = [
   {
     id: 'damage', name: 'Municao pesada', maxStacks: 5,
-    description: '+18% de dano com todas as armas',
+    description: '18% mais dano com todas as armas',
     apply: (s) => { s.damageMult *= 1.18; },
   },
   {
     id: 'firerate', name: 'Gatilho leve', maxStacks: 4,
-    description: '+15% de cadencia de tiro',
+    description: 'Atira 15% mais rapido',
     apply: (s) => { s.fireRateMult *= 1.15; },
   },
   {
     id: 'reload', name: 'Maos rapidas', maxStacks: 3,
-    description: 'Recarga 25% mais rapida',
+    description: 'Recarrega 25% mais rapido',
     apply: (s) => { s.reloadMult *= 0.75; },
   },
   {
     id: 'mag', name: 'Pente estendido', maxStacks: 3,
-    description: '+40% de balas no carregador',
+    description: 'Pente com 40% mais balas',
     apply: (s) => { s.magSizeMult *= 1.4; },
   },
   {
@@ -75,27 +75,27 @@ export const UPGRADES: Upgrade[] = [
   },
   {
     id: 'speed', name: 'Botas leves', maxStacks: 3,
-    description: '+12% de velocidade de movimento',
+    description: 'Anda e corre 12% mais rapido',
     apply: (s) => { s.moveSpeedMult *= 1.12; },
   },
   {
     id: 'health', name: 'Colete reforcado', maxStacks: 4,
-    description: '+30 de vida maxima, e cura na hora',
+    description: 'Vida maxima 30 pontos maior, e cura na hora',
     apply: (s) => { s.maxHealthBonus += 30; },
   },
   {
     id: 'lifesteal', name: 'Adrenalina', maxStacks: 4,
-    description: '+6 de vida a cada abate',
+    description: 'Cada abate devolve 6 de vida',
     apply: (s) => { s.lifestealPerKill += 6; },
   },
   {
     id: 'armor', name: 'Placas balisticas', maxStacks: 3,
-    description: '+35 de colete no comeco de cada onda',
+    description: 'Ganha 35 de colete no comeco de cada onda',
     apply: (s) => { s.armorPerWave += 35; },
   },
   {
     id: 'headshot', name: 'Mira cirurgica', maxStacks: 3,
-    description: '+35% de dano em acerto na cabeca',
+    description: '35% mais dano em acerto na cabeca',
     apply: (s) => { s.headshotMult *= 1.35; },
   },
   {

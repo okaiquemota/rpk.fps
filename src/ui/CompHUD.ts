@@ -196,10 +196,10 @@ export class CompHUD {
   // topo
   // ------------------------------------------------------------------
 
-  setTopBar(us: number, them: number, team: Team, timer: string, planted: boolean, freeze: boolean,
+  setTopBar(us: number, them: number, team: Team, timer: string, planted: boolean, rotulo: '' | 'Compra' | 'Intervalo',
     nos: Vivo[], eles: Vivo[]): void {
     const v = (l: Vivo[]): string => l.map((x) => `${Math.round(x.vida * 20)}${x.eu ? 'e' : ''}`).join();
-    const chave = `${us}|${them}|${team}|${timer}|${planted}|${freeze}|${v(nos)}|${v(eles)}`;
+    const chave = `${us}|${them}|${team}|${timer}|${planted}|${rotulo}|${v(nos)}|${v(eles)}`;
     if (chave === this.last.topo) return;
     this.last.topo = chave;
     const outro: Team = team === 'atk' ? 'def' : 'atk';
@@ -213,12 +213,12 @@ export class CompHUD {
     this.retratos(this.vivosEles, eles);
 
     this.meio.classList.toggle('carga', planted);
-    this.meio.classList.toggle('compra', freeze);
+    this.meio.classList.toggle('compra', rotulo === 'Compra');
     this.meio.replaceChildren();
     if (planted) this.meio.innerHTML = ICONE.carga;
     else {
       el('b', 'h-num', this.meio, timer);
-      if (freeze) el('small', '', this.meio, 'Tempo de compra');
+      if (rotulo) el('small', '', this.meio, rotulo);
     }
   }
 
@@ -253,7 +253,7 @@ export class CompHUD {
 
   moneyDelta(delta: number, reason: string): void {
     const linha = el('div', delta >= 0 ? 'mais' : 'menos', this.extrato,
-      `${delta >= 0 ? '+' : '\u2212'}${dinheiro(Math.abs(delta))}${reason ? ' ' + reason : ''}`);
+      `${delta >= 0 ? '' : '\u2212'}${dinheiro(Math.abs(delta))}${reason ? ' ' + reason : ''}`);
     setTimeout(() => linha.remove(), 3200);
     while (this.extrato.childElementCount > 4) this.extrato.firstElementChild?.remove();
   }
@@ -263,7 +263,7 @@ export class CompHUD {
     if (chave === this.last.dicaLoja) return;
     this.last.dicaLoja = chave;
     this.dicaLoja.classList.toggle('hidden', segundos === null);
-    if (segundos !== null) this.dicaLoja.innerHTML = `<kbd>B</kbd> abre a loja <span class="h-num">${segundos}</span>`;
+    if (segundos !== null) this.dicaLoja.innerHTML = `<kbd>B</kbd> Abrir a loja <span class="h-num">${segundos} s</span>`;
   }
 
   radio(name: string, text: string, team: Team): void {

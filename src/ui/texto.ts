@@ -9,8 +9,9 @@
  *
  * A solucao fica num lugar so': o codigo continua sem acento e `pt()` acentua
  * na hora de escrever na tela, palavra por palavra, por esta tabela. So' entram
- * palavras que nao mudam de sentido com o acento — "e", "esta", "so" e "la"
- * ficam de fora, e quem precisar delas escreve o escape (`\u00e9`) na frase.
+ * palavras que nao mudam de sentido com o acento. Pras outras vale o jeito que
+ * os comentarios deste projeto ja' usam: apostrofo depois da vogal final. "e'"
+ * sai como "\u00e9", "la'" como "l\u00e1", "so'" como "s\u00f3".
  */
 const ACENTOS: Record<string, string> = {
   voce: 'voc\u00ea', voces: 'voc\u00eas', nao: 'n\u00e3o', ate: 'at\u00e9', ja: 'j\u00e1', tres: 'tr\u00eas',
@@ -35,17 +36,27 @@ const ACENTOS: Record<string, string> = {
   visao: 'vis\u00e3o', resolucao: 'resolu\u00e7\u00e3o', camera: 'c\u00e2mera', video: 'v\u00eddeo', audio: '\u00e1udio',
   musica: 'm\u00fasica', grafico: 'gr\u00e1fico', graficos: 'gr\u00e1ficos', botao: 'bot\u00e3o', botoes: 'bot\u00f5es',
   opcao: 'op\u00e7\u00e3o', opcoes: 'op\u00e7\u00f5es', numeros: 'n\u00fameros', padrao: 'padr\u00e3o', espaco: 'espa\u00e7o',
+  creditos: 'cr\u00e9ditos', pagina: 'p\u00e1gina', tracos: 'tra\u00e7os', triangulos: 'tri\u00e2ngulos',
+  ancora: '\u00e2ncora', distancia: 'dist\u00e2ncia', protecao: 'prote\u00e7\u00e3o', perfuracao: 'perfura\u00e7\u00e3o',
+  comeco: 'come\u00e7o', comeca: 'come\u00e7a', recomecar: 'recome\u00e7ar', pe: 'p\u00e9', agua: '\u00e1gua',
   aceleracao: 'acelera\u00e7\u00e3o', automatico: 'autom\u00e1tico', automatica: 'autom\u00e1tica',
   conclusao: 'conclus\u00e3o', duracao: 'dura\u00e7\u00e3o', usara: 'usar\u00e1', codigo: 'c\u00f3digo',
 };
 
+const AGUDO: Record<string, string> = { a: '\u00e1', e: '\u00e9', i: '\u00ed', o: '\u00f3', u: '\u00fa' };
+
 const maiuscula = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Acentua as palavras conhecidas, mantendo a caixa em que vieram. */
+/** Acentua as palavras conhecidas (e as com apostrofo), mantendo a caixa em que vieram. */
 export function pt(texto: string): string {
-  return texto.replace(/[A-Za-z]+/g, (p) => {
+  return texto.replace(/([A-Za-z]+)(')?/g, (tudo, p: string, apostrofo?: string) => {
     const certo = ACENTOS[p.toLowerCase()];
-    if (!certo) return p;
+    if (!certo) {
+      const vogal = apostrofo ? AGUDO[p.slice(-1).toLowerCase()] : undefined;
+      if (!vogal) return tudo;
+      const solta = p.length === 1 && p === p.toUpperCase();
+      return p.slice(0, -1) + (solta ? vogal.toUpperCase() : vogal);
+    }
     if (p.length > 1 && p === p.toUpperCase()) return certo.toUpperCase();
     return p[0] === p[0]!.toUpperCase() ? maiuscula(certo) : certo;
   });

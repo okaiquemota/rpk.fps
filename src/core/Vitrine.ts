@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { Bot, JeitoDePosar } from '../comp/Bot';
 import type { Team } from '../comp/types';
 import type { ShootingRange } from '../modes/ShootingRange';
+import { devolverCorpo, pegarCorpo, type CorpoDeInimigo } from '../enemies/EnemyBodies';
+import type { EnemyKind } from '../enemies/EnemyTypes';
 import type { WeaponId } from '../weapons/WeaponDefs';
 import type { Level } from '../world/Level';
 import type { GameMode } from './Game';
@@ -23,6 +25,10 @@ interface Figura {
   giro: number;
   arma: WeaponId;
   jeito: JeitoDePosar;
+  /** Inimigo das ondas ou do confronto no lugar do bot (que fica de reserva, sem os modelos). */
+  inimigo?: EnemyKind;
+  /** Quanto o golpe dele ja' subiu, de 0 a 1. */
+  ergue?: number;
 }
 
 interface Cena {
@@ -43,27 +49,29 @@ const ELENCO: Figura[] = [
   { x: 2.05, fundo: 1.9, giro: -0.6, arma: 'rifle', jeito: 'mirando' },
 ];
 
-const CENAS: Record<GameMode, Cena> = {
+export const CENAS: Record<GameMode, Cena> = {
   comp: {
     mapa: 'estaleiro', olho: [7.2, 1.35, 30.6], alvo: [2.2, 1.12, 28.6], fov: 34,
     time: 'sorteio', figuras: ELENCO,
   },
   firefight: {
-    mapa: 'arena', olho: [10, 1.3, 14], alvo: [5.6, 1.1, 10.4], fov: 34, time: 'def',
+    mapa: 'arena', olho: [0.4, 0.95, 24], alvo: [0, 1.18, 18.2], fov: 32, time: 'def',
     figuras: [
-      { x: -0.75, fundo: 0, giro: 0.05, arma: 'rifle', jeito: 'mirando' },
-      { x: 0.7, fundo: 0.5, giro: -0.05, arma: 'rifle', jeito: 'agachado' },
-      { x: 1.9, fundo: 2.4, giro: -0.1, arma: 'rifle', jeito: 'mirando' },
+      { x: -0.75, fundo: 0, giro: 0.12, arma: 'rifle', jeito: 'mirando', inimigo: 'soldier' },
+      { x: 0.75, fundo: 0.9, giro: -0.2, arma: 'rifle', jeito: 'mirando', inimigo: 'soldier' },
+      { x: 2.1, fundo: 2.6, giro: -0.1, arma: 'rifle', jeito: 'mirando', inimigo: 'soldier' },
+      { x: -2.3, fundo: 3.2, giro: 0.25, arma: 'rifle', jeito: 'mirando', inimigo: 'soldier' },
     ],
   },
   waves: {
-    mapa: 'arena', olho: [-9, 1.2, 15.5], alvo: [-11.6, 1.15, 9.6], fov: 36, time: 'atk',
+    mapa: 'arena', olho: [-9.2, 0.85, 15.1], alvo: [-11.6, 1.3, 9.6], fov: 35, time: 'atk',
     figuras: [
-      { x: 0, fundo: 0, giro: 0, arma: 'knife', jeito: 'mirando' },
-      { x: -1.2, fundo: 0.9, giro: 0.2, arma: 'knife', jeito: 'mirando' },
-      { x: 1.2, fundo: 0.7, giro: -0.2, arma: 'knife', jeito: 'mirando' },
-      { x: -2, fundo: 2.6, giro: 0.2, arma: 'knife', jeito: 'mirando' },
-      { x: 2.1, fundo: 2.3, giro: -0.3, arma: 'knife', jeito: 'mirando' },
+      { x: -0.35, fundo: 0, giro: 0.1, arma: 'knife', jeito: 'mirando', inimigo: 'grunt', ergue: 0.85 },
+      { x: 0.95, fundo: 0.5, giro: -0.25, arma: 'knife', jeito: 'mirando', inimigo: 'runner' },
+      { x: -1.6, fundo: 1.2, giro: 0.3, arma: 'knife', jeito: 'mirando', inimigo: 'runner', ergue: 0.6 },
+      { x: 0.35, fundo: 2.4, giro: -0.08, arma: 'knife', jeito: 'mirando', inimigo: 'brute' },
+      { x: 2.3, fundo: 2.2, giro: -0.35, arma: 'knife', jeito: 'mirando', inimigo: 'grunt', ergue: 0.3 },
+      { x: -2.6, fundo: 3.4, giro: 0.35, arma: 'knife', jeito: 'mirando', inimigo: 'shooter' },
     ],
   },
   range: {
@@ -89,6 +97,7 @@ export class Vitrine {
   private troca = 0;
   private relogio = 0;
   private emCena: { bot: Bot; jeito: JeitoDePosar }[] = [];
+  private inimigos: { corpo: CorpoDeInimigo; lugar: THREE.Group; ergue: number }[] = [];
   private readonly olho = new THREE.Vector3();
   private readonly alvo = new THREE.Vector3();
 
@@ -140,9 +149,19 @@ export class Vitrine {
     const time: Team = cena.time === 'sorteio' ? (Math.random() < 0.5 ? 'atk' : 'def') : cena.time;
     this.comp.group.visible = true;
     cena.figuras.forEach((f, i) => {
+      _p.copy(this.alvo).setY(0).addScaledVector(_direita, f.x).addScaledVector(_frente, f.fundo);
+      const corpo = f.inimigo ? pegarCorpo(f.inimigo) : null;
+      if (corpo) {
+        const lugar = new THREE.Group();
+        lugar.position.copy(_p);
+        lugar.rotation.y = deFrente + f.giro;
+        corpo.entrar(lugar);
+        this.group.add(lugar);
+        this.inimigos.push({ corpo, lugar, ergue: f.ergue ?? 0 });
+        return;
+      }
       const bot = this.comp.elenco[i];
       if (!bot) return;
-      _p.copy(this.alvo).setY(0).addScaledVector(_direita, f.x).addScaledVector(_frente, f.fundo);
       bot.setTeam(time);
       bot.strip();
       bot.give(f.arma);
@@ -159,6 +178,11 @@ export class Vitrine {
       bot.group.visible = false;
     }
     this.emCena.length = 0;
+    for (const { corpo, lugar } of this.inimigos) {
+      devolverCorpo(corpo);
+      lugar.removeFromParent();
+    }
+    this.inimigos.length = 0;
     this.comp.group.visible = false;
     this.range.group.visible = false;
   }
@@ -179,6 +203,11 @@ export class Vitrine {
     this.relogio += dt;
     const t = this.relogio;
     this.emCena.forEach(({ bot, jeito }, i) => bot.posar(dt, jeito, Math.sin(t * 0.37 + i * 2.1) * 0.22));
+    // A arma erguida nao fica parada: sobe e desce como quem mede o golpe.
+    this.inimigos.forEach(({ corpo, ergue }, i) => corpo.animar(dt, {
+      frente: 0, lado: 0, pitch: Math.sin(t * 0.5 + i) * 0.03, bate: 0,
+      ergue: ergue === 0 ? 0 : ergue + Math.sin(t * 1.7 + i * 1.9) * 0.12,
+    }));
     // A camera respira em volta do ponto dela, sem nunca parar nem dar volta.
     _frente.subVectors(this.alvo, this.olho).setY(0).normalize();
     _direita.set(-_frente.z, 0, _frente.x);
