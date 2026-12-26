@@ -16,6 +16,7 @@
  * Detecta uma vez so': cada chamada criaria um contexto WebGL descartavel.
  */
 import * as THREE from 'three';
+import type { Qualidade } from '../config';
 
 interface RendererInfo {
   /** Nome legivel do renderizador, pra mostrar no F3. */
@@ -49,6 +50,19 @@ export function detectRenderer(): RendererInfo {
 }
 
 /**
+ * O nivel grafico pra comecar, pelo nome da placa. E' so' o ponto de partida:
+ * quem segura o fps depois e' a resolucao que se ajusta sozinha, e a escolha
+ * fica nos ajustes. Video integrado comeca no meio — ele divide a memoria com o
+ * processador, e o que os passes extras gastam e' justamente memoria.
+ */
+export function qualidadeSugerida(): Qualidade {
+  const { software, nome } = detectRenderer();
+  if (software) return 'baixa';
+  if (/intel(?!.*arc)|radeon\(tm\) graphics|radeon (vega|graphics)|mali|adreno|powervr|apple gpu/i.test(nome)) return 'media';
+  return 'alta';
+}
+
+/**
  * Cria o renderer do jogo.
  *
  * Mora aqui, e nao no `Game`, porque precisa existir ANTES dele: os modelos sao
@@ -56,13 +70,13 @@ export function detectRenderer(): RendererInfo {
  * deles), e textura comprimida so' pode ser decodificada depois que o
  * `KTX2Loader` souber o que esta GPU aceita — o que exige um renderer.
  *
- * Sem GPU, cada amostra extra de suavizacao e' trabalho de CPU multiplicado
- * pela tela inteira: e' dos custos mais caros que existem em software.
+ * Sem suavizacao na TELA de proposito: o que chega nela e' um retangulo ja'
+ * pronto. Quem suaviza a cena e' o alvo do pos-processamento (`core/Pos`).
  */
 export function createRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
   return new THREE.WebGLRenderer({
     canvas,
-    antialias: !detectRenderer().software,
+    antialias: false,
     powerPreference: 'high-performance',
   });
 }

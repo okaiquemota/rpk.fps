@@ -138,6 +138,20 @@ export class Folhas {
     i.addEventListener('change', () => mudar(i.checked));
   }
 
+  private escolha<T extends string>(pai: HTMLElement, nome: string, opcoes: [T, string][], valor: T, mudar: (v: T) => void): void {
+    const l = el('div', 'ajuste escolha', pai);
+    el('b', '', el('span', '', l), nome);
+    const fila = el('div', '', l);
+    for (const [id, texto] of opcoes) {
+      const b = el('button', id === valor ? 'on' : '', fila, texto);
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        fila.querySelectorAll('button').forEach((o) => o.classList.toggle('on', o === b));
+        mudar(id);
+      });
+    }
+  }
+
   // ------------------------------------------------------------------
   // abas
   // ------------------------------------------------------------------
@@ -186,6 +200,8 @@ export class Folhas {
 
   private imagem(p: HTMLElement): void {
     const s = this.ler();
+    this.escolha(p, 'Qualidade', [['baixa', 'Baixa'], ['media', 'Media'], ['alta', 'Alta']], s.quality, (v) => this.mudar({ quality: v }));
+    this.chave(p, 'Segurar os 60 quadros', 'Baixa a resolucao sozinho quando o jogo pesa, e devolve depois.', s.autoResolution, (v) => this.mudar({ autoResolution: v }));
     this.regua(p, 'Resolucao', 'Se o jogo estiver lento, este e\' o ajuste que mais ajuda.', 50, 100, 5, Math.round(s.resolution * 100), (v) => `${v}%`, (v) => this.mudar({ resolution: v / 100 }));
     this.chave(p, 'Numeros de dano', 'O dano salta do alvo a cada acerto.', s.damageNumbers, (v) => this.mudar({ damageNumbers: v }));
   }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GRENADES } from '../config';
 import { AABB, randRange } from '../core/math';
 import type { WeaponId } from '../weapons/WeaponDefs';
+import type { NuvemNaTela } from '../core/Pos';
 import type { Team } from './types';
 
 /** Quem jogou: pra dar o abate (HE) e pra saber de que lado veio. */
@@ -89,6 +90,8 @@ export class GrenadeSystem {
   readonly group = new THREE.Group();
   private live: Live[] = [];
   private smokes: Smoke[] = [];
+  private naTela: NuvemNaTela[] = [];
+  private reservaDeNuvens: NuvemNaTela[] = Array.from({ length: MAX_SMOKES }, () => ({ pos: new THREE.Vector3(), raio: 0 }));
   private puffs: THREE.InstancedMesh;
   /** Deslocamento e tamanho de cada puff, sorteados uma vez. */
   private puffOffset: THREE.Vector3[] = [];
@@ -306,6 +309,19 @@ export class GrenadeSystem {
     const cresce = Math.min(1, s.age / GRENADES.smokeGrow);
     const some = Math.min(1, (GRENADES.smokeLife - s.age) / 2.2);
     return GRENADES.smokeRadius * Math.min(cresce * (2 - cresce), some);
+  }
+
+  /** As nuvens abertas agora, como esferas: a oclusao some atras delas. */
+  nuvens(): readonly NuvemNaTela[] {
+    this.naTela.length = 0;
+    this.smokes.forEach((s, i) => {
+      if (!s.active) return;
+      const n = this.reservaDeNuvens[i]!;
+      n.pos.set(s.pos.x, s.pos.y + GRENADES.smokeHeight / 2, s.pos.z);
+      n.raio = this.smokeRadiusNow(s);
+      this.naTela.push(n);
+    });
+    return this.naTela;
   }
 
   /** Pra bot nao jogar fumaca em cima de fumaca. */

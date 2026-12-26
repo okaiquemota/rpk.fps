@@ -355,16 +355,8 @@ export class Level {
     const sun = new THREE.DirectionalLight(0xffe6bd, 5.2);
     sun.position.copy(SUN_DIR).multiplyScalar(52);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 140;
-    const s = this.size * 0.72;
-    sun.shadow.camera.left = -s;
-    sun.shadow.camera.right = s;
-    sun.shadow.camera.top = s;
-    sun.shadow.camera.bottom = -s;
-    sun.shadow.bias = -0.0006;
-    sun.shadow.normalBias = 0.03;
+    // O tamanho, o enquadramento e a folga saem do `ajustarSombra`.
+    sun.shadow.bias = -0.00004;
     this.sun = sun;
     this.group.add(sun);
     this.group.add(sun.target);
@@ -411,15 +403,50 @@ export class Level {
     this.tactical.group.visible = !arena;
     this.halfX = arena ? this.size / 2 : this.tactical.halfX;
     this.halfZ = arena ? this.size / 2 : this.tactical.halfZ;
-    // O volume de sombra acompanha o mapa: o estaleiro e' mais largo que a
-    // arena, e fora do volume a sombra simplesmente nao existe. Mudar a caixa
-    // da camera de sombra nao recompila nada — so' a contagem de luzes faria.
-    const s = arena ? this.size * 0.72 : Math.hypot(this.halfX, this.halfZ) + 2;
-    const cam = this.sun.shadow.camera;
-    cam.left = -s; cam.right = s; cam.top = s; cam.bottom = -s;
-    cam.far = arena ? 140 : 190;
-    this.sun.position.copy(SUN_DIR).multiplyScalar(arena ? 52 : 80);
+    this.ajustarSombra();
+  }
+
+  /** Lado do mapa de sombra em texels, e o quanto a borda dela amacia. */
+  qualidadeDaSombra(lado: number, borda: number): void {
+    const s = this.sun.shadow;
+    if (s.mapSize.x !== lado) {
+      s.mapSize.set(lado, lado);
+      s.map?.dispose();
+      s.map = null;
+    }
+    s.radius = borda;
+    this.ajustarSombra();
+  }
+
+  /**
+   * Enquadra a camera de sombra no mapa de agora: a caixa e' a projecao dos
+   * cantos do mapa no plano do sol, justa. Um circulo em volta do mapa gastava
+   * 40% dos texels no vazio. Mudar esta caixa nao recompila nada — so' a
+   * contagem de luzes faria.
+   *
+   * A folga contra a superficie se sombrear sozinha sai do tamanho do texel, e
+   * vai toda no deslocamento pela NORMAL. O `bias` fixo que havia aqui valia 11
+   * cm nesta camera: a sombra comecava longe do pe' e todo mundo flutuava.
+   */
+  private ajustarSombra(): void {
+    const s = this.sun.shadow;
+    const cam = s.camera;
+    this.sun.position.copy(SUN_DIR).multiplyScalar(110);
+    const mundo = new THREE.Matrix4().lookAt(this.sun.position, this.sun.target.position, cam.up)
+      .setPosition(this.sun.position).invert();
+    const caixa = new THREE.Box3();
+    const p = new THREE.Vector3();
+    for (const x of [-this.halfX - 2, this.halfX + 2]) {
+      for (const z of [-this.halfZ - 2, this.halfZ + 2]) {
+        for (const y of [0, WORLD.wallHeight]) caixa.expandByPoint(p.set(x, y, z).applyMatrix4(mundo));
+      }
+    }
+    cam.left = caixa.min.x; cam.right = caixa.max.x;
+    cam.bottom = caixa.min.y; cam.top = caixa.max.y;
+    cam.near = Math.max(1, -caixa.max.z - 30); cam.far = -caixa.min.z + 1;
     cam.updateProjectionMatrix();
+    const texel = Math.max(cam.right - cam.left, cam.top - cam.bottom) / s.mapSize.x;
+    s.normalBias = (s.radius + 0.6) * texel * 0.95;
   }
 
   /** So' pro aquecimento: arena e estaleiro ao mesmo tempo na tela. */

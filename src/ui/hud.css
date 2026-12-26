@@ -577,4 +577,4 @@
 #hud:not([data-modo='range']) .h-treino { display: none; }
 /* Com a loja ou o placar abertos, o resto cala. */
 #hud.com-loja :is(#crosshair, .h-slots, .h-arma, .c-faixa, .c-dica-loja, .c-dica) { visibility: hidden; }
-#hud.com-placar :is(#crosshair, .c-faixa, .h-abate, .c-morte, .c-dica-loja, .h-dica, .h-aviso) { visibility: hidden; }
+#hud.com-placar :is(#crosshair, .c-faixa, .h-abate, .c-morte, .c-dica-loja, .h-dica, .h-aviso, .h-recarga) { visibility: hidden; }
