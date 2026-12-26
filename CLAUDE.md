@@ -173,6 +173,9 @@ vermelho e' avermelhado e que a arma escurece dentro do galpao.
 - O environment vem do proprio ceu. Com o `RoomEnvironment` do three, o conteiner ao sol
   refletia uma sala fechada. Cena nova sem `environment` deixa metal preto.
 - Cada arranjo (arena, arena vazia do campo de tiro, estaleiro) tem a sua carta.
+- **Lampada tambem rebate** (`Cozinha.acender`): sem isso, face virada pra longe dos refletores
+  do galpao saia preta. E vertice enterrado em outra peca nunca reparte a conta dele com os
+  vizinhos: eram riscos pretos nas quinas de tudo que e' de madeira.
 - **A caixa da sombra e' justa no mapa, e a folga vai na NORMAL.** O `bias` fixo antigo valia
   11 cm: a sombra comecava longe do pe' e todo mundo flutuava.
 - Intensidade de luz no three e' fisica (~pi vezes a do modo antigo).

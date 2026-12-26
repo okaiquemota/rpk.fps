@@ -41,6 +41,16 @@ export interface Lampada { x: number; y: number; z: number; cor: THREE.Color; al
 
 const CELULA = 2;
 
+/** De quanto em quanto o ponto se afasta da face, em metros, procurando ar livre. */
+const PRA_FORA = [0.04, 0.24, 0.7];
+
+/** Pra que lado a face olha: de cima, dos lados (a media dos quatro) e de baixo. */
+const FACES = [
+  [[0, 1, 0]],
+  [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]],
+  [[0, -1, 0]],
+] as const;
+
 /** Raios contra as caixas do mapa, com uma grade no chao pra nao testar todas. */
 export class Tracador {
   private readonly caixas: Float32Array;
@@ -153,10 +163,59 @@ export class Cozinha {
   private leques = new Map<string, Leque>();
   private readonly sol: THREE.Color;
   private readonly chao: { r: number; g: number; b: number };
+  /** O que as lampadas mandam em cada celula, virado pra cima, pros lados e pra baixo. */
+  private readonly acesas: Float32Array;
 
   constructor(readonly tr: Tracador, private readonly lampadas: readonly Lampada[], corDoChao: THREE.Color) {
     this.sol = new THREE.Color(SOL.cor).multiplyScalar(SOL.forca);
     this.chao = corDoChao;
+    this.acesas = this.acender();
+  }
+
+  /**
+   * Lampada tambem rebate. Sem isto, toda face virada pra longe dos refletores do
+   * galpao ficava no piso do calculo, e um caixote no meio da area B saia preto.
+   * Uma conta por celula basta: e' luz que chega ao outro lado ja' espalhada.
+   */
+  private acender(): Float32Array {
+    const { cols, rows, halfX, halfZ } = this.tr;
+    const mapa = new Float32Array(cols * rows * 9);
+    const tapada: number[] = [];
+    const o = { r: 0, g: 0, b: 0 };
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const x = -halfX + (c + 0.5) * CELULA, z = -halfZ + (r + 0.5) * CELULA;
+      if (!this.lampadas.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < p.alcance ** 2)) continue;
+      const y = this.tr.dentro(x, 1.1, z) ? 1.9 : 1.1;
+      if (this.tr.dentro(x, y, z)) { tapada.push(r * cols + c); continue; }
+      FACES.forEach((lados, f) => {
+        o.r = o.g = o.b = 0;
+        for (const [nx, ny, nz] of lados) this.dasLampadas(x, y, z, nx, ny, nz, o);
+        mapa.set([o.r / lados.length, o.g / lados.length, o.b / lados.length], ((r * cols + c) * 3 + f) * 3);
+      });
+    }
+    // Celula tomada por uma pilha herda de quem encosta nela: o tampo do engradado
+    // de baixo tambem esta' aceso.
+    const muro = new Set(tapada);
+    for (const k of tapada) {
+      const vizinhas = [k - 1, k + 1, k - cols, k + cols].filter((v) => v >= 0 && v < cols * rows && !muro.has(v));
+      for (let i = 0; i < 9 && vizinhas.length; i++) mapa[k * 9 + i] = vizinhas.reduce((s, v) => s + mapa[v * 9 + i]!, 0) / vizinhas.length;
+    }
+    return mapa;
+  }
+
+  /** Soma em `out` a luz direta das lampadas que este ponto enxerga. */
+  private dasLampadas(x: number, y: number, z: number, nx: number, ny: number, nz: number, out: { r: number; g: number; b: number }): void {
+    for (const p of this.lampadas) {
+      const dx = p.x - x, dy = p.y - y, dz = p.z - z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > p.alcance * p.alcance) continue;
+      const d = Math.sqrt(d2);
+      const cos = (dx * nx + dy * ny + dz * nz) / d;
+      if (cos <= 0 || this.tr.raio(x, y, z, dx / d, dy / d, dz / d, d - 0.3, true) !== Infinity) continue;
+      const some = Math.max(0, 1 - (d2 / (p.alcance * p.alcance)) ** 2);
+      const k = (cos * some * some) / (d2 + 0.6);
+      out.r += p.cor.r * k; out.g += p.cor.g * k; out.b += p.cor.b * k;
+    }
   }
 
   private leque(nx: number, ny: number, nz: number, n: number): Leque {
@@ -183,7 +242,7 @@ export class Cozinha {
 
   /** A luz que chega num ponto com esta normal, em `n` raios. */
   ponto(x: number, y: number, z: number, nx: number, ny: number, nz: number, n: number, out: Recebe): Recebe {
-    const { tr, sol } = this;
+    const { tr, sol, acesas } = this;
     const l = this.leque(nx, ny, nz, n);
     let r = 0, g = 0, b = 0, ceu = 0;
     for (let i = 0; i < n * 3; i += 3) {
@@ -198,24 +257,19 @@ export class Cozinha {
       }
       const hx = tr.nx, hy = tr.ny, hz = tr.nz;
       const cor = tr.qual < 0 ? this.chao : tr.corpos[tr.qual]!.cor;
+      const px = x + dx * t, py = y + dy * t, pz = z + dz * t;
       const cosseno = hx * SUN_DIR.x + hy * SUN_DIR.y + hz * SUN_DIR.z;
       let luz = 0;
-      if (cosseno > 0 && tr.aoSol(x + dx * t + hx * 0.02, y + dy * t + hy * 0.02, z + dz * t + hz * 0.02)) luz = cosseno;
-      r += cor.r * (sol.r * luz + RESTO); g += cor.g * (sol.g * luz + RESTO); b += cor.b * (sol.b * luz + RESTO);
+      if (cosseno > 0 && tr.aoSol(px + hx * 0.02, py + hy * 0.02, pz + hz * 0.02)) luz = cosseno;
+      // A face pertence a celula da frente dela; o alto do telhado nao ve' lampada.
+      const c = Math.floor((px + hx * 0.6 + tr.halfX) / CELULA), f = Math.floor((pz + hz * 0.6 + tr.halfZ) / CELULA);
+      const k = py < 6 && c >= 0 && f >= 0 && c < tr.cols && f < tr.rows ? ((f * tr.cols + c) * 3 + (hy > 0 ? 0 : hy < 0 ? 2 : 1)) * 3 : -1;
+      r += cor.r * (sol.r * luz + RESTO + (k < 0 ? 0 : acesas[k]!));
+      g += cor.g * (sol.g * luz + RESTO + (k < 0 ? 0 : acesas[k + 1]!));
+      b += cor.b * (sol.b * luz + RESTO + (k < 0 ? 0 : acesas[k + 2]!));
     }
     out.r = r / n; out.g = g / n; out.b = b / n; out.ceu = ceu / n;
-
-    for (const p of this.lampadas) {
-      const dx = p.x - x, dy = p.y - y, dz = p.z - z;
-      const d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 > p.alcance * p.alcance) continue;
-      const d = Math.sqrt(d2);
-      const cos = (dx * nx + dy * ny + dz * nz) / d;
-      if (cos <= 0 || tr.raio(x, y, z, dx / d, dy / d, dz / d, d - 0.3, true) !== Infinity) continue;
-      const some = Math.max(0, 1 - (d2 / (p.alcance * p.alcance)) ** 2);
-      const k = (cos * some * some) / (d2 + 0.6);
-      out.r += p.cor.r * k; out.g += p.cor.g * k; out.b += p.cor.b * k;
-    }
+    this.dasLampadas(x, y, z, nx, ny, nz, out);
     return out;
   }
 
@@ -227,6 +281,8 @@ export class Cozinha {
    * Vertices no mesmo lugar e virados pro mesmo lado dividem a conta. `grao` e'
    * quantos lugares ha' num metro: o parafuso de uma porta nao precisa de luz
    * propria, e com grao 2 os milhares de miudezas custam menos que uma parede.
+   * So' quem enxerga reparte: o preto de um vertice enterrado passava pras ripas de
+   * fora, e a quina do engradado saia com um risco preto.
    */
   assar(geo: THREE.BufferGeometry, raios: number, grao: number): THREE.BufferAttribute {
     const pos = geo.getAttribute('position') as THREE.BufferAttribute;
@@ -243,16 +299,17 @@ export class Cozinha {
         + ((Math.round(nx * 2) + 2) * 25 + (Math.round(ny * 2) + 2) * 5 + Math.round(nz * 2) + 2) * 8320 * 8320 * 1024;
       const ja = feitos.get(chave);
       if (ja !== undefined) {
-        if (luz[ja * 4 + 3] === 0 && luz[ja * 4] === 0) cego.push(i);
-        else for (let k = 0; k < 4; k++) luz[i * 4 + k] = luz[ja * 4 + k]!;
+        for (let k = 0; k < 4; k++) luz[i * 4 + k] = luz[ja * 4 + k]!;
         continue;
       }
-      feitos.set(chave, i);
-      let x = px + nx * 0.04, y = Math.max(py + ny * 0.04, 0.03), z = pz + nz * 0.04;
-      if (this.tr.dentro(x, y, z)) {
-        x += nx * 0.2; y += ny * 0.2; z += nz * 0.2;
-        if (this.tr.dentro(x, y, z)) { cego.push(i); continue; }
+      // A caixa do calculo e' mais gorda que a peca desenhada: anda pra fora ate' sair.
+      let x = 0, y = 0, z = 0, preso = true;
+      for (const d of PRA_FORA) {
+        x = px + nx * d; y = Math.max(py + ny * d, 0.03); z = pz + nz * d;
+        if (!(preso = this.tr.dentro(x, y, z))) break;
       }
+      if (preso) { cego.push(i); continue; }
+      feitos.set(chave, i);
       this.ponto(x, y, z, nx, ny, nz, raios, o);
       guardar(luz, i, o);
     }
