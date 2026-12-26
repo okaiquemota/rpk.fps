@@ -58,6 +58,8 @@ export interface Empunhadura {
   tiro?: Sequencia & { dura: number };
   /** O ferrolho que volta sozinho a cada tiro: quanto anda, e se fica aberto sem bala. */
   ferrolho?: { curso: number; tempo: number; trava?: number };
+  /** Janela de ejecao: de onde a capsula sai, pra onde (m/s) e quantos segundos depois do tiro. */
+  janela?: { em: Ponto; vai: Ponto; quando?: number };
 }
 
 /** Fora da tela, embaixo: onde a mao pega e larga o que nao se ve'. */
@@ -85,6 +87,7 @@ export const EMPUNHADURAS: Partial<Record<WeaponId, Empunhadura>> = {
     esquerda: { pose: 'apoio', em: [-0.022, -0.012, 0.042], dedos: [0.35, -0.2, -0.92], palma: [0.92, 0.05, 0.36] },
     cotovelos: [[0.32, -0.42, 0.16], [-0.17, -0.44, 0.12]],
     ferrolho: { curso: 0.03, tempo: 0.11, trava: 0.79 },
+    janela: { em: [-0.008, 0.075, -0.03], vai: [1.5, 1.9, 0.5] },
     postos: {
       pente: { pose: 'pente', em: [-0.02, -0.075, 0.068], dedos: [0.35, 0.72, -0.6], palma: [0.75, 0.1, 0.62], com: 'pente' },
     },
@@ -104,6 +107,7 @@ export const EMPUNHADURAS: Partial<Record<WeaponId, Empunhadura>> = {
     esquerda: { pose: 'apoio', em: [-0.022, -0.02, 0.06], dedos: [0.35, -0.2, -0.92], palma: [0.92, 0.05, 0.36] },
     cotovelos: [[0.32, -0.42, 0.16], [-0.17, -0.44, 0.12]],
     ferrolho: { curso: 0.032, tempo: 0.14, trava: 0.79 },
+    janela: { em: [-0.006, 0.065, -0.02], vai: [1.7, 2.1, 0.6] },
     postos: {
       pente: { pose: 'pente', em: [-0.02, -0.066, 0.092], dedos: [0.35, 0.72, -0.6], palma: [0.75, 0.1, 0.62], com: 'pente' },
     },
@@ -122,6 +126,7 @@ export const EMPUNHADURAS: Partial<Record<WeaponId, Empunhadura>> = {
     direita: noPunho('smg'),
     esquerda: { pose: 'telha', em: [-0.031, 0.058, -0.215], dedos: [0.74, 0.12, -0.66], palma: [-0.3, 0.94, 0.05] },
     cotovelos: [[0.32, -0.36, 0.3], [-0.24, -0.5, -0.02]],
+    janela: { em: [-0.012, 0.07, -0.1], vai: [2.3, 1.2, 0.4] },
     postos: {
       pente: { pose: 'pente', em: [-0.03, -0.045, -0.15], dedos: [0.55, 0.6, -0.58], palma: [0.62, 0.2, 0.75], com: 'pente' },
     },
@@ -138,6 +143,7 @@ export const EMPUNHADURAS: Partial<Record<WeaponId, Empunhadura>> = {
     direita: noPunho('rifle'),
     esquerda: { pose: 'telha', em: [-0.127, 0.15, -0.075], dedos: [0.74, 0.12, -0.66], palma: [-0.3, 0.94, 0.05] },
     cotovelos: [[0.32, -0.33, 0.34], [-0.18, -0.46, 0.08]],
+    janela: { em: [-0.1, 0.16, 0.02], vai: [2.4, 2.1, -0.2] },
     postos: {
       // No comeco do clipe o pente vem deitado (o topo pra direita): sem um posto
       // proprio, o pulso dava a volta por cima da mao.
@@ -160,6 +166,7 @@ export const EMPUNHADURAS: Partial<Record<WeaponId, Empunhadura>> = {
     direita: { ...noPunho('shotgun', 0.02, -0.012, 0.3), em: [-0.028, 0.022, 0.014] },
     esquerda: { pose: 'telha', em: [-0.04, 0.034, -0.205], dedos: [0.74, 0.12, -0.66], palma: [-0.3, 0.94, 0.05], com: 'bomba' },
     cotovelos: [[0.36, -0.36, 0.3], [-0.24, -0.5, -0.02]],
+    janela: { em: [-0.02, 0.045, -0.09], vai: [1.7, 0.9, 0.3], quando: 0.27 },
     postos: {
       boca: { pose: 'pinca', em: [-0.04, 0.0, -0.075], dedos: [0.42, 0.72, -0.55], palma: [0.3, 0.55, 0.78], leva: 'cartucho' },
       bolso: { pose: 'pinca', em: [-0.1, -0.26, 0.04], dedos: [0.3, 0.75, -0.6], palma: [0.5, 0.3, 0.8] },
@@ -184,6 +191,7 @@ export const EMPUNHADURAS: Partial<Record<WeaponId, Empunhadura>> = {
     direita: noPunho('sniper'),
     esquerda: { pose: 'telha', em: [-0.048, 0.024, -0.2], dedos: [0.74, 0.12, -0.66], palma: [-0.3, 0.94, 0.05] },
     cotovelos: [[0.36, -0.36, 0.3], [-0.24, -0.5, -0.02]],
+    janela: { em: [-0.035, 0.045, -0.09], vai: [1.5, 1.3, 0.3], quando: 0.56 },
     postos: {
       ferrolho: { pose: 'pinca', em: [-0.0165, 0.0365, -0.042], dedos: [-0.35, 0.35, -0.87], palma: [-0.75, 0.45, 0.48], com: 'ferrolho' },
       pente: { pose: 'pente', em: [-0.0485, -0.03, -0.11], dedos: [0.55, 0.6, -0.58], palma: [0.62, 0.2, 0.75], com: 'pente' },

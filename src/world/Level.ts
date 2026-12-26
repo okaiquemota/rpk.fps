@@ -6,9 +6,11 @@ import { BRUMA, Ceu } from './ceu';
 import { Forno } from './forno';
 import { SOL, SUN_DIR, usarCarta, type CartaDeLuz } from './luz';
 import { Materiais } from './Materiais';
+import { Pele } from './Pele';
 import { TacticalMap } from './TacticalMap';
 
 const _losDir = new THREE.Vector3();
+const _face = new THREE.Vector3();
 
 /** Daqui pra cima e' teto, viga e passarela: nao ocupa o chao de ninguem. */
 const TETO = 2.5;
@@ -33,6 +35,10 @@ export class Level {
   /** Meia largura/profundidade da area jogavel agora — muda com o layout. */
   halfX: number = WORLD.arenaSize / 2;
   halfZ: number = WORLD.arenaSize / 2;
+  /** A superficie que se ve', do arranjo de agora: e' nela que a marca de tiro pousa. */
+  pele: Pele;
+  private readonly peleDaArena: Pele;
+  private readonly peleDoEstaleiro: Pele;
   private sun!: THREE.DirectionalLight;
   readonly spawnPoints: THREE.Vector3[] = [];
   readonly playerStart = new THREE.Vector3(0, 0, 18);
@@ -51,6 +57,8 @@ export class Level {
     this.arena = new Arena(this.materiais);
     this.tactical = new TacticalMap(this.materiais);
     this.group.add(this.ceu.group, this.arena.group, this.tactical.group);
+    this.pele = this.peleDaArena = new Pele(this.arena.group, WORLD.arenaSize / 2 + 1, WORLD.arenaSize / 2 + 1);
+    this.peleDoEstaleiro = new Pele(this.tactical.group, this.tactical.halfX + 1, this.tactical.halfZ + 1);
     this.buildLights();
     this.useArenaLayout();
     this.computeSpawnPoints();
@@ -83,6 +91,7 @@ export class Level {
     this.mostrar(true);
     this.arena.mostrarObstaculos(true);
     this.colliders = this.paraCorpo = [...this.arena.casca, ...this.arena.blocos];
+    this.pele.conferir();
     usarCarta(this.arena.carta);
   }
 
@@ -95,6 +104,7 @@ export class Level {
     this.mostrar(true);
     this.arena.mostrarObstaculos(false);
     this.colliders = this.paraCorpo = [...this.arena.casca, ...this.arena.campo, ...extra];
+    this.pele.conferir();
     usarCarta(this.arena.cartaVazia);
   }
 
@@ -113,6 +123,7 @@ export class Level {
     this.tactical.group.visible = !arena;
     // Muro de 9 m em volta esconde mar e morro: nao ha' por que desenhar.
     this.ceu.longe.visible = !arena;
+    this.pele = arena ? this.peleDaArena : this.peleDoEstaleiro;
     this.halfX = arena ? this.size / 2 : this.tactical.halfX;
     this.halfZ = arena ? this.size / 2 : this.tactical.halfZ;
     this.ajustarSombra();
@@ -207,6 +218,29 @@ export class Level {
       const t = rayAABB(from, _losDir, box, dist);
       if (t >= 0 && t < dist) return false;
     }
+    return true;
+  }
+
+  /** Do ultimo `tocar`: a caixa que o raio encontrou, ou nula. */
+  tocada: AABB | null = null;
+
+  /** Ate' onde o raio vai sem bater em nada, no maximo `max`. A face batida sai em `normal`. */
+  tocar(origem: THREE.Vector3, dir: THREE.Vector3, max: number, normal?: THREE.Vector3): number {
+    let perto = max;
+    this.tocada = null;
+    for (const box of this.colliders) {
+      const t = rayAABB(origem, dir, box, perto, _face);
+      if (t < 0 || t >= perto) continue;
+      perto = t;
+      this.tocada = box;
+      normal?.copy(_face);
+    }
+    return perto;
+  }
+
+  /** O sol chega neste ponto? */
+  aoSol(p: THREE.Vector3): boolean {
+    for (const box of this.colliders) if (rayAABB(p, SUN_DIR, box, 90) >= 0) return false;
     return true;
   }
 

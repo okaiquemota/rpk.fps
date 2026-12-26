@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>as figurinhas do combate</title>
+<!--
+  As duas folhas de `src/fx/folhas.ts` fora do jogo: a` esquerda poeira, clarao e
+  fogo; a` direita os buracos, cada um em cima de um muro da superficie dele, com
+  sol rasante. `npm run dev` e abra /scratchpad/figurinhas.html.
+-->
+<style>
+  body { margin: 0; background: #20262c; }
+  canvas { display: block; }
+</style>
+<script type="module">
+import * as THREE from 'three';
+import { Forno } from '/src/world/forno.ts';
+import { assarFolhas } from '/src/fx/folhas.ts';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+const W = innerWidth, H = innerHeight;
+renderer.setSize(W, H);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.25;
+document.body.append(renderer.domElement);
+const forno = new Forno(renderer, 512, 8);
+const f = assarFolhas(forno, 512, 8);
+renderer.autoClear = false;
+renderer.setScissorTest(true);
+
+const olho = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.1, 10);
+olho.position.z = 5;
+const metade = (x, cena) => {
+  const l = Math.min(W / 2, H);
+  renderer.setViewport(x, 0, l, l); renderer.setScissor(x, 0, l, l);
+  renderer.clear(); renderer.render(cena, olho);
+};
+
+const a = new THREE.Scene();
+a.background = new THREE.Color(0x3a4650);
+a.add(new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.ShaderMaterial({
+  uniforms: { t: { value: f.nuvens } }, transparent: true,
+  vertexShader: 'varying vec2 v; void main(){ v = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D t; varying vec2 v; void main(){
+    vec2 q = texture2D(t, v).rg; int c = int(v.y * 4.0) * 4 + int(v.x * 4.0);
+    bool quente = c == 6 || c == 7 || c == 8 || c == 9 || c == 10;
+    vec3 k = quente ? pow(vec3(q.g), vec3(0.6, 1.5, 3.2)) * 1.6 : vec3(0.62, 0.58, 0.5) * (0.55 + 0.7 * q.g);
+    gl_FragColor = vec4(k, smoothstep(0.0, 0.5, q.r)); }`,
+})));
+
+const b = new THREE.Scene();
+const sol = new THREE.DirectionalLight(0xfff0dc, 4.6);
+sol.position.set(3, 4, 4);
+b.add(sol, new THREE.HemisphereLight(0xbcd2ea, 0x8a7f70, 1.6));
+const cor = (c) => c < 3 ? 0x9a948a : c === 3 ? 0x8a4a34 : c < 6 || c === 10 ? 0x2f6f86 : c < 8 ? 0x8a6236 : c < 10 ? 0xc8bb98 : 0x9a948a;
+for (let c = 0; c < 16; c++) {
+  const x = (c % 4) - 1.5, y = Math.floor(c / 4) - 1.5;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ color: cor(c), roughness: 0.8 }));
+  m.position.set(x, y, 0);
+  b.add(m);
+}
+const folha = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshStandardMaterial({
+  ...f.marcas, roughnessMap: f.marcas.orm, metalnessMap: f.marcas.orm, metalness: 1, roughness: 1, transparent: true,
+}));
+folha.position.z = 0.01;
+b.add(folha);
+metade(0, a);
+metade(W / 2, b);
+window.__pronto = "ok";
+</script>

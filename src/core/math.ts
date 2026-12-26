@@ -21,10 +21,10 @@ export const pick = <T>(arr: readonly T[]): T =>
 /** Gaussiana aproximada em [-1, 1], concentrada no centro. Bom pra spread de tiro. */
 export const gaussian = (): number => (Math.random() + Math.random() - 1);
 
-/** Caixa alinhada aos eixos. Tudo no jogo colide como AABB — simples e previsivel. */
 /** Do que a caixa e' feita: decide o buraco, a faisca e o som de bala e de passo. */
-export type Casca = 'concreto' | 'metal' | 'madeira' | 'tijolo' | 'reboco';
+export type Casca = 'concreto' | 'metal' | 'madeira' | 'tijolo' | 'reboco' | 'vidro';
 
+/** Caixa alinhada aos eixos. Tudo no jogo colide como AABB — simples e previsivel. */
 export class AABB {
   constructor(
     public min = new THREE.Vector3(),

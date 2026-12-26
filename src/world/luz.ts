@@ -432,10 +432,29 @@ export function usarCarta(c: CartaDeLuz): void {
   CARTA.uFaixas.value = c.textura.image.height / 3;
 }
 
-/** Quem se mexe: bots, armas no chao, granadas. A luz vem da carta, pelo lugar. */
-export function luzDoLugar<T extends THREE.MeshStandardMaterial>(m: T): T {
+/**
+ * A luz que um grao de po' com albedo 1 devolve ali, na conta do processador:
+ * fumaca e poeira nao tem normal, entao recebem a media do que vem de cima e dos
+ * lados. `sol`: ele chega ate' o ponto?
+ */
+export function luzDoPo(x: number, z: number, sol: boolean, out: THREE.Color): THREE.Color {
+  if (cartaEmUso) {
+    cartaEmUso.em(x, z, 0, out);
+    cartaEmUso.em(x, z, 1, _cor);
+    out.lerp(_cor, 0.6);
+  } else out.setScalar(1.3);
+  if (sol) out.add(_cor.setHex(SOL.cor).multiplyScalar(SOL.forca * 0.55));
+  return out.multiplyScalar(1 / Math.PI);
+}
+
+/**
+ * Quem se mexe: bots, armas no chao, granadas. A luz vem da carta, pelo lugar.
+ * `remendo` mexe no shader antes; `chave` separa os programas.
+ */
+export function luzDoLugar<T extends THREE.MeshStandardMaterial>(m: T, chave = '', remendo?: (s: Remendo) => void): T {
   if (m.userData.luz) return m;
   m.onBeforeCompile = (s) => {
+    remendo?.(s);
     Object.assign(s.uniforms, CARTA);
     s.fragmentShader = `
       uniform sampler2D tCarta;
@@ -454,7 +473,7 @@ export function luzDoLugar<T extends THREE.MeshStandardMaterial>(m: T): T {
         ( ( vec4( geometryPosition, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).xyz,
         ( vec4( normal, 0.0 ) * viewMatrix ).xyz )`)}`;
   };
-  m.customProgramCacheKey = () => 'luz-do-lugar';
+  m.customProgramCacheKey = () => `luz-do-lugar${chave}`;
   m.userData.luz = true;
   return m;
 }

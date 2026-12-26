@@ -1,750 +1,517 @@
 import * as THREE from 'three';
 import { FX } from '../config';
-import { clamp, randRange } from '../core/math';
+import { clamp, pick, randRange, type AABB, type Casca } from '../core/math';
+import type { WeaponId } from '../weapons/WeaponDefs';
+import type { Level } from '../world/Level';
+import { luzDoPo } from '../world/luz';
+import { Capsulas } from './capsulas';
+import { Detonacao } from './detonacao';
+import { MARCA, NUVEM, type Folhas } from './folhas';
+import { Lascas, type Lasca } from './lascas';
+import { Marcas } from './marcas';
+import { NA_FUMACA, Nuvens } from './nuvens';
+import { Riscos } from './riscos';
 
-interface Particle {
-  life: number;
-  maxLife: number;
-  velocity: THREE.Vector3;
-  gravity: number;
-  drag: number;
-  size: number;
-  grow: number;
-  alpha: number;
-}
+const cor = (r: number, g: number, b: number): THREE.Color => new THREE.Color(r, g, b);
 
 /**
- * Um lote de particulas com um unico draw call.
- *
- * Existem duas instancias no jogo porque faisca e fumaca querem blending
- * diferente: faisca soma luz (aditivo), fumaca cobre o que esta' atras
- * (normal). Misturar os dois num material so' deixa a fumaca parecendo vapor
- * brilhante.
+ * O que cada superficie devolve quando leva um tiro. E' por aqui que se le' de
+ * longe onde a bala foi: concreto solta po', chapa solta faisca, madeira lasca.
  */
-class ParticleLayer {
-  readonly points: THREE.Points;
-  private particles: Particle[] = [];
-  private positions: Float32Array;
-  private colors: Float32Array;
-  private sizes: Float32Array;
-  private alphas: Float32Array;
-  private count = 0;
-
-  constructor(private max: number, blending: THREE.Blending, softness: number) {
-    const geo = new THREE.BufferGeometry();
-    this.positions = new Float32Array(max * 3);
-    this.colors = new Float32Array(max * 3);
-    this.sizes = new Float32Array(max);
-    this.alphas = new Float32Array(max);
-    geo.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
-    geo.setAttribute('size', new THREE.BufferAttribute(this.sizes, 1));
-    geo.setAttribute('alpha', new THREE.BufferAttribute(this.alphas, 1));
-    geo.setDrawRange(0, 0);
-
-    const mat = new THREE.ShaderMaterial({
-      uniforms: { uSoftness: { value: softness } },
-      vertexShader: `
-        attribute float size;
-        attribute float alpha;
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          vColor = color;
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          float dist = -mv.z;
-
-          // Sem teto, uma particula perto da camera vira um borrao do tamanho da
-          // tela: a formula de perspectiva explode quando dist tende a zero.
-          gl_PointSize = min(size * (260.0 / max(dist, 0.05)), 110.0);
-
-          // E some de vez quando esta' quase no olho, senao a fumaca do proprio
-          // cano tapa a mira.
-          vAlpha = alpha * smoothstep(0.35, 1.3, dist);
-
-          gl_Position = projectionMatrix * mv;
-        }`,
-      fragmentShader: `
-        uniform float uSoftness;
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          float d = length(gl_PointCoord - vec2(0.5));
-          float a = smoothstep(0.5, uSoftness, d) * vAlpha;
-          if (a < 0.01) discard;
-          gl_FragColor = vec4(vColor, a);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
-      transparent: true,
-      depthWrite: false,
-      blending,
-      vertexColors: true,
-    });
-
-    this.points = new THREE.Points(geo, mat);
-    this.points.frustumCulled = false;
-
-    for (let i = 0; i < max; i++) {
-      this.particles.push({
-        life: 0, maxLife: 1, velocity: new THREE.Vector3(),
-        gravity: 0, drag: 2.2, size: 1, grow: 0, alpha: 1,
-      });
-    }
-  }
-
-  emit(
-    pos: THREE.Vector3, vel: THREE.Vector3, color: THREE.Color,
-    life: number, size: number, gravity: number, drag = 2.2, grow = 0, alpha = 1,
-  ): void {
-    if (this.count >= this.max) return;
-    const i = this.count++;
-    const p = this.particles[i]!;
-    p.life = p.maxLife = life;
-    p.velocity.copy(vel);
-    p.gravity = gravity;
-    p.drag = drag;
-    p.size = size;
-    p.grow = grow;
-    p.alpha = alpha;
-    this.positions[i * 3] = pos.x;
-    this.positions[i * 3 + 1] = pos.y;
-    this.positions[i * 3 + 2] = pos.z;
-    this.colors[i * 3] = color.r;
-    this.colors[i * 3 + 1] = color.g;
-    this.colors[i * 3 + 2] = color.b;
-    this.sizes[i] = size;
-    this.alphas[i] = alpha;
-  }
-
-  update(dt: number): void {
-    let i = 0;
-    while (i < this.count) {
-      const p = this.particles[i]!;
-      p.life -= dt;
-      if (p.life <= 0) {
-        // Swap-remove: troca com a ultima viva e encolhe a contagem.
-        const last = this.count - 1;
-        if (i !== last) {
-          this.particles[i] = this.particles[last]!;
-          this.particles[last] = p;
-          for (let k = 0; k < 3; k++) {
-            this.positions[i * 3 + k] = this.positions[last * 3 + k]!;
-            this.colors[i * 3 + k] = this.colors[last * 3 + k]!;
-          }
-          this.sizes[i] = this.sizes[last]!;
-          this.alphas[i] = this.alphas[last]!;
-        }
-        this.count--;
-        continue;
-      }
-      p.velocity.y -= p.gravity * dt;
-      p.velocity.multiplyScalar(Math.max(0, 1 - p.drag * dt));
-      this.positions[i * 3] += p.velocity.x * dt;
-      this.positions[i * 3 + 1] += p.velocity.y * dt;
-      this.positions[i * 3 + 2] += p.velocity.z * dt;
-
-      const t = p.life / p.maxLife;
-      this.sizes[i] = p.size * (1 + p.grow * (1 - t));
-      this.alphas[i] = t * p.alpha;
-      i++;
-    }
-
-    const geo = this.points.geometry;
-    geo.setDrawRange(0, this.count);
-    geo.attributes.position!.needsUpdate = true;
-    geo.attributes.color!.needsUpdate = true;
-    geo.attributes.size!.needsUpdate = true;
-    geo.attributes.alpha!.needsUpdate = true;
-  }
-
-  clear(): void {
-    this.count = 0;
-    this.points.geometry.setDrawRange(0, 0);
-  }
-
-  dispose(): void {
-    this.points.geometry.dispose();
-    (this.points.material as THREE.Material).dispose();
-  }
+interface Reacao {
+  /** Cor do po' e do material arrancado (albedo linear). */
+  po: THREE.Color;
+  lasca: THREE.Color;
+  forma: Lasca;
+  lascas: number;
+  faiscas: number;
+  /** Comprimento do jato de po', em metros. Zero nao tem jato. */
+  jato: number;
+  nuvens: number;
+  marca: readonly number[];
 }
+const REACOES: Record<Casca, Reacao> = {
+  concreto: { po: cor(0.5, 0.47, 0.42), lasca: cor(0.42, 0.4, 0.37), forma: 'pedra', lascas: 5, faiscas: 3, jato: 0.62, nuvens: 3, marca: MARCA.concreto },
+  reboco: { po: cor(0.66, 0.62, 0.55), lasca: cor(0.7, 0.66, 0.58), forma: 'pedra', lascas: 5, faiscas: 1, jato: 0.7, nuvens: 4, marca: MARCA.reboco },
+  tijolo: { po: cor(0.47, 0.29, 0.21), lasca: cor(0.34, 0.13, 0.08), forma: 'pedra', lascas: 6, faiscas: 2, jato: 0.6, nuvens: 3, marca: MARCA.tijolo },
+  metal: { po: cor(0.3, 0.29, 0.28), lasca: cor(0.3, 0.3, 0.29), forma: 'tinta', lascas: 3, faiscas: 15, jato: 0, nuvens: 1, marca: MARCA.metal },
+  madeira: { po: cor(0.5, 0.38, 0.25), lasca: cor(0.55, 0.37, 0.19), forma: 'ripa', lascas: 7, faiscas: 0, jato: 0.42, nuvens: 2, marca: MARCA.madeira },
+  vidro: { po: cor(0.7, 0.74, 0.76), lasca: cor(0.62, 0.72, 0.74), forma: 'tinta', lascas: 11, faiscas: 0, jato: 0.3, nuvens: 1, marca: MARCA.vidro },
+};
 
-interface Tracer {
-  life: number;
-  from: THREE.Vector3;
-  to: THREE.Vector3;
-  progress: number;
-}
+const SANGUE = cor(0.3, 0.018, 0.012);
+const ESPUMA = cor(0.86, 0.9, 0.92);
+const FULIGEM = cor(0.075, 0.07, 0.066);
+const TERRA = cor(0.4, 0.37, 0.32);
+const FUMACA = cor(0.4, 0.39, 0.38);
+/** Cores que passam de 1: quem acende e' o brilho do `Pos`. */
+const CLARAO = cor(11, 7.2, 3.6);
+const LINGUA = cor(8, 4.6, 1.8);
+const FOGO = cor(3.4, 1.7, 0.75);
+const BRANCO = cor(16, 17, 20);
 
-interface Shell {
-  life: number;
-  velocity: THREE.Vector3;
-  spin: THREE.Vector3;
-  bounces: number;
-  mesh: THREE.Mesh;
-  /**
-   * A capsula existe e ja' voa, mas ainda nao aparece: enquanto estiver em
-   * quadro, a ejecao pertence a` animacao da arma (ver `MARGEM`).
-   */
-  escondida: boolean;
-}
+const MAX_CLAROES = NA_FUMACA.uClarao.value.length;
 
-interface FlashLight {
-  light: THREE.PointLight;
-  life: number;
-  maxLife: number;
-  power: number;
-}
-
-const MAX_TRACERS = 32;
-const MAX_SHELLS = 28;
-/**
- * Quando a capsula do jogo entra em cena: **so' depois de sair da TELA.**
- *
- * Modelo com animacao de tiro cospe o PROPRIO cartucho pela janela de ejecao,
- * preso ao movimento da arma — e ele e' melhor que o nosso naquele instante,
- * porque acompanha o ferrolho. Enquanto os dois dividirem a tela, o que se ve'
- * e' municao em dobro, por menor que a nossa esteja: numa automatica a 720
- * tiros por minuto sai um cartucho novo na janela a cada 5 quadros, entao
- * qualquer capsula nossa visivel tem um cartucho do modelo por perto.
- *
- * Uma regra por DISTANCIA nao resolve isso — so' escolhe o tamanho com que a
- * duplicata aparece. A regra que resolve e' geometrica: a capsula so' aparece
- * quando o ponto dela cai FORA do frustum da camera. Ela continua saindo no
- * mesmo quadro do tiro, com a mesma fisica; o que muda e' que o jogador nunca
- * a ve' nascer.
- *
- * `MARGEM` e' a folga em NDC (1 = borda da tela). Ela cobre o raio da propria
- * capsula: com o centro exatamente na borda, metade dela ainda apareceria.
- */
-const MARGEM = 1.06;
-/**
- * Rede de seguranca, em metros. Com FOV largo e a arma quase no eixo, a capsula
- * pode demorar a cruzar a borda; passando disto ela entra de qualquer jeito, ja'
- * longe o bastante pra nao formar par com o cartucho do modelo.
- */
-const LIBERA = 2.2;
-const MAX_FLASHES = 4;
-const TRACER_LENGTH = 4.5;
-
-function decalTexture(): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const ctx = c.getContext('2d')!;
-  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-  grad.addColorStop(0, 'rgba(10,10,12,0.95)');
-  grad.addColorStop(0.45, 'rgba(20,18,18,0.7)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 64, 64);
-  // lascas irregulares pro buraco nao parecer um circulo perfeito
-  ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  for (let i = 0; i < 8; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const r = 8 + Math.random() * 12;
-    ctx.beginPath();
-    ctx.arc(32 + Math.cos(a) * r, 32 + Math.sin(a) * r, 2 + Math.random() * 4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-const _reflect = new THREE.Vector3();
+const _reflete = new THREE.Vector3();
 const _vel = new THREE.Vector3();
 const _pos = new THREE.Vector3();
-const _ndc = new THREE.Vector3();
-const _olho = new THREE.Vector3();
+const _eixo = new THREE.Vector3();
+const _face = new THREE.Vector3();
+const _cor = new THREE.Color();
+const _onde = new THREE.Vector3();
+const _normal = new THREE.Vector3();
+const _rumo = new THREE.Vector3();
+const BAIXO = new THREE.Vector3(0, -1, 0);
+const CIMA = new THREE.Vector3(0, 1, 0);
 
 /**
- * Feedback visual do combate. Tudo em pools pre-alocados: durante um tiro de
- * escopeta saem 9 impactos no mesmo frame, e alocar nesse momento e' garantia
- * de engasgo no GC.
+ * Retorno visual do combate. Cada familia e' uma malha so', com tudo alocado
+ * antes: um tiro de escopeta sao nove impactos no mesmo quadro, e alocar ali e'
+ * garantia de engasgo.
+ *
+ * | familia    | o que e'                               | arquivo       |
+ * |------------|-----------------------------------------|---------------|
+ * | riscos     | faisca, tracante, ricochete             | `riscos.ts`   |
+ * | nuvens     | po', fumaca, fogo, clarao, respingo     | `nuvens.ts`   |
+ * | lascas     | pedaco arrancado, com queda e quique    | `lascas.ts`   |
+ * | marcas     | buraco, sangue e queimado na parede     | `marcas.ts`   |
+ * | capsulas   | estojo ejetado                          | `capsulas.ts` |
+ * | detonacao  | a carga explodindo, espalhada no tempo  | `detonacao.ts`|
  */
 export class Effects {
   readonly group = new THREE.Group();
-
-  private sparks = new ParticleLayer(FX.maxParticles, THREE.AdditiveBlending, 0.1);
-  private smoke = new ParticleLayer(FX.maxSmoke, THREE.NormalBlending, 0.0);
-
-  private tracers: Tracer[] = [];
-  private tracerMeshes: THREE.Mesh[] = [];
-
-  private shells: Shell[] = [];
-  private flashes: FlashLight[] = [];
-
-  private decals: THREE.Mesh[] = [];
-  private decalIndex = 0;
-
-  private shakeTrauma = 0;
   readonly shakeOffset = new THREE.Vector3();
 
-  /** Tocado quando uma capsula ejetada bate no chao. */
-  onShellLand: (() => void) | null = null;
+  private readonly riscos = new Riscos(FX.maxSparks, FX.maxTracers);
+  private readonly nuvens: Nuvens;
+  private readonly lascas = new Lascas(FX.maxChips);
+  private readonly marcas: Marcas;
+  private readonly capsulas: Capsulas;
+  private readonly detonacao: Detonacao;
+  private readonly claroes: { luz: THREE.PointLight; vida: number; total: number; forca: number }[] = [];
+  private trauma = 0;
+  private readonly olho = new THREE.Vector3();
 
-  private disposables: (THREE.BufferGeometry | THREE.Material | THREE.Texture)[] = [];
+  /** A bala bateu numa parede: `zuniu` quando ela saiu de raspao. */
+  onImpact: ((onde: THREE.Vector3, casca: Casca, zuniu: boolean) => void) | null = null;
+  /** Uma capsula ejetada bateu no chao. */
+  onShellLand: ((onde: THREE.Vector3, plastico: boolean) => void) | null = null;
 
-  /** Recebe a altura do chao pra capsula parar em cima da geometria certa. */
-  constructor(private groundHeightAt: (x: number, z: number, fromY: number) => number) {
-    this.group.add(this.sparks.points);
-    this.group.add(this.smoke.points);
+  constructor(private readonly level: Level, folhas: Folhas) {
+    this.nuvens = new Nuvens(FX.maxPuffs, folhas.nuvens);
+    this.marcas = new Marcas(FX.maxDecals, folhas.marcas, () => level.pele);
+    this.capsulas = new Capsulas(FX.maxShells, (x, z, y) => level.groundHeightAt(x, z, y));
+    this.capsulas.onQuica = (onde, plastico) => this.onShellLand?.(onde, plastico);
+    this.group.add(this.marcas.malha, this.lascas.malha, this.capsulas.group, this.nuvens.malha, this.riscos.malha);
 
-    // --- tracers: caixinhas esticadas, mais baratas e grossas que THREE.Line ---
-    const tracerGeo = new THREE.BoxGeometry(0.022, 0.022, 1);
-    this.disposables.push(tracerGeo);
-    for (let i = 0; i < MAX_TRACERS; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xffd9a0, transparent: true, opacity: 0.9,
-        blending: THREE.AdditiveBlending, depthWrite: false,
-      });
-      const m = new THREE.Mesh(tracerGeo, mat);
-      m.visible = false;
-      m.frustumCulled = false;
-      this.group.add(m);
-      this.tracerMeshes.push(m);
-      this.disposables.push(mat);
-      this.tracers.push({ life: 0, from: new THREE.Vector3(), to: new THREE.Vector3(), progress: 0 });
-    }
-
-    // --- capsulas ejetadas ---
-    //
-    // Medida de estojo de verdade: 7.62x39 tem ~4.6 mm de raio por 39 mm de
-    // comprimento, quase 5 pra 1. A versao anterior era 11 mm por 34 mm — 1.4
-    // pra 1, quase tao larga quanto alta. Ejetada a 24 cm do olho e iluminada
-    // pelo clarao, aquilo nao lia como estojo: lia como uma pepita dourada
-    // flutuando, e foi relatado como "um elemento flutuando enquanto atiro".
-    //
-    // Os seis lados tambem entregavam: de perto, o cilindro virava uma caixa.
-    const shellGeo = new THREE.CylinderGeometry(0.0046, 0.005, 0.039, 8);
-    const shellMat = new THREE.MeshStandardMaterial({
-      color: 0xc9a227, metalness: 0.95, roughness: 0.3,
+    this.detonacao = new Detonacao({
+      nuvens: this.nuvens, riscos: this.riscos, lascas: this.lascas, marcas: this.marcas,
+      acende: (...a) => this.acende(...a),
+      treme: (...a) => this.treme(...a),
+      livre: (de, rumo, max) => level.tocar(de, rumo, max),
+      chaoEm: (x, z, y) => level.groundHeightAt(x, z, y),
     });
-    this.disposables.push(shellGeo, shellMat);
-    for (let i = 0; i < MAX_SHELLS; i++) {
-      const mesh = new THREE.Mesh(shellGeo, shellMat);
-      mesh.visible = false;
-      mesh.castShadow = true;
-      this.group.add(mesh);
-      this.shells.push({
-        life: 0, velocity: new THREE.Vector3(), spin: new THREE.Vector3(),
-        bounces: 0, mesh, escondida: false,
-      });
-    }
 
-    // --- luzes de clarao (tiro e impacto) ---
-    //
     // ATENCAO: estas luzes NUNCA sao escondidas nem removidas. No three, mudar a
     // QUANTIDADE de luzes da cena invalida os programas de shader de todos os
     // materiais, e a recompilacao trava o jogo por centenas de milissegundos —
-    // era isso que engasgava a cada tiro e a cada inimigo morto. Uma luz apagada
-    // aqui e' uma luz com intensity 0, que custa alguns ciclos por fragmento e
-    // nao custa nenhuma recompilacao.
-    for (let i = 0; i < MAX_FLASHES; i++) {
-      const light = new THREE.PointLight(0xffb457, 0, 14, 2);
-      this.group.add(light);
-      this.flashes.push({ light, life: 0, maxLife: 1, power: 0 });
-    }
-
-    // --- decals: buracos de bala reciclados em anel ---
-    const decalTex = decalTexture();
-    this.disposables.push(decalTex);
-    const decalGeo = new THREE.PlaneGeometry(0.17, 0.17);
-    this.disposables.push(decalGeo);
-    for (let i = 0; i < FX.maxDecals; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        map: decalTex, transparent: true, opacity: 0,
-        depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4,
-      });
-      const m = new THREE.Mesh(decalGeo, mat);
-      m.visible = false;
-      this.group.add(m);
-      this.decals.push(m);
-      this.disposables.push(mat);
+    // era isso que engasgava a cada tiro e a cada inimigo morto. Luz apagada aqui
+    // e' luz com intensidade zero.
+    for (let i = 0; i < MAX_CLAROES; i++) {
+      const luz = new THREE.PointLight(0xffb457, 0, 14, 2);
+      this.group.add(luz);
+      this.claroes.push({ luz, vida: 0, total: 1, forca: 0 });
     }
   }
 
-  private static readonly SPARK = new THREE.Color(0xffc46b);
-  private static readonly SPARK_HOT = new THREE.Color(0xfff2c8);
-  private static readonly BLOOD = new THREE.Color(0x9e1f14);
-  private static readonly DUST = new THREE.Color(0x8b8378);
-  private static readonly SMOKE = new THREE.Color(0x4a4742);
-  private static readonly ESPUMA = new THREE.Color(0xe6eef0);
-
   // ------------------------------------------------------------------
-  // clarões e luz
+  // luz
   // ------------------------------------------------------------------
 
-  private lightAt(pos: THREE.Vector3, color: number, power: number, duration: number): void {
-    const f = this.flashes.find((x) => x.life <= 0);
+  /** `alcance` e' ate' onde ela ilumina: mudar isso em jogo nao recompila nada. */
+  private acende(pos: THREE.Vector3, tom: number, forca: number, dura: number, alcance = 14): void {
+    const f = this.claroes.find((x) => x.vida <= 0) ?? (alcance > 14 ? this.claroes[0] : undefined);
     if (!f) return;
-    f.light.position.copy(pos);
-    f.light.color.setHex(color);
-    f.life = f.maxLife = duration;
-    f.power = power;
+    f.luz.position.copy(pos);
+    f.luz.color.setHex(tom);
+    f.luz.distance = alcance;
+    f.vida = f.total = dura;
+    f.forca = forca;
+  }
+
+  private readonly luzAqui = new THREE.Color();
+  private readonly luzOnde = new THREE.Vector3(1e6, 0, 0);
+
+  /**
+   * A luz que o po' recebe neste ponto. Uma rajada bate quase sempre no mesmo
+   * palmo de parede: a menos de meio metro do ultimo, a resposta e' a mesma.
+   */
+  private luzEm(p: THREE.Vector3): THREE.Color {
+    if (this.luzOnde.distanceToSquared(p) > 0.25) {
+      this.luzOnde.copy(p);
+      luzDoPo(p.x, p.z, this.level.aoSol(p), this.luzAqui);
+    }
+    return this.luzAqui;
+  }
+
+  // ------------------------------------------------------------------
+  // tiro
+  // ------------------------------------------------------------------
+
+  /**
+   * Clarao do disparo NA CENA DO MUNDO: a luz na parede do lado e as fagulhas. O
+   * fogo em si so' com `deFora` (tiro de bot): na arma do jogador ele vem preso ao
+   * cano, na cena dela.
+   */
+  muzzleBlast(at: THREE.Vector3, dir: THREE.Vector3, forca: number, deFora = false): void {
+    this.acende(at, 0xffb457, 9 * forca, 0.065);
+    for (let i = 0; i < Math.round(4 * forca); i++) {
+      const v = randRange(5, 14) * forca;
+      this.riscos.faisca(at.x, at.y, at.z,
+        dir.x * v + randRange(-1.8, 1.8), dir.y * v + randRange(-1.2, 1.8), dir.z * v + randRange(-1.8, 1.8),
+        randRange(0.05, 0.14), 0.0016, 0.7, -99, 4, 5);
+    }
+    if (deFora) {
+      this.nuvens.solta(_pos.copy(at).addScaledVector(dir, 0.04), null,
+        { vida: 0.05, tam: 0.2 * forca + 0.06, cor: CLARAO, quadro: NUVEM.estrela, soma: 1, desfaz: 0.3 });
+      this.nuvens.solta(at, null, {
+        vida: 0.05, tam: 0.09 * forca + 0.03, cor: LINGUA, quadro: NUVEM.lingua, soma: 1, desfaz: 0.3,
+        eixo: _eixo.copy(dir).multiplyScalar(0.55 * forca + 0.2),
+      });
+    }
+    // Fumaca que abre e sobe. Nasce adiantada: colada no cano ela tomaria a tela.
+    const luz = this.luzEm(at);
+    for (let i = 0; i < Math.round(2 * forca); i++) {
+      _pos.copy(at).addScaledVector(dir, 0.35 + i * 0.2);
+      _vel.copy(dir).multiplyScalar(randRange(0.8, 2.2)).add(_eixo.set(randRange(-0.2, 0.2), randRange(0.2, 0.6), randRange(-0.2, 0.2)));
+      this.nuvens.solta(_pos, _vel, {
+        vida: randRange(0.4, 0.8), tam: randRange(0.05, 0.09) * forca, cresce: 3.2,
+        cor: FUMACA, luz, alfa: 0.2, quadro: pick(NUVEM.po), peso: -0.6, arrasto: 2.4,
+      });
+    }
+  }
+
+  /** Bala riscando o ar, do cano ate' onde ela bateu. */
+  tracer(de: THREE.Vector3, ate: THREE.Vector3): void { this.riscos.tracante(de, ate); }
+
+  /** Capsula saindo da arma. No fuzil ela so' aparece fora da tela (ver `capsulas.ts`). */
+  ejectShell(arma: WeaponId, de: THREE.Vector3, vel: THREE.Vector3, escondida: boolean): void {
+    // A de um bot do outro lado do mapa nao tem um pixel pra mostrar.
+    if (de.distanceToSquared(this.olho) > 256) return;
+    this.capsulas.ejeta(arma, de, vel, escondida);
   }
 
   /**
-   * Clarão do disparo NA CENA DO MUNDO. O flash preso ao viewmodel ilumina só a
-   * arma; este aqui é o que joga luz na parede ao seu lado e entrega o tiro.
+   * Bala na parede. `vindo` e' a direcao do tiro: com ela o po' e a faisca saem pro
+   * lado do rebate. O ponto e a normal chegam da caixa de colisao; aqui se desce ate'
+   * a superficie que se ve', e e' ela que diz do que a peca e' feita.
    */
-  muzzleBlast(worldPos: THREE.Vector3, direction: THREE.Vector3, strength: number): void {
-    this.lightAt(worldPos, 0xffb457, 19 * strength, 0.065);
+  impact(noPonto: THREE.Vector3, naFace: THREE.Vector3, vindo: THREE.Vector3 | null, caixa: AABB | null, comMarca = true, forca = 1): void {
+    const ponto = _onde.copy(noPonto), normal = _normal.copy(naFace), { pele } = this.level;
+    const casca = pele.pousar(ponto, vindo ?? _rumo.copy(naFace).negate(), normal) ? pele.casca : caixa?.casca ?? 'concreto';
+    const r = REACOES[casca];
+    // 0 e' bala de frente, 1 e' bala que so' raspou.
+    const raso = vindo ? 1 + clamp(vindo.dot(normal), -1, 0) : 0;
+    if (vindo) _reflete.copy(vindo).addScaledVector(normal, -2 * vindo.dot(normal)).normalize();
+    else _reflete.copy(normal);
+    const chao = this.level.groundHeightAt(ponto.x + normal.x * 0.3, ponto.z + normal.z * 0.3, ponto.y + 0.05);
+    const luz = this.luzEm(_pos.copy(ponto).addScaledVector(normal, 0.06));
 
-    // fagulhas de pólvora saindo pela boca do cano
-    for (let i = 0; i < Math.round(5 * strength); i++) {
-      _vel.copy(direction)
-        .multiplyScalar(randRange(4, 13) * strength)
-        .add(new THREE.Vector3(randRange(-1.6, 1.6), randRange(-1.2, 1.6), randRange(-1.6, 1.6)));
-      this.sparks.emit(
-        worldPos, _vel, i % 3 === 0 ? Effects.SPARK_HOT : Effects.SPARK,
-        randRange(0.05, 0.16), randRange(0.8, 2.2), 6, 5.5,
-      );
+    // ---- po' ----
+    if (r.jato > 0) {
+      _eixo.copy(normal).addScaledVector(_reflete, 0.4 + raso * 0.7).normalize().multiplyScalar(r.jato * forca * randRange(0.75, 1.3));
+      this.nuvens.solta(ponto, null, {
+        vida: randRange(0.16, 0.26), tam: 0.17 * forca, cresce: 0.55, cor: r.po, luz, alfa: 0.85, quadro: pick(NUVEM.leque), eixo: _eixo, desfaz: 0.75,
+      });
+    }
+    for (let i = 0; i < r.nuvens; i++) {
+      const v = randRange(0.4, 2.6) * forca;
+      _vel.copy(normal).addScaledVector(_reflete, 0.35).multiplyScalar(v).add(_eixo.set(randRange(-0.4, 0.4), randRange(-0.1, 0.5), randRange(-0.4, 0.4)));
+      this.nuvens.solta(_pos.copy(ponto).addScaledVector(normal, 0.05), _vel, {
+        vida: randRange(0.45, 1.1), tam: randRange(0.07, 0.14) * forca, cresce: randRange(1.8, 3), cor: r.po, luz,
+        alfa: casca === 'metal' ? 0.35 : 0.55, quadro: pick(NUVEM.po), peso: 0.25, arrasto: 3.4, chao,
+      });
     }
 
-    // Fumaça que sobe e abre. Nasce adiantada na direção do tiro: no ponto exato
-    // do cano ela ficaria colada na câmera e tomaria a tela inteira.
-    _pos.copy(worldPos).addScaledVector(direction, 0.5);
-    for (let i = 0; i < Math.round(3 * strength); i++) {
-      _vel.copy(direction)
-        .multiplyScalar(randRange(0.6, 1.8))
-        .add(new THREE.Vector3(randRange(-0.25, 0.25), randRange(0.25, 0.7), randRange(-0.25, 0.25)));
-      this.smoke.emit(
-        _pos, _vel, Effects.SMOKE,
-        randRange(0.4, 0.85), randRange(0.35, 0.7) * strength, -0.5, 1.5, 3, 0.3,
-      );
+    // ---- faisca ----
+    if (r.faiscas > 0) {
+      const muito = casca === 'metal';
+      for (let i = 0; i < r.faiscas; i++) {
+        const v = randRange(2, muito ? 13 : 7) * (0.6 + 0.4 * forca);
+        _vel.copy(_reflete).lerp(normal, Math.random() * 0.6).multiplyScalar(v)
+          .add(_eixo.randomDirection().multiplyScalar(v * 0.42));
+        this.riscos.faisca(ponto.x + normal.x * 0.02, ponto.y + normal.y * 0.02, ponto.z + normal.z * 0.02, _vel.x, _vel.y, _vel.z,
+          randRange(0.12, muito ? 0.55 : 0.3), randRange(0.0014, 0.0026), muito ? 1 : 0.6, chao + 0.01);
+      }
+      if (muito) {
+        this.nuvens.solta(_pos.copy(ponto).addScaledVector(normal, 0.03), null,
+          { vida: 0.05, tam: randRange(0.1, 0.16), cor: CLARAO, alfa: 0.7, quadro: NUVEM.estrela, soma: 1 });
+        this.acende(_pos, 0xffc47a, 5, 0.05);
+      }
     }
+
+    // ---- material arrancado ----
+    for (let i = 0; i < Math.round(r.lascas * forca); i++) {
+      _vel.copy(normal).addScaledVector(_reflete, 0.5).multiplyScalar(randRange(0.8, 3.4))
+        .add(_eixo.set(randRange(-1.1, 1.1), randRange(-0.2, 1.8), randRange(-1.1, 1.1)));
+      this.lascas.solta(_pos.copy(ponto).addScaledVector(normal, 0.03), _vel,
+        randRange(0.006, r.forma === 'ripa' ? 0.026 : 0.019) * (0.7 + 0.3 * forca), r.forma, r.lasca, randRange(1.6, 4.5), chao);
+    }
+
+    // ---- marca e ricochete ----
+    const duro = casca === 'metal' || casca === 'concreto';
+    const zuniu = duro && raso > 0.45 && Math.random() < 0.55;
+    if (zuniu) {
+      _vel.copy(_reflete).add(_eixo.randomDirection().multiplyScalar(0.12)).normalize();
+      this.riscos.tracante(ponto, _pos.copy(ponto).addScaledVector(_vel, randRange(5, 13)), 0.45, 1.6, 95);
+    }
+    if (comMarca) {
+      const raspou = casca === 'metal' && raso > 0.72 && !!vindo;
+      let giro = Math.random() * 6.283;
+      if (casca === 'madeira') giro = (Math.random() - 0.5) * 0.12;
+      else if (raspou) giro = this.giroDe(normal, _reflete);
+      const lado = (casca === 'vidro' ? 0.38 : 0.2) * randRange(0.85, 1.2) * (0.55 + 0.45 * forca);
+      this.marcas.por(ponto, normal, raspou ? MARCA.risco[0] : pick(r.marca), raspou ? lado * 0.8 : lado, giro, 1, raspou ? 1.7 : 1);
+    }
+    this.onImpact?.(ponto, casca, zuniu);
   }
 
+  /** O angulo desta direcao no plano da parede, na base que `Marcas.por` usa. */
+  private giroDe(normal: THREE.Vector3, dir: THREE.Vector3): number {
+    const deitado = Math.abs(normal.y) > 0.9;
+    _eixo.set(0, deitado ? 0 : 1, deitado ? -1 : 0);
+    _face.crossVectors(_eixo, normal).normalize();
+    const x = dir.dot(_face), y = dir.dot(_eixo.crossVectors(normal, _face));
+    return Math.atan2(y, x);
+  }
+
+  /** Bala em gente: respingo na direcao do tiro, e o que passa mancha a parede de tras. */
+  blood(ponto: THREE.Vector3, dir: THREE.Vector3, forte: boolean): void {
+    const luz = this.luzEm(ponto);
+    for (let i = 0; i < (forte ? 5 : 3); i++) {
+      _vel.copy(dir).multiplyScalar(randRange(0.8, forte ? 5.5 : 3.6)).add(_eixo.set(randRange(-0.8, 0.8), randRange(-0.1, 1.5), randRange(-0.8, 0.8)));
+      this.nuvens.solta(ponto, _vel, {
+        vida: randRange(0.26, 0.45), tam: randRange(0.05, forte ? 0.13 : 0.09), cresce: 1.7, cor: SANGUE, luz, alfa: 0.95,
+        quadro: NUVEM.gotas, peso: 8, arrasto: 2, desfaz: 0.4, gira: 0,
+      });
+    }
+    for (let i = 0; i < (forte ? 3 : 2); i++) {
+      _vel.copy(dir).multiplyScalar(randRange(0.4, 2.2)).add(_eixo.set(randRange(-0.4, 0.4), randRange(0, 0.6), randRange(-0.4, 0.4)));
+      this.nuvens.solta(ponto, _vel, {
+        vida: randRange(0.2, 0.42), tam: randRange(0.05, forte ? 0.11 : 0.08), cresce: 1.8, cor: SANGUE, luz, alfa: 0.6, quadro: pick(NUVEM.po), arrasto: 4,
+      });
+    }
+
+    const longe = forte ? 3.4 : 2.2;
+    if (forte || Math.random() < 0.55) {
+      const t = this.mancha(ponto, dir, longe, randRange(0.28, 0.5) * (forte ? 1.35 : 1), randRange(-0.6, 0.6));
+      if (t < longe && !forte) return;
+    }
+    // O que nao chegou na parede cai no chao, um pouco adiante.
+    if (forte || Math.random() < 0.3) this.mancha(_pos.copy(ponto).addScaledVector(dir, randRange(0.15, 0.5)), BAIXO, 2.4, randRange(0.22, 0.46), Math.random() * 6.283);
+  }
+
+  /** Respingo na primeira superficie deste rumo; devolve a que distancia ela esta'. */
+  private mancha(de: THREE.Vector3, dir: THREE.Vector3, longe: number, lado: number, giro: number): number {
+    const t = this.level.tocar(de, dir, longe, _normal);
+    if (t >= longe) return t;
+    _onde.copy(de).addScaledVector(dir, t);
+    this.level.pele.pousar(_onde, dir, _normal);
+    this.marcas.por(_onde, _normal, pick(MARCA.sangue), lado * (0.7 + t * 0.16), giro, randRange(0.75, 0.95));
+    return t;
+  }
+
+  // ------------------------------------------------------------------
+  // granadas
+  // ------------------------------------------------------------------
+
   /**
-   * Explosao: granada ou a carga. Clarao forte e curto, leque de fagulhas e uma
-   * coluna de fumaca escura que sobe devagar — a fumaca e' o que fica na tela
-   * dizendo "foi ali" depois que o clarao some.
+   * Explosao: granada ou a carga. Nesta ordem, que e' a que o olho le': clarao,
+   * bola de fogo, terra jogada pra cima, onda de po' no chao e a coluna de fumaca
+   * que fica dizendo "foi ali".
    */
-  explosion(pos: THREE.Vector3, big = false): void {
-    const k = big ? 2.2 : 1;
-    this.lightAt(pos, 0xffa64a, 150 * k, big ? 0.55 : 0.3);
-    for (let i = 0; i < Math.round(36 * k); i++) {
-      _vel.set(randRange(-1, 1), randRange(0.1, 1.2), randRange(-1, 1)).normalize()
-        .multiplyScalar(randRange(5, 16) * (big ? 1.4 : 1));
-      this.sparks.emit(
-        pos, _vel, i % 3 === 0 ? Effects.SPARK_HOT : Effects.SPARK,
-        randRange(0.25, 0.8), randRange(1.8, 4.5), 9, 2.4,
-      );
+  explosion(onde: THREE.Vector3, grande = false): void {
+    const chao = this.level.groundHeightAt(onde.x, onde.z, onde.y + 0.3);
+    if (grande) { this.detonacao.comeca(onde, chao, this.luzEm(_pos.set(onde.x, chao + 1, onde.z))); return; }
+    const p = new THREE.Vector3(onde.x, Math.max(onde.y, chao + 0.25), onde.z);
+    this.acende(p, 0xffa64a, 62, 0.28);
+    const luz = this.luzEm(p).clone();
+
+    this.nuvens.solta(p, null, { vida: 0.075, tam: 1.3, cresce: 0.5, cor: CLARAO, alfa: 0.8, quadro: NUVEM.brilho, soma: 1 });
+    for (let i = 0; i < 13; i++) {
+      _vel.randomDirection().multiplyScalar(randRange(2.5, 11));
+      _vel.y = Math.abs(_vel.y) * 0.85 + 0.6;
+      this.nuvens.solta(_pos.copy(p).addScaledVector(_vel, 0.03), _vel, {
+        vida: randRange(0.24, 0.58), tam: randRange(0.4, 0.78), cresce: 1, cor: FOGO,
+        quadro: pick(NUVEM.fogo), soma: 0.35, arrasto: 6, peso: -2.5, desfaz: 0.9, gira: randRange(-1.5, 1.5), chao,
+      });
     }
-    for (let i = 0; i < Math.round(16 * k); i++) {
-      _pos.set(pos.x + randRange(-0.6, 0.6) * k, pos.y + randRange(0, 0.8), pos.z + randRange(-0.6, 0.6) * k);
-      _vel.set(randRange(-1.6, 1.6), randRange(0.6, 2.6), randRange(-1.6, 1.6)).multiplyScalar(k);
-      this.smoke.emit(
-        _pos, _vel, i % 2 ? Effects.SMOKE : Effects.DUST,
-        randRange(1.3, 2.6), randRange(1.4, 2.8) * k, -0.4, 1.4, 2.4, 0.6,
-      );
+
+    // Terra jogada pra cima, em jatos.
+    for (let i = 0; i < 9; i++) {
+      _eixo.randomDirection();
+      _eixo.y = Math.abs(_eixo.y) + 0.45;
+      _eixo.normalize().multiplyScalar(randRange(1.6, 3.4));
+      this.nuvens.solta(_pos.set(p.x, chao + 0.02, p.z), null, {
+        vida: randRange(0.35, 0.6), tam: randRange(0.4, 0.7), cresce: 0.45, cor: TERRA, luz, alfa: 0.9, quadro: pick(NUVEM.leque), eixo: _eixo, desfaz: 0.8,
+      });
     }
-    this.addShake(big ? 0.9 : 0.35);
+    // Onda rente ao chao.
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * 6.283 + Math.random() * 0.4;
+      _vel.set(Math.cos(a), 0.05, Math.sin(a)).multiplyScalar(randRange(6, 9));
+      this.nuvens.solta(_pos.set(p.x, chao + 0.22, p.z), _vel, {
+        vida: randRange(0.7, 1.4), tam: randRange(0.35, 0.6), cresce: 1.7, cor: TERRA, luz, alfa: 0.62, quadro: pick(NUVEM.po), arrasto: 4.6, peso: -0.15, chao,
+      });
+    }
+    // Coluna de fumaca: nasce escura dentro do fogo e clareia conforme abre.
+    for (let i = 0; i < 12; i++) {
+      const alto = Math.random();
+      _vel.set(randRange(-2.6, 2.6), 0.8 + alto * 3.4, randRange(-2.6, 2.6));
+      _cor.copy(FULIGEM).lerp(FUMACA, 0.15 + Math.random() * 0.5);
+      this.nuvens.solta(_pos.set(p.x + randRange(-0.5, 0.5), p.y + alto * 0.6, p.z + randRange(-0.5, 0.5)), _vel, {
+        vida: randRange(1.6, 3.4), tam: randRange(0.5, 0.95), cresce: 1.5, cor: _cor, luz, alfa: 0.82,
+        quadro: pick(NUVEM.po), arrasto: 1.7, peso: -0.7, abre: 0.07, chao,
+      });
+    }
+
+    for (let i = 0; i < 38; i++) {
+      _vel.randomDirection();
+      _vel.y = Math.abs(_vel.y) + 0.1;
+      const v = randRange(6, 21);
+      this.riscos.faisca(p.x, p.y, p.z, _vel.x * v, _vel.y * v, _vel.z * v, randRange(0.25, 0.95), randRange(0.003, 0.007), 1.2, chao + 0.01, 13, 1.5);
+    }
+    for (let i = 0; i < 22; i++) {
+      _vel.randomDirection();
+      _vel.set(_vel.x * 5, Math.abs(_vel.y) * 6 + 2, _vel.z * 5).multiplyScalar(randRange(0.5, 1.2));
+      this.lascas.solta(p, _vel, randRange(0.012, 0.042), 'pedra', REACOES.concreto.lasca, randRange(2.5, 6), chao);
+    }
+    this.marcas.por(_onde.set(p.x, chao, p.z), CIMA, MARCA.queimado[0], 2.5, Math.random() * 6.283, 1);
+
+    this.treme(p, 0.62, 20);
   }
 
   /** Estouro da flash: luz branca fortissima por um instante. */
-  flashBurst(pos: THREE.Vector3): void {
-    this.lightAt(pos, 0xf2f4ff, 240, 0.16);
-    for (let i = 0; i < 14; i++) {
-      _vel.set(randRange(-1, 1), randRange(-0.4, 1), randRange(-1, 1)).normalize().multiplyScalar(randRange(3, 8));
-      this.sparks.emit(pos, _vel, Effects.SPARK_HOT, randRange(0.08, 0.2), randRange(2, 4), 2, 3);
+  flashBurst(p: THREE.Vector3): void {
+    this.acende(p, 0xf2f4ff, 150, 0.16);
+    this.nuvens.solta(p, null, { vida: 0.14, tam: 1.1, cresce: 0.6, cor: BRANCO, quadro: NUVEM.brilho, soma: 1 });
+    this.nuvens.solta(p, null, { vida: 0.12, tam: 1.5, cor: BRANCO, quadro: NUVEM.estrela, soma: 1 });
+    for (let i = 0; i < 18; i++) {
+      _vel.randomDirection().multiplyScalar(randRange(4, 12));
+      this.riscos.faisca(p.x, p.y, p.z, _vel.x, _vel.y, _vel.z, randRange(0.1, 0.32), 0.003, 1.6);
+    }
+    const luz = this.luzEm(p);
+    _cor.copy(FUMACA).multiplyScalar(1.6);
+    for (let i = 0; i < 5; i++) {
+      _vel.randomDirection().multiplyScalar(randRange(0.5, 1.4));
+      this.nuvens.solta(p, _vel, { vida: randRange(0.8, 1.5), tam: 0.18, cresce: 2.4, cor: _cor, luz, alfa: 0.4, quadro: pick(NUVEM.po), peso: -0.5, arrasto: 2 });
     }
   }
 
   /** Algo caiu na agua: coluna de espuma e respingo em volta. */
-  splash(pos: THREE.Vector3, forca = 1): void {
-    for (let i = 0; i < Math.round(18 * forca); i++) {
-      _vel.set(randRange(-1.4, 1.4), randRange(2.2, 5.5) * forca, randRange(-1.4, 1.4));
-      this.smoke.emit(pos, _vel, Effects.ESPUMA, randRange(0.4, 0.9), randRange(0.35, 0.9) * forca, 11, 0.8, 0.8, 0.75);
+  splash(p: THREE.Vector3, forca = 1): void {
+    const luz = this.luzEm(p);
+    for (let i = 0; i < 6; i++) {
+      _eixo.set(randRange(-0.4, 0.4), 1, randRange(-0.4, 0.4)).normalize().multiplyScalar(randRange(1.4, 3.1) * forca);
+      this.nuvens.solta(p, null, {
+        vida: randRange(0.4, 0.75), tam: randRange(0.4, 0.75) * forca, cresce: 0.5, cor: ESPUMA, luz, alfa: 0.9, quadro: pick(NUVEM.agua), eixo: _eixo, desfaz: 0.8,
+      });
+    }
+    for (let i = 0; i < Math.round(9 * forca); i++) {
+      _vel.set(randRange(-1.6, 1.6), randRange(2, 5) * forca, randRange(-1.6, 1.6));
+      this.nuvens.solta(p, _vel, { vida: randRange(0.6, 1.1), tam: randRange(0.16, 0.36) * forca, cresce: 1.2, cor: ESPUMA, luz, alfa: 0.9, quadro: NUVEM.gotas, peso: 11, arrasto: 0.7, desfaz: 0.3 });
     }
     for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      _vel.set(Math.cos(a) * 1.8, 0.25, Math.sin(a) * 1.8).multiplyScalar(forca);
-      this.smoke.emit(pos, _vel, Effects.ESPUMA, randRange(0.6, 1), randRange(0.8, 1.2) * forca, 0, 1.6, 1.8, 0.4);
+      const a = (i / 8) * 6.283;
+      _vel.set(Math.cos(a) * 1.7, 0, Math.sin(a) * 1.7).multiplyScalar(forca);
+      this.nuvens.solta(p, _vel, { vida: randRange(0.6, 1.1), tam: 0.32 * forca, cresce: 1.9, cor: ESPUMA, luz, alfa: 0.6, quadro: pick(NUVEM.po), arrasto: 2 });
     }
   }
 
-  /** Granada fumaca estourando: um sopro de po' rente ao chao. */
-  smokePuff(pos: THREE.Vector3): void {
+  /** Granada de fumaca abrindo: um sopro rente ao chao. */
+  smokePuff(p: THREE.Vector3): void {
+    const luz = this.luzEm(_pos.set(p.x, p.y + 0.4, p.z));
+    _cor.copy(FUMACA).multiplyScalar(1.7);
     for (let i = 0; i < 10; i++) {
-      _vel.set(randRange(-2.4, 2.4), randRange(0.2, 1), randRange(-2.4, 2.4));
-      this.smoke.emit(pos, _vel, Effects.DUST, randRange(0.6, 1.2), randRange(0.8, 1.4), 0, 2, 2, 0.5);
+      const a = (i / 10) * 6.283 + Math.random() * 0.5;
+      _vel.set(Math.cos(a) * 4.2, randRange(0.1, 0.7), Math.sin(a) * 4.2);
+      this.nuvens.solta(_pos.set(p.x, p.y + 0.2, p.z), _vel, { vida: randRange(0.6, 1.1), tam: 0.25, cresce: 2, cor: _cor, luz, alfa: 0.7, quadro: pick(NUVEM.po), arrasto: 4, chao: p.y });
     }
-  }
-
-  /** Cápsula saindo pela janela de ejeção. */
-  ejectShell(origin: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3): void {
-    const s = this.shells.find((x) => x.life <= 0);
-    if (!s) return;
-    s.mesh.position.copy(origin);
-    s.mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
-    s.velocity.copy(right).multiplyScalar(randRange(1.6, 2.8))
-      .addScaledVector(up, randRange(1.6, 2.6))
-      .add(new THREE.Vector3(randRange(-0.4, 0.4), 0, randRange(-0.4, 0.4)));
-    s.spin.set(randRange(-18, 18), randRange(-18, 18), randRange(-18, 18));
-    s.life = 3.2;
-    s.bounces = 0;
-    // Nasce invisivel: quem mostra a ejecao e' a animacao da arma. Ela aparece
-    // sozinha no `update`, ao sair da tela (ver `MARGEM`).
-    s.escondida = true;
-    s.mesh.visible = false;
   }
 
   // ------------------------------------------------------------------
-  // impactos
-  // ------------------------------------------------------------------
 
   /**
-   * Faísca + poeira + buraco de bala numa superfície sólida.
-   * `incoming` é a direção do tiro: com ela as fagulhas ricocheteiam pra fora
-   * em vez de saírem em todas as direções.
-   */
-  impact(
-    point: THREE.Vector3, normal: THREE.Vector3,
-    incoming?: THREE.Vector3, withDecal = true,
-  ): void {
-    // reflexão: r = d - 2(d·n)n
-    if (incoming) {
-      _reflect.copy(incoming).addScaledVector(normal, -2 * incoming.dot(normal)).normalize();
-    } else {
-      _reflect.copy(normal);
-    }
-
-    this.lightAt(point, 0xffd9a0, 5, 0.05);
-
-    for (let i = 0; i < 10; i++) {
-      _vel.copy(_reflect)
-        .multiplyScalar(randRange(2.5, 9))
-        .add(new THREE.Vector3(randRange(-1.5, 1.5), randRange(-0.6, 1.8), randRange(-1.5, 1.5)));
-      this.sparks.emit(
-        point, _vel, i % 4 === 0 ? Effects.SPARK_HOT : Effects.SPARK,
-        randRange(0.14, 0.45), randRange(0.5, 1.5), 14, 2.4,
-      );
-    }
-
-    // lascas de material caindo
-    for (let i = 0; i < 4; i++) {
-      _vel.copy(normal)
-        .multiplyScalar(randRange(1, 2.6))
-        .add(new THREE.Vector3(randRange(-1, 1), randRange(0, 1.4), randRange(-1, 1)));
-      this.sparks.emit(point, _vel, Effects.DUST, randRange(0.4, 0.8), randRange(0.6, 1.2), 16, 1.6);
-    }
-
-    // nuvem de poeira que cresce e some
-    for (let i = 0; i < 5; i++) {
-      _vel.copy(normal)
-        .multiplyScalar(randRange(0.5, 1.6))
-        .add(new THREE.Vector3(randRange(-0.7, 0.7), randRange(0, 0.7), randRange(-0.7, 0.7)));
-      this.smoke.emit(
-        point, _vel, Effects.DUST, randRange(0.4, 0.9), randRange(0.7, 1.5), -0.3, 2.2, 3, 0.42,
-      );
-    }
-
-    if (withDecal) this.addDecal(point, normal);
-  }
-
-  /** Respingo de sangue — cor diferente pra leitura instantanea de "acertei". */
-  blood(point: THREE.Vector3, direction: THREE.Vector3, heavy: boolean): void {
-    const count = heavy ? 22 : 11;
-    for (let i = 0; i < count; i++) {
-      _vel.copy(direction)
-        .multiplyScalar(randRange(1.5, heavy ? 7 : 4.5))
-        .add(new THREE.Vector3(randRange(-1.6, 1.6), randRange(-0.3, 2), randRange(-1.6, 1.6)));
-      this.sparks.emit(
-        point, _vel, Effects.BLOOD, randRange(0.3, 0.7), randRange(1, 2.4), 15, 1.8,
-      );
-    }
-    // névoa vermelha atrás do alvo
-    for (let i = 0; i < (heavy ? 6 : 3); i++) {
-      _vel.copy(direction).multiplyScalar(randRange(1, 3))
-        .add(new THREE.Vector3(randRange(-0.5, 0.5), randRange(0, 0.8), randRange(-0.5, 0.5)));
-      this.smoke.emit(point, _vel, Effects.BLOOD, randRange(0.25, 0.5), randRange(0.9, 1.8), 2, 2.4, 2, 0.5);
-    }
-  }
-
-  private addDecal(point: THREE.Vector3, normal: THREE.Vector3): void {
-    const m = this.decals[this.decalIndex]!;
-    this.decalIndex = (this.decalIndex + 1) % this.decals.length;
-    m.position.copy(point).addScaledVector(normal, 0.012);
-    m.lookAt(_pos.copy(point).add(normal));
-    m.rotation.z = Math.random() * Math.PI * 2;
-    m.scale.setScalar(randRange(0.7, 1.3));
-    m.visible = true;
-    (m.material as THREE.MeshBasicMaterial).opacity = 0.72;
-  }
-
-  tracer(from: THREE.Vector3, to: THREE.Vector3): void {
-    const idx = this.tracers.findIndex((t) => t.life <= 0);
-    if (idx < 0) return;
-    const t = this.tracers[idx]!;
-    t.from.copy(from);
-    t.to.copy(to);
-    t.progress = 0;
-    t.life = from.distanceTo(to) / FX.tracerSpeed + 0.03;
-    this.tracerMeshes[idx]!.visible = true;
-  }
-
-  /**
-   * Deixa tudo visivel por um instante para o `renderer.compile` alcancar todos
-   * os materiais. Compilar shader e' caro; melhor pagar na tela inicial do que
-   * no primeiro tiro.
+   * Tudo visivel por um instante, pro `renderer.compile` alcancar os materiais.
+   * Compilar shader e' caro; melhor pagar na tela inicial do que no primeiro tiro.
    */
   setVisibleForWarmup(on: boolean): void {
-    for (const m of this.tracerMeshes) m.visible = on;
-    for (const s of this.shells) s.mesh.visible = on;
-    for (const d of this.decals) d.visible = on;
+    this.riscos.aquecer(on);
+    this.nuvens.aquecer(on);
+    this.lascas.aquecer(on);
+    this.marcas.aquecer(on);
+    this.capsulas.aquecer(on);
   }
 
-  /** Apaga so' os buracos de bala, sem mexer no resto dos efeitos. */
-  clearDecals(): void {
-    for (const d of this.decals) d.visible = false;
+  /** Apaga so' as marcas de bala, sem mexer no resto. */
+  clearDecals(): void { this.marcas.clear(); }
+
+  addShake(quanto: number): void { this.trauma = clamp(this.trauma + quanto, 0, 1); }
+
+  /** Tremor de algo que aconteceu num lugar: longe so' se ouve, perto balanca a tela. */
+  private treme(onde: THREE.Vector3, quanto: number, alcance: number): void {
+    this.addShake(quanto * clamp(1.15 - this.olho.distanceTo(onde) / alcance, 0, 1));
   }
 
   /**
-   * O ponto esta' fora do enquadramento?
-   *
-   * `project` devolve NDC: dentro da tela e' -1..1 nos tres eixos. O Z tambem
-   * conta — atras da camera ele passa de 1, e sem essa checagem a projecao de um
-   * ponto atras do olho volta espelhada pro meio da tela, dando "dentro" pra
-   * coisa que esta' nas costas do jogador.
+   * As matrizes da camera usadas aqui sao as do quadro ANTERIOR (ela ainda vai ser
+   * posicionada depois desta chamada). Pra ordenar fumaca e saber o que esta' fora
+   * da tela, um quadro de atraso nao muda nada.
    */
-  private foraDaTela(ponto: THREE.Vector3, camera: THREE.Camera): boolean {
-    _ndc.copy(ponto).project(camera);
-    if (Math.abs(_ndc.x) > MARGEM || Math.abs(_ndc.y) > MARGEM
-      || _ndc.z < -1 || _ndc.z > 1) return true;
-    // Rede de seguranca: longe o bastante do olho, entra mesmo em quadro.
+  update(dt: number, camera: THREE.Camera): void {
     const m = camera.matrixWorld.elements;
-    return ponto.distanceToSquared(_olho.set(m[12]!, m[13]!, m[14]!)) > LIBERA * LIBERA;
-  }
+    this.olho.set(m[12]!, m[13]!, m[14]!);
+    this.detonacao.update(dt);
+    this.riscos.update(dt);
+    this.nuvens.update(dt, this.olho);
+    this.lascas.update(dt);
+    this.capsulas.update(dt, camera);
 
-  addShake(amount: number): void {
-    this.shakeTrauma = clamp(this.shakeTrauma + amount, 0, 1);
-  }
-
-  // ------------------------------------------------------------------
-
-  /**
-   * `camera` decide quando a capsula entra em cena — ela so' aparece fora do
-   * enquadramento. As matrizes usadas sao as do quadro ANTERIOR (a camera do
-   * jogador ainda vai ser posicionada depois desta chamada), e isso nao importa:
-   * a decisao tem uma dezena de quadros de folga.
-   */
-  update(dt: number, camera?: THREE.Camera): void {
-    this.sparks.update(dt);
-    this.smoke.update(dt);
-
-    // --- tracers ---
-    for (let k = 0; k < this.tracers.length; k++) {
-      const t = this.tracers[k]!;
-      const mesh = this.tracerMeshes[k]!;
-      if (t.life <= 0) { mesh.visible = false; continue; }
-      t.life -= dt;
-      if (t.life <= 0) { mesh.visible = false; continue; }
-      t.progress += FX.tracerSpeed * dt;
-
-      const total = t.from.distanceTo(t.to);
-      const head = Math.min(t.progress, total);
-      const tail = Math.max(0, head - TRACER_LENGTH);
-      _vel.subVectors(t.to, t.from).normalize();
-      const ax = t.from.x + _vel.x * tail, ay = t.from.y + _vel.y * tail, az = t.from.z + _vel.z * tail;
-      const bx = t.from.x + _vel.x * head, by = t.from.y + _vel.y * head, bz = t.from.z + _vel.z * head;
-
-      mesh.position.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
-      mesh.lookAt(bx, by, bz);
-      mesh.scale.z = Math.max(Math.hypot(bx - ax, by - ay, bz - az), 0.01);
-      (mesh.material as THREE.MeshBasicMaterial).opacity = clamp(t.life * 9, 0, 0.9);
-    }
-
-    // --- capsulas ---
-    for (const s of this.shells) {
-      if (s.life <= 0) continue;
-      s.life -= dt;
-      if (s.life <= 0) { s.mesh.visible = false; continue; }
-
-      s.velocity.y -= 20 * dt;
-      s.mesh.position.addScaledVector(s.velocity, dt);
-      s.mesh.rotation.x += s.spin.x * dt;
-      s.mesh.rotation.y += s.spin.y * dt;
-      s.mesh.rotation.z += s.spin.z * dt;
-
-      // Saiu da tela: entra em cena e nao sai mais. O trinco importa — sem ele,
-      // a capsula sumiria de novo assim que voltasse ao enquadramento, e uma
-      // parada no chao piscaria toda vez que o jogador olhasse pra ela.
-      if (s.escondida && (!camera || this.foraDaTela(s.mesh.position, camera))) {
-        s.escondida = false;
-        s.mesh.visible = true;
+    this.claroes.forEach((f, i) => {
+      if (f.vida > 0) {
+        f.vida -= dt;
+        f.luz.intensity = f.vida > 0 ? f.forca * (f.vida / f.total) : 0;
       }
+      NA_FUMACA.uClarao.value[i]!.copy(f.luz.position);
+      NA_FUMACA.uTom.value[i]!.copy(f.luz.color).multiplyScalar(f.luz.intensity * 0.2);
+    });
 
-      const p = s.mesh.position;
-      const floor = this.groundHeightAt(p.x, p.z, p.y + 0.5) + 0.014;
-      if (p.y <= floor && s.velocity.y < 0) {
-        p.y = floor;
-        if (s.bounces === 0) this.onShellLand?.();
-        if (s.bounces < 2) {
-          s.bounces++;
-          s.velocity.y *= -0.34;
-          s.velocity.x *= 0.55;
-          s.velocity.z *= 0.55;
-          s.spin.multiplyScalar(0.5);
-        } else {
-          s.velocity.set(0, 0, 0);
-          s.spin.set(0, 0, 0);
-        }
-      }
-    }
-
-    // --- clarões ---
-    for (const f of this.flashes) {
-      if (f.life <= 0) continue;
-      f.life -= dt;
-      if (f.life <= 0) {
-        f.light.intensity = 0;
-        continue;
-      }
-      f.light.intensity = f.power * (f.life / f.maxLife);
-    }
-
-    // --- decals somem devagar ---
-    for (const d of this.decals) {
-      if (!d.visible) continue;
-      const mat = d.material as THREE.MeshBasicMaterial;
-      mat.opacity -= dt * 0.02;
-      if (mat.opacity <= 0) d.visible = false;
-    }
-
-    // --- screen shake (trauma^2 e' mais natural que linear) ---
-    //
-    // Amplitude de 0.16 pra 0.06: numa rajada o trauma se empilha, e o que era
-    // pra ser um soco por tiro virava a tela inteira tremendo enquanto se
-    // atira — justo quando se precisa ver onde a bala foi.
-    this.shakeTrauma = Math.max(0, this.shakeTrauma - FX.screenShakeDecay * dt * 0.14);
-    const s = this.shakeTrauma * this.shakeTrauma;
-    const now = performance.now() / 1000;
-    this.shakeOffset.set(
-      Math.sin(now * 47) * s * 0.06,
-      Math.sin(now * 61 + 1.7) * s * 0.06,
-      Math.sin(now * 53 + 3.1) * s * 0.028,
-    );
+    // Tremor: trauma ao quadrado e' mais natural que linear. A amplitude e' curta de
+    // proposito — numa rajada o trauma se empilha, e o que era um soco por tiro
+    // virava a tela inteira tremendo justo quando se precisa ver onde a bala foi.
+    this.trauma = Math.max(0, this.trauma - FX.screenShakeDecay * dt * 0.14);
+    const s = this.trauma * this.trauma;
+    const t = performance.now() / 1000;
+    this.shakeOffset.set(Math.sin(t * 47) * s * 0.06, Math.sin(t * 61 + 1.7) * s * 0.06, Math.sin(t * 53 + 3.1) * s * 0.028);
   }
 
   clear(): void {
-    this.sparks.clear();
-    this.smoke.clear();
-    for (let k = 0; k < this.tracers.length; k++) {
-      this.tracers[k]!.life = 0;
-      this.tracerMeshes[k]!.visible = false;
-    }
-    for (const s of this.shells) { s.life = 0; s.escondida = false; s.mesh.visible = false; }
-    for (const f of this.flashes) { f.life = 0; f.light.intensity = 0; }
-    for (const d of this.decals) d.visible = false;
-    this.shakeTrauma = 0;
+    this.detonacao.clear();
+    this.riscos.clear();
+    this.nuvens.clear();
+    this.lascas.clear();
+    this.marcas.clear();
+    this.capsulas.clear();
+    for (const f of this.claroes) { f.vida = 0; f.luz.intensity = 0; }
+    this.trauma = 0;
     this.shakeOffset.set(0, 0, 0);
   }
 
   dispose(): void {
-    this.sparks.dispose();
-    this.smoke.dispose();
-    for (const d of this.disposables) d.dispose();
+    this.riscos.dispose();
+    this.nuvens.dispose();
+    this.lascas.dispose();
+    this.marcas.dispose();
+    this.capsulas.dispose();
   }
 }

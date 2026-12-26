@@ -81,6 +81,11 @@ export interface ModelSpec {
    */
   reloadBones?: readonly string[];
   /**
+   * Ossos com geometria de latao. A textura do AK pinta o cartucho de amarelo quase
+   * sem azul, e na tela, a cada tiro, ele lia como plastico.
+   */
+  latao?: readonly string[];
+  /**
    * Os ossos que as maos acompanham. `pente` e' o avulso, medido onde ele termina a
    * recarga (encaixado), que e' onde a mao dele foi posta.
    */
@@ -116,6 +121,7 @@ export const SPECS: Partial<Record<WeaponId, ModelSpec>> = {
     // O pente avulso: 266 vertices com centro em (-2.74, -3.06, -1.65),
     // enquanto todo o resto da arma vive a menos de uma unidade da origem.
     reloadBones: ['Bone002_01'],
+    latao: ['Bone004_04', 'Bone005_05'],
     juntas: { arma: 'Bone_00', pente: 'Bone002_01', ferrolho: 'Bone003_03' },
   },
   shotgun: { url: shotgunUrl, length: 0.66, offset: [-0.04, 0.025, 0.03], adsOffset: [0, 0, 0], yaw: Math.PI / 2 },
@@ -199,6 +205,21 @@ function pontaDoCano(root: THREE.Object3D, caixa: THREE.Box3): THREE.Vector3 {
     }
   });
   return n ? soma.divideScalar(n) : new THREE.Vector3(0, (caixa.min.y + caixa.max.y) / 2, caixa.min.z);
+}
+
+/**
+ * Puxa a cor da textura pra latao so' nos vertices destes ossos; o resto fica como
+ * veio. A textura tem (0.79, 0.44, 0.09) linear ali, e o latao do jogo (`capsulas.ts`)
+ * e' (0.67, 0.48, 0.19): o que se multiplica e' a razao entre os dois.
+ */
+function tingirLatao(malha: THREE.SkinnedMesh, nomes: readonly string[]): void {
+  const g = malha.geometry, n = g.getAttribute('position').count;
+  const osso = g.getAttribute('skinIndex'), peso = g.getAttribute('skinWeight');
+  const alvo = new Set(malha.skeleton.bones.flatMap((b, i) => (nomes.includes(b.name) ? [i] : [])));
+  const cor = new Float32Array(n * 3).fill(1);
+  for (let i = 0; i < n; i++) if (alvo.has(osso.getX(i)) && peso.getX(i) > 0.5) cor.set([0.85, 1.08, 2], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(cor, 3));
+  for (const m of [malha.material].flat()) m.vertexColors = true;
 }
 
 /** Um osso que fica escondido, e a escala que ele tem quando aparece. */
@@ -319,6 +340,8 @@ function prepare(
     spec.offset[1],
     -spec.length * 0.28 + spec.offset[2],
   );
+
+  if (spec.latao) root.traverse((o) => { if (o instanceof THREE.SkinnedMesh) tingirLatao(o, spec.latao!); });
 
   // Sombras e material: o pacote vem com material proprio, so' garantimos que
   // ele participa da iluminacao da cena do viewmodel.
