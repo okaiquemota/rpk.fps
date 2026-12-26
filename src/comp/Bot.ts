@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BOTS, GRENADES, PLAYER, TACTICAL } from '../config';
+import { BOTS, PLAYER, TACTICAL } from '../config';
 import { AABB, clamp, damp, gaussian, randInt, randRange } from '../core/math';
 import { moveCharacter } from '../world/Physics';
 import type { Level } from '../world/Level';
@@ -7,7 +7,9 @@ import { Weapon, type SpreadContext } from '../weapons/Weapon';
 import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs';
 import { BASE_STATS } from '../player/Stats';
 import type { Agent, Team } from './types';
+import { Arremesso } from './arremesso';
 import { CROUCH_SCALE, Figura } from './Figura';
+import type { GrenadeKind } from './Grenades';
 import type { Golpe } from './Boneco';
 
 export const BOT_HEIGHT = 1.8;
@@ -21,6 +23,7 @@ export interface BotSkill {
   turn: number;
   head: number;
   spray: number;
+  desvia: number;
 }
 
 /** O que o bot precisa do mundo. Quem implementa e' o `Competitive`. */
@@ -37,6 +40,8 @@ export interface BotWorld {
   botFired(bot: Bot, weapon: Weapon): void;
   botShoot(bot: Bot, origin: THREE.Vector3, dir: THREE.Vector3, weapon: Weapon): void;
   botThrow(bot: Bot, kind: WeaponId, origin: THREE.Vector3, velocity: THREE.Vector3): void;
+  /** A granada ficou na mao: apareceu inimigo, ou (`semAngulo`) dali nao ha' lance que preste. */
+  botDesistiu(bot: Bot, jogada: string, semAngulo: boolean): void;
   botStep(bot: Bot): void;
   botReload(bot: Bot): void;
   botSpotted(bot: Bot, enemy: Agent): void;
@@ -61,46 +66,6 @@ export function angleDiff(a: number, b: number): number {
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
-}
-
-/**
- * Velocidade de lancamento pra uma granada cair em `to`. Arco baixo quando ele
- * passa livre; senao o alto. `null` se nenhum chega.
- */
-export function solveThrow(
-  from: THREE.Vector3, to: THREE.Vector3, speed: number, level: Level,
-): THREE.Vector3 | null {
-  const g = GRENADES.gravity;
-  const dx = to.x - from.x, dz = to.z - from.z;
-  const d = Math.hypot(dx, dz);
-  if (d < 0.5) return new THREE.Vector3(0, speed * 0.3, 0);
-  const h = to.y - from.y;
-  const v2 = speed * speed;
-  const disc = v2 * v2 - g * (g * d * d + 2 * h * v2);
-  if (disc < 0) return null;
-  for (const sinal of [-1, 1]) {
-    const tan = (v2 + sinal * Math.sqrt(disc)) / (g * d);
-    const ang = Math.atan(tan);
-    const vel = new THREE.Vector3(dx / d * Math.cos(ang) * speed, Math.sin(ang) * speed, dz / d * Math.cos(ang) * speed);
-    if (trajectoryFree(from, vel, d, level)) return vel;
-  }
-  return null;
-}
-
-function trajectoryFree(from: THREE.Vector3, vel: THREE.Vector3, dist: number, level: Level): boolean {
-  const vh = Math.hypot(vel.x, vel.z);
-  const tEnd = dist / Math.max(vh, 0.01);
-  const passos = Math.ceil(tEnd / 0.04);
-  for (let i = 1; i <= passos; i++) {
-    const t = (i / passos) * tEnd * 0.92;
-    const x = from.x + vel.x * t;
-    const y = from.y + vel.y * t - 0.5 * GRENADES.gravity * t * t;
-    const z = from.z + vel.z * t;
-    for (const b of level.colliders) {
-      if (x > b.min.x && x < b.max.x && y > b.min.y && y < b.max.y && z > b.min.z && z < b.max.z) return false;
-    }
-  }
-  return true;
 }
 
 /**
@@ -205,6 +170,8 @@ export class Bot implements Agent {
   targetVisible = false;
   lastKnown: THREE.Vector3 | null = null;
   lastKnownTime = -99;
+  /** De quem e' a lembranca: morreu, ninguem mais espera ele sair dali. */
+  private lembrado: Agent | null = null;
   private alertPos: THREE.Vector3 | null = null;
   private alertTime = -99;
   /** Quanto dura a atencao no ultimo barulho — mais perto, mais tempo. */
@@ -227,7 +194,7 @@ export class Bot implements Agent {
   private stuckTimer = 0;
   private stuckFrom = new THREE.Vector3();
   private stepDist = 0;
-  private pendingThrow: { kind: WeaponId; target: THREE.Vector3; t: number; lob: boolean } | null = null;
+  private pendingThrow: { kind: GrenadeKind; target: THREE.Vector3; t: number; plano: Arremesso | null; jogada: string } | null = null;
   private strafeDir = 1;
   private strafeTimer = 0;
 
@@ -432,14 +399,16 @@ export class Bot implements Agent {
     this.targetVisible = false;
   }
 
-  throwGrenade(kind: WeaponId, target: THREE.Vector3, lob = false): boolean {
+  /** `jogada`: o nome da jogada combinada, pra outro poder faze-la se esta granada nao sair. */
+  throwGrenade(kind: GrenadeKind, target: THREE.Vector3, jogada = ''): boolean {
     if (this.grenades(kind) <= 0 || this.pendingThrow || this.targetVisible) return false;
-    this.pendingThrow = { kind, target: target.clone(), t: 0, lob };
+    this.pendingThrow = { kind, target: target.clone(), t: 0, plano: null, jogada };
     this.equip(kind);
     return true;
   }
 
   get throwing(): boolean { return this.pendingThrow !== null; }
+  get jogada(): string { return this.pendingThrow?.jogada ?? ''; }
 
   // ------------------------------------------------------------------
   // quadro
@@ -511,7 +480,9 @@ export class Bot implements Agent {
         const d = _aim.distanceTo(_eye);
         const lateral = 1 - Math.max(0, fwdX * (_aim.x - _eye.x) / d + fwdZ * (_aim.z - _eye.z) / d);
         // Reacao: base da dificuldade, mais lenta pra quem aparece no canto do olho.
-        this.reaction = sk.reaction * randRange(0.8, 1.3) * (1 + lateral * 0.8);
+        const v = Math.hypot(this.velocity.x, this.velocity.z);
+        this.reaction = sk.reaction * randRange(0.8, 1.3) * (1 + lateral * 0.8)
+          * (v < 0.3 && this.idle ? BOTS.reactHolding : v > 3 ? BOTS.reactRunning : 1);
         if (best === this.target && world.time - this.lastKnownTime < 1.2) this.reaction *= 0.4;
         const speed = Math.hypot(best.velocity.x, best.velocity.z);
         const erro = sk.aimError * (1 + speed / 5) * randRange(0.7, 1.2);
@@ -526,8 +497,13 @@ export class Bot implements Agent {
       this.targetVisible = true;
       this.lastKnown = (this.lastKnown ?? new THREE.Vector3()).copy(best.position);
       this.lastKnownTime = world.time;
+      this.lembrado = best;
     } else {
       this.targetVisible = false;
+      if (this.lembrado && !this.lembrado.alive && world.time - this.lastKnownTime > 0.7) {
+        this.lastKnown = null;
+        this.lembrado = null;
+      }
       if (this.target && (!this.target.alive || world.time - this.lastKnownTime > BOTS.memory)) {
         this.target = null;
       }
@@ -723,21 +699,28 @@ export class Bot implements Agent {
   private updateThrow(dt: number, world: BotWorld): void {
     const pt = this.pendingThrow;
     if (!pt) return;
-    if (this.targetVisible) { this.pendingThrow = null; this.equipBest(); return; }
+    if (this.targetVisible) {
+      this.pendingThrow = null;
+      world.botDesistiu(this, pt.jogada, false);
+      this.equipBest();
+      return;
+    }
     pt.t += dt;
-    if (pt.t < 0.55) return;
-    this.eye(_eye);
-    _eye.y += 0.1;
-    const vel = solveThrow(_eye, pt.target, pt.lob ? GRENADES.lobSpeed : GRENADES.throwSpeed, world.level)
-      ?? solveThrow(_eye, pt.target, GRENADES.throwSpeed, world.level);
+    if (!pt.plano) {
+      // Planejar correndo erra: o lance sairia de outro lugar.
+      if (Math.hypot(this.velocity.x, this.velocity.z) > 0.3 && pt.t < 1) return;
+      this.eye(_eye);
+      pt.plano = new Arremesso(world.level, pt.kind, new THREE.Vector3(_eye.x, _eye.y + 0.1, _eye.z), pt.target);
+    }
+    if (!pt.plano.pensar(2) || pt.t < BOTS.windup) return;
     this.pendingThrow = null;
-    if (vel) {
+    // Sem lance que preste, a granada fica na mao: melhor que na parede.
+    if (pt.plano.serve) {
       const w = this.weapons.get(pt.kind)!;
       w.ammoInMag = Math.max(0, w.ammoInMag - 1);
       if (w.ammoInMag === 0) w.unlocked = false;
-      vel.add(_to.copy(this.velocity).multiplyScalar(0.5));
-      world.botThrow(this, pt.kind, _eye.clone(), vel);
-    }
+      world.botThrow(this, pt.kind, pt.plano.de, pt.plano.vel);
+    } else world.botDesistiu(this, pt.jogada, true);
     this.equipBest();
   }
 

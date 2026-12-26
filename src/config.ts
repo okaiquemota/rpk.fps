@@ -369,6 +369,11 @@ export const GRENADES = {
   smokeRadius: 3.6,
   smokeHeight: 3.2,
   smokeLife: 17,
+  /** Clarao do proprio time: quem ouviu o aviso no radio vira o rosto. O jogador, menos. */
+  flashAviso: 0.22,
+  flashAvisoJogador: 0.35,
+  /** Dentro da fumaca, ate' esta distancia (m) da' pra ver quem esta' encostado. */
+  smokeTouch: 1.8,
   /** Quanto tempo a nuvem leva pra crescer inteira. */
   smokeGrow: 0.9,
 } as const;
@@ -417,14 +422,21 @@ export const BOTS = {
    */
   alertNear: 6,
   alertFar: 2.5,
+  /** Quem segura um angulo parado reage antes de quem entra correndo nele. */
+  reactHolding: 0.85,
+  reactRunning: 1.2,
   /** Intervalo entre "pensadas" (visao, alvo, caminho). */
   think: 0.1,
+  /** Quanto levam armando o braco antes de soltar a granada (s). */
+  windup: 0.55,
   /** Quanto tempo seguram a mira onde viram o inimigo sumir. */
   memory: 3.2,
+  /** Quanto sobra da cegueira pra quem virou o rosto a tempo (`desvia` e' a chance, por nivel). */
+  flashDesviado: 0.3,
   levels: {
-    facil: { reaction: 0.6, aimError: 0.12, aimFloor: 0.024, settle: 2.0, turn: 4.5, head: 0.12, spray: 0.3 },
-    normal: { reaction: 0.38, aimError: 0.08, aimFloor: 0.013, settle: 3.0, turn: 7.5, head: 0.32, spray: 0.55 },
-    dificil: { reaction: 0.24, aimError: 0.055, aimFloor: 0.007, settle: 4.3, turn: 11, head: 0.55, spray: 0.8 },
+    facil: { reaction: 0.6, aimError: 0.12, aimFloor: 0.024, settle: 2.0, turn: 4.5, head: 0.12, spray: 0.3, desvia: 0.15 },
+    normal: { reaction: 0.38, aimError: 0.08, aimFloor: 0.013, settle: 3.0, turn: 7.5, head: 0.32, spray: 0.55, desvia: 0.4 },
+    dificil: { reaction: 0.24, aimError: 0.055, aimFloor: 0.007, settle: 4.3, turn: 11, head: 0.55, spray: 0.8, desvia: 0.65 },
   },
 } as const;
 

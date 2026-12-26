@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GRENADES } from '../config';
-import { clamp, randRange } from '../core/math';
+import { clamp, randRange, type AABB } from '../core/math';
 import type { NuvemNaTela } from '../core/Pos';
 import { Figuras } from '../fx/nuvens';
 import { NUVEM } from '../fx/folhas';
@@ -28,7 +28,7 @@ export interface GrenadeEvents {
   onSplash?(pos: THREE.Vector3): void;
 }
 
-type GrenadeKind = 'he' | 'flash' | 'smoke';
+export type GrenadeKind = 'he' | 'flash' | 'smoke';
 
 interface Live {
   active: boolean;
@@ -73,6 +73,55 @@ const _p = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _sombra = new THREE.Color();
 const _sol = new THREE.Color();
+
+const EIXOS = ['x', 'y', 'z'] as const;
+
+/**
+ * Um passo do voo: cai, quica e rola, um eixo por vez (o mesmo truque do personagem).
+ *
+ * Fora da classe porque quem ESCOLHE o arremesso (`arremesso.ts`) roda esta mesma conta.
+ */
+export function voar(pos: THREE.Vector3, vel: THREE.Vector3, dt: number, caixas: readonly AABB[], bateu?: (v: number) => void): void {
+  vel.y -= GRENADES.gravity * dt;
+  for (const eixo of EIXOS) {
+    const delta = vel[eixo] * dt;
+    if (delta === 0) continue;
+    pos[eixo] += delta;
+    for (const b of caixas) {
+      if (pos.x + RADIUS <= b.min.x || pos.x - RADIUS >= b.max.x) continue;
+      if (pos.y + RADIUS <= b.min.y || pos.y - RADIUS >= b.max.y) continue;
+      if (pos.z + RADIUS <= b.min.z || pos.z - RADIUS >= b.max.z) continue;
+      // Bateu: volta pra fora da caixa nesse eixo e rebate.
+      pos[eixo] = delta > 0 ? b.min[eixo] - RADIUS - 0.001 : b.max[eixo] + RADIUS + 0.001;
+      const v = Math.abs(vel[eixo]);
+      vel[eixo] = -vel[eixo] * GRENADES.bounce;
+      if (eixo === 'y') {
+        // No chao: atrito no resto e para de quicar quando ficar miudo.
+        const f = GRENADES.friction ** (dt * 60 * 0.1 + 0.9);
+        vel.x *= f;
+        vel.z *= f;
+        if (Math.abs(vel.y) < 0.9) vel.y = 0;
+      } else {
+        vel.multiplyScalar(0.8);
+      }
+      bateu?.(v);
+      break;
+    }
+  }
+  // Rolando no chao: freia.
+  if (vel.y === 0) {
+    const f = Math.max(0, 1 - 3.2 * dt);
+    vel.x *= f;
+    vel.z *= f;
+  }
+}
+
+/** Esta' na hora? A fumaca espera parar; as outras tem pavio. */
+export function estoura(kind: GrenadeKind, idade: number, vel: THREE.Vector3): boolean {
+  if (kind === 'he') return idade >= GRENADES.heFuse;
+  if (kind === 'flash') return idade >= GRENADES.flashFuse;
+  return idade >= GRENADES.smokeFuse || (idade > 0.6 && vel.length() < 0.25);
+}
 
 /**
  * Granadas: fisica de quique, espoleta e os tres efeitos.
@@ -152,10 +201,7 @@ export class GrenadeSystem {
       g.mesh.rotation.x += g.vel.length() * dt * 2.5;
       g.mesh.rotation.z += g.vel.x * dt;
 
-      const speed = g.vel.length();
-      if (g.kind === 'he' && g.age >= GRENADES.heFuse) this.detonate(g);
-      else if (g.kind === 'flash' && g.age >= GRENADES.flashFuse) this.detonate(g);
-      else if (g.kind === 'smoke' && ((speed < 0.25 && g.age > 0.6) || g.age >= GRENADES.smokeFuse)) this.detonate(g);
+      if (estoura(g.kind, g.age, g.vel)) this.detonate(g);
     }
 
     this.moverFumaca(dt, camera);
@@ -236,43 +282,12 @@ export class GrenadeSystem {
     });
   }
 
-  /** Movimento com quique, um eixo por vez (o mesmo truque do personagem). */
   private integrate(g: Live, dt: number): void {
-    g.vel.y -= GRENADES.gravity * dt;
-    const cols = this.level.colliders;
-    for (const eixo of ['x', 'y', 'z'] as const) {
-      const delta = g.vel[eixo] * dt;
-      if (delta === 0) continue;
-      g.pos[eixo] += delta;
-      for (const b of cols) {
-        if (g.pos.x + RADIUS <= b.min.x || g.pos.x - RADIUS >= b.max.x) continue;
-        if (g.pos.y + RADIUS <= b.min.y || g.pos.y - RADIUS >= b.max.y) continue;
-        if (g.pos.z + RADIUS <= b.min.z || g.pos.z - RADIUS >= b.max.z) continue;
-        // Bateu: volta pra fora da caixa nesse eixo e rebate.
-        g.pos[eixo] = delta > 0 ? b.min[eixo] - RADIUS - 0.001 : b.max[eixo] + RADIUS + 0.001;
-        const v = Math.abs(g.vel[eixo]);
-        g.vel[eixo] = -g.vel[eixo] * GRENADES.bounce;
-        if (eixo === 'y') {
-          // No chao: atrito no resto e para de quicar quando ficar miudo.
-          g.vel.x *= GRENADES.friction ** (dt * 60 * 0.1 + 0.9);
-          g.vel.z *= GRENADES.friction ** (dt * 60 * 0.1 + 0.9);
-          if (Math.abs(g.vel.y) < 0.9) g.vel.y = 0;
-        } else {
-          g.vel.multiplyScalar(0.8);
-        }
-        if (v > 1.5 && g.age - g.lastBounce > 0.12) {
-          g.lastBounce = g.age;
-          this.events.onBounce(g.pos, v);
-        }
-        break;
-      }
-    }
-    // Rolando no chao: freia.
-    if (g.vel.y === 0) {
-      const f = Math.max(0, 1 - 3.2 * dt);
-      g.vel.x *= f;
-      g.vel.z *= f;
-    }
+    voar(g.pos, g.vel, dt, this.level.colliders, (v) => {
+      if (v <= 1.5 || g.age - g.lastBounce <= 0.12) return;
+      g.lastBounce = g.age;
+      this.events.onBounce(g.pos, v);
+    });
   }
 
   private detonate(g: Live): void {

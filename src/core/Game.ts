@@ -315,10 +315,10 @@ export class Game {
         this.comp.onGrenadeExplode(pos, owner);
       },
       onSplash: (pos) => { this.effects.splash(pos); this.audio.splash(pos); },
-      onFlash: (pos) => {
+      onFlash: (pos, owner) => {
         this.effects.flashBurst(pos);
         this.audio.flashPop(pos);
-        if (this.comp.active) this.comp.onGrenadeFlash(pos);
+        if (this.comp.active) this.comp.onGrenadeFlash(pos, owner);
       },
       onSmoke: (pos) => {
         this.effects.smokePuff(pos);
