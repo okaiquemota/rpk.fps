@@ -110,6 +110,13 @@ export const QUALIDADES: Record<Qualidade, {
 /** Oclusao de ambiente: alcance em metros e peso do canto escuro. */
 export const OCLUSAO = { raio: 0.6, forca: 2.2 } as const;
 
+/**
+ * Dentro da fumaca: quanto ela tapa por metro, ate' onde vale somar, em quantos passos,
+ * e quanto passa por cima da arma. Mexeu na `densa`, confira com `GRENADES.smokeTouch`:
+ * o vulto tem que sumir na distancia em que os bots tambem param de ver.
+ */
+export const NEVOA = { densa: 1.7, alcance: 4.5, passos: 14, naArma: 0.16 } as const;
+
 /** A cor do quadro inteiro (ver `FRAG_FINAL` em `core/Pos`). */
 export const COR = {
   /** Brilho acima deste valor vaza pros vizinhos. */

@@ -505,7 +505,8 @@ export class Game {
     this.renderer.compile(this.scene, this.player.camera);
     this.renderer.compile(this.viewScene, this.viewCamera);
     const mundo = { cena: this.scene, camera: this.player.camera };
-    this.pos.desenhar(mundo, { cena: this.viewScene, camera: this.viewCamera });
+    const nuvem = { pos: start, chao: 0, raio: 9, dentro: 1, luz: new THREE.Color(1, 1, 1), idade: 1 };
+    this.pos.desenhar(mundo, { cena: this.viewScene, camera: this.viewCamera }, [nuvem]);
     this.corpo.aquecer(new THREE.Vector3(start.x + 1, 0, start.z - 6));
     this.pos.desenhar(mundo, null);
     this.pos.configurar(nivel);

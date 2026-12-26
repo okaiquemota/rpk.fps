@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { COR, OCLUSAO, QUALIDADES, type Qualidade } from '../config';
+import { COR, GRENADES, NEVOA, OCLUSAO, QUALIDADES, type Qualidade } from '../config';
+import { NA_FUMACA } from '../fx/nuvens';
+import { SUN_DIR } from '../world/luz';
 
 /**
  * Pos-processamento: o quadro inteiro passa por aqui.
@@ -153,6 +155,88 @@ const FRAG_APLICA = /* glsl */`
   }`;
 
 /**
+ * O ar DENTRO da fumaca, na quarta parte da resolucao: marcha do olho ate' o que a
+ * cena mostra naquele ponto e soma a nuvem do caminho.
+ *
+ * Os tufos nao servem pra quem esta' no meio deles: somem perto do olho, senao tapavam
+ * a mira, e por cima dos mais longe dava pra ver a rua inteira enquanto os bots estavam
+ * cegos. Aqui quem esta' encostado aparece e a tres metros nao ha' mais nada: a mesma
+ * regra deles (`GRENADES.smokeTouch`). E o tiro dado la' dentro acende a nuvem por dentro.
+ */
+const FRAG_NEVOA = /* glsl */`
+  ${PROFUNDIDADE}
+  uniform vec2 uPasso;
+  uniform vec2 uTan;
+  uniform mat4 uCamera;
+  uniform vec4 uNuvem[NUVENS];
+  uniform vec4 uLuzDela[NUVENS];
+  uniform float uTempo;
+  uniform vec3 uSol;
+  uniform vec3 uClarao[CLAROES];
+  uniform vec3 uTom[CLAROES];
+  float semente(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+  }
+  float ruido(vec3 p) {
+    vec3 i = floor(p), f = p - i;
+    f *= f * (3.0 - 2.0 * f);
+    vec2 e = vec2(0.0, 1.0);
+    return mix(
+      mix(mix(semente(i), semente(i + e.yxx), f.x), mix(semente(i + e.xyx), semente(i + e.yyx), f.x), f.y),
+      mix(mix(semente(i + e.xxy), semente(i + e.yxy), f.x), mix(semente(i + e.xyy), semente(i + e.yyy), f.x), f.y), f.z);
+  }
+  // Rolo de fumaca, e nao garoa: o contraste do ruido e' que deixa ver a forma dele.
+  float rolo(vec3 p) {
+    vec3 w = p * 1.15 + uTempo * vec3(0.12, -0.22, 0.07);
+    w += (ruido(w * 0.7 + 3.0) - 0.5) * 1.3;
+    return smoothstep(0.26, 0.72, ruido(w) * 0.62 + ruido(w * 2.7 + 7.0) * 0.38);
+  }
+  void main() {
+    ivec2 q = ivec2(gl_FragCoord.xy * uPasso);
+    vec3 v = vec3(((vec2(q) + 0.5) / uTam * 2.0 - 1.0) * uTan, -1.0);
+    float torto = length(v);
+    vec3 d = mat3(uCamera) * (v / torto), o = uCamera[3].xyz;
+    float fim = min(metros(q) * torto, ALCANCE);
+    vec3 cor = vec3(0.0);
+    float passa = 1.0;
+    for (int i = 0; i < PASSOS; i++) {
+      // Passo curto perto do olho, que e' onde a diferenca aparece.
+      float s = (float(i) + 0.5) / float(PASSOS), t = fim * s * s;
+      vec3 p = o + d * t;
+      float n = rolo(p), quanto = 0.0;
+      vec3 luz = vec3(0.0);
+      for (int k = 0; k < NUVENS; k++) {
+        vec3 r = p - uNuvem[k].xyz;
+        float ai = uLuzDela[k].w * (1.0 - smoothstep(0.7, 1.08, length(r.xz) / max(uNuvem[k].w, 0.01) - (n - 0.5) * 0.3))
+          * (1.0 - smoothstep(0.7, 1.12, r.y / ALTURA - (n - 0.5) * 0.3));
+        quanto += ai;
+        luz += uLuzDela[k].rgb * ai * (0.5 + 0.55 * clamp(r.y / ALTURA, 0.0, 1.0));
+      }
+      if (quanto <= 0.0) continue;
+      // O lado do sol clareia: onde a nuvem rareia na direcao dele, a luz entra.
+      luz *= (0.95 + 0.75 * clamp(n - rolo(p + uSol * 0.45), -0.75, 1.0)) / quanto;
+      for (int k = 0; k < CLAROES; k++) {
+        // O clarao da propria arma nasce a meio metro do olho: na forca cheia, cada tiro
+        // seria um quadro branco, e uma rajada, um estroboscopio.
+        vec3 l = uClarao[k] - p;
+        luz += uTom[k] * mix(0.05, 0.6, smoothstep(1.0, 2.6, distance(uClarao[k], o))) / max(dot(l, l), 0.3);
+      }
+      float cobre = 1.0 - exp(-DENSA * min(quanto, 1.0) * (0.3 + 1.4 * n) * fim * 2.0 * s / float(PASSOS));
+      cor += luz * cobre * passa;
+      passa *= 1.0 - cobre;
+    }
+    gl_FragColor = vec4(cor, 1.0 - passa);
+  }`;
+
+const FRAG_COBRE = /* glsl */`
+  uniform sampler2D tImg;
+  uniform float uPeso;
+  varying vec2 vUv;
+  void main() { gl_FragColor = texture2D(tImg, vUv) * uPeso; }`;
+
+/**
  * Brilho: desce a imagem pela metade cinco vezes e sobe somando (o metodo de
  * Jimenez, SIGGRAPH 2014). Da' halo largo e redondo com poucas amostras, sem o
  * quadriculado de um borrao so'.
@@ -266,8 +350,19 @@ const AMOSTRAS = 11;
 const _v = new THREE.Vector3();
 const _tam = new THREE.Vector2();
 
-/** Uma nuvem de fumaca aberta, como a oclusao precisa dela. */
-export interface NuvemNaTela { pos: THREE.Vector3; raio: number }
+/** Uma nuvem de fumaca aberta: a oclusao some atras dela, e a nevoa e' o lado de dentro. */
+export interface NuvemNaTela {
+  /** O meio dela, e a altura do chao de onde saiu. */
+  pos: THREE.Vector3;
+  chao: number;
+  raio: number;
+  /** Quanto o olho esta' dentro (0 a 1), a luz que ela devolve e ha' quanto tempo abriu. */
+  dentro: number;
+  luz: THREE.Color;
+  idade: number;
+}
+/** Quantas se misturam na nevoa: a mais funda e a vizinha dela. */
+const NUVENS = 2;
 
 interface Vista { cena: THREE.Scene; camera: THREE.PerspectiveCamera }
 
@@ -295,10 +390,16 @@ export class Pos {
   private readonly naArma: THREE.Mesh;
   private readonly sozinho: THREE.Mesh;
   private readonly cenaSozinha = new THREE.Scene();
+  /** A nevoa da fumaca: atras da arma, um fio por cima dela, e quando nao ha' arma. */
+  private readonly nevoas: THREE.Mesh[];
+  private veu!: THREE.WebGLRenderTarget;
 
   private readonly matOclusao: THREE.ShaderMaterial;
   private readonly matBorrao: THREE.ShaderMaterial;
   private readonly matAplica: THREE.ShaderMaterial;
+  private readonly matNevoa: THREE.ShaderMaterial;
+  private readonly matCobre: THREE.ShaderMaterial;
+  private readonly matNaFrente: THREE.ShaderMaterial;
   private readonly matDesce: THREE.ShaderMaterial;
   private readonly matSobe: THREE.ShaderMaterial;
   private readonly matFinal: THREE.ShaderMaterial;
@@ -334,6 +435,22 @@ export class Pos {
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
       blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor,
     });
+    const vazias = () => u(Array.from({ length: NUVENS }, () => new THREE.Vector4()));
+    this.matNevoa = passe(FRAG_NEVOA, {
+      tProf: u(null), uTam: u(new THREE.Vector2()), uPlanos: u(new THREE.Vector2()), uPasso: u(new THREE.Vector2()),
+      uTan: u(new THREE.Vector2()), uCamera: u(new THREE.Matrix4()), uNuvem: vazias(), uLuzDela: vazias(), uTempo: u(0), uSol: u(SUN_DIR), ...NA_FUMACA,
+    }, {
+      defines: {
+        NUVENS, CLAROES: NA_FUMACA.uTom.value.length, PASSOS: NEVOA.passos,
+        ALCANCE: NEVOA.alcance.toFixed(2), DENSA: NEVOA.densa.toFixed(2), ALTURA: (GRENADES.smokeHeight + 0.4).toFixed(2),
+      },
+    });
+    const cobre = {
+      transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    };
+    this.matCobre = passe(FRAG_COBRE, { tImg: u(null), uPeso: u(1) }, { ...cobre, transparent: false });
+    this.matNaFrente = passe(FRAG_COBRE, { tImg: u(null), uPeso: u(NEVOA.naArma) }, cobre);
     this.matDesce = passe(FRAG_DESCE, { tImg: u(null), uPixel: u(new THREE.Vector2()), uUso: u(new THREE.Vector2(1, 1)), uLimiar: u(0) });
     this.matSobe = passe(FRAG_SOBE, { tImg: u(null), uPixel: u(new THREE.Vector2()), uPeso: u(1) }, soma);
     this.matFinal = passe(FRAG_FINAL, {
@@ -350,7 +467,14 @@ export class Pos {
     this.naArma.visible = false;
     cenaDaArma.add(this.naArma);
     this.sozinho = this.tela(this.matAplica);
+    this.sozinho.renderOrder = -1000;
     this.cenaSozinha.add(this.sozinho);
+    this.nevoas = [this.matCobre, this.matCobre, this.matNaFrente].map((m) => this.tela(m));
+    this.nevoas.forEach((m, i) => {
+      m.renderOrder = i < 2 ? -999 : 1000;
+      m.visible = false;
+      (i === 0 ? this.cenaSozinha : cenaDaArma).add(m);
+    });
 
     // Os numeros do F3 somam o quadro inteiro, e nao so' o ultimo passe.
     r.info.autoReset = false;
@@ -402,9 +526,11 @@ export class Pos {
       Math.max(1, Math.round(lw)), Math.max(1, Math.round(lh)),
       { type: this.tipo, depthBuffer: false, generateMipmaps: false, ...mais });
 
-    this.cena = alvo(w, h, { depthBuffer: true, samples: nivel.amostras, resolveDepthBuffer: nivel.oclusao });
+    // A profundidade fica sempre a` mao, mas so' e' copiada no quadro que precisa dela.
+    this.cena = alvo(w, h, { depthBuffer: true, samples: nivel.amostras, resolveDepthBuffer: false });
+    this.cena.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+    this.veu = alvo(w / 4, h / 4);
     if (nivel.oclusao) {
-      this.cena.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
       const rg = { format: THREE.RGFormat, type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter } as const;
       this.ao = [alvo(w / 2, h / 2, rg), alvo(w / 2, h / 2, rg)];
     }
@@ -417,6 +543,7 @@ export class Pos {
   private soltarAlvos(): void {
     this.cena?.depthTexture?.dispose();
     this.cena?.dispose();
+    this.veu?.dispose();
     for (const a of [...this.ao, ...this.brilho]) a.dispose();
     this.ao = [];
     this.brilho = [];
@@ -432,21 +559,26 @@ export class Pos {
     const r = this.r;
     const nivel = QUALIDADES[this.q];
 
+    const comOclusao = nivel.oclusao, comNevoa = fumacas.some((f) => f.dentro > 0);
+    this.cena.resolveDepthBuffer = comOclusao || comNevoa;
     r.setRenderTarget(this.cena);
     r.clear();
     r.render(mundo.cena, mundo.camera);
 
-    const comOclusao = nivel.oclusao;
     if (comOclusao) this.ocluir(mundo.camera, fumacas);
+    if (comNevoa) this.enevoar(mundo.camera, fumacas);
+    this.cena.resolveDepthBuffer = false;
     r.setRenderTarget(this.cena);
-    this.naArma.visible = comOclusao;
+    this.naArma.visible = this.sozinho.visible = comOclusao;
+    for (const n of this.nevoas) n.visible = comNevoa;
     if (arma) {
       r.clearDepth();
       r.render(arma.cena, arma.camera);
-    } else if (comOclusao) {
+    } else if (comOclusao || comNevoa) {
       r.render(this.cenaSozinha, this.olho);
     }
     this.naArma.visible = false;
+    for (const n of this.nevoas) n.visible = false;
 
     if (nivel.brilho) this.acender();
     this.revelar(nivel.nitidez, nivel.brilho);
@@ -458,19 +590,39 @@ export class Pos {
     this.r.render(this.palco, this.olho);
   }
 
+  /** Quem le' a profundidade da cena precisa disto. Devolve a meia altura do quadro a um metro do olho. */
+  private medir(mat: THREE.ShaderMaterial, camera: THREE.PerspectiveCamera, alvo: THREE.WebGLRenderTarget): number {
+    const w = this.cena.viewport.z, h = this.cena.viewport.w, u = mat.uniforms;
+    const tan = Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()) / 2);
+    u.tProf!.value = this.cena.depthTexture;
+    u.uTam!.value.set(w, h);
+    u.uPlanos!.value.set(camera.near, camera.far);
+    u.uPasso!.value.set(w / alvo.width, h / alvo.height);
+    u.uTan?.value.set(tan * camera.aspect, tan);
+    return tan;
+  }
+
+  private enevoar(camera: THREE.PerspectiveCamera, fumacas: readonly NuvemNaTela[]): void {
+    const u = this.matNevoa.uniforms;
+    this.medir(this.matNevoa, camera, this.veu);
+    u.uCamera!.value.copy(camera.matrixWorld);
+    const perto = [...fumacas].sort((a, b) => b.dentro - a.dentro);
+    u.uTempo!.value = perto[0]!.idade;
+    for (let i = 0; i < NUVENS; i++) {
+      const f = perto[i], onde = u.uNuvem!.value[i] as THREE.Vector4, luz = u.uLuzDela!.value[i] as THREE.Vector4;
+      if (!f) { luz.set(0, 0, 0, 0); continue; }
+      onde.set(f.pos.x, f.chao, f.pos.z, f.raio);
+      luz.set(f.luz.r, f.luz.g, f.luz.b, f.dentro);
+    }
+    this.passe(this.matNevoa, this.veu);
+    this.matCobre.uniforms.tImg!.value = this.matNaFrente.uniforms.tImg!.value = this.veu.texture;
+  }
+
   private ocluir(camera: THREE.PerspectiveCamera, fumacas: readonly NuvemNaTela[]): void {
     const [bruto, limpo] = this.ao as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
-    const w = this.cena.viewport.z, h = this.cena.viewport.w;
-    const tan = Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()) / 2);
     const u = this.matOclusao.uniforms;
-    for (const alvo of [u, this.matAplica.uniforms]) {
-      alvo.tProf!.value = this.cena.depthTexture;
-      alvo.uTam!.value.set(w, h);
-      alvo.uPlanos!.value.set(camera.near, camera.far);
-      alvo.uPasso!.value.set(w / bruto.width, h / bruto.height);
-    }
-    u.uTan!.value.set(tan * camera.aspect, tan);
-    u.uPxMetro!.value = h / (2 * tan);
+    this.medir(this.matAplica, camera, bruto);
+    u.uPxMetro!.value = this.cena.viewport.w / (2 * this.medir(this.matOclusao, camera, bruto));
     const nuvens = u.uFumaca!.value as THREE.Vector4[];
     for (let i = 0; i < nuvens.length; i++) {
       const f = fumacas[i];
@@ -523,7 +675,10 @@ export class Pos {
   dispose(): void {
     this.soltarAlvos();
     this.geo.dispose();
-    this.naArma.removeFromParent();
-    for (const m of [this.matOclusao, this.matBorrao, this.matAplica, this.matDesce, this.matSobe, this.matFinal]) m.dispose();
+    for (const m of [this.naArma, ...this.nevoas]) m.removeFromParent();
+    for (const m of [
+      this.matOclusao, this.matBorrao, this.matAplica, this.matNevoa, this.matCobre, this.matNaFrente,
+      this.matDesce, this.matSobe, this.matFinal,
+    ]) m.dispose();
   }
 }

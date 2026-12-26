@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GRENADES } from '../config';
-import { clamp, randRange, type AABB } from '../core/math';
+import { clamp, damp, randRange, type AABB } from '../core/math';
 import type { NuvemNaTela } from '../core/Pos';
 import { Figuras } from '../fx/nuvens';
 import { NUVEM } from '../fx/folhas';
@@ -60,6 +60,7 @@ interface Smoke {
   pos: THREE.Vector3;
   age: number;
   tufos: Tufo[];
+  naTela: NuvemNaTela;
 }
 
 const MAX_GRENADES = 12;
@@ -71,6 +72,8 @@ const FUMACA = new THREE.Color(0.66, 0.65, 0.63);
 
 const _p = new THREE.Vector3();
 const _d = new THREE.Vector3();
+const _e = new THREE.Vector3();
+const _q = new THREE.Vector3();
 const _sombra = new THREE.Color();
 const _sol = new THREE.Color();
 
@@ -127,16 +130,15 @@ export function estoura(kind: GrenadeKind, idade: number, vel: THREE.Vector3): b
  * Granadas: fisica de quique, espoleta e os tres efeitos.
  *
  * A fumaca e' a que mais importa pro jogo e a que mais engana: o que o jogador
- * VE e' um monte de planos virados pra camera, mas o que os bots usam e' um
- * cilindro (`blocksSight`). Os dois precisam concordar, senao bot atira atraves
- * de fumaca que pra voce e' parede.
+ * VE e' um monte de planos virados pra camera (e, no meio deles, a nevoa do `Pos`),
+ * mas o que os bots usam e' um cilindro (`blocksSight`). Os dois precisam concordar,
+ * senao bot atira atraves de fumaca que pra voce e' parede.
  */
 export class GrenadeSystem {
   readonly group = new THREE.Group();
   private live: Live[] = [];
   private smokes: Smoke[] = [];
   private naTela: NuvemNaTela[] = [];
-  private reservaDeNuvens: NuvemNaTela[] = Array.from({ length: MAX_SMOKES }, () => ({ pos: new THREE.Vector3(), raio: 0 }));
   private readonly figuras: Figuras;
   /** Todos os tufos, dos mais longe pros mais perto. */
   private readonly fila: Tufo[] = [];
@@ -157,7 +159,10 @@ export class GrenadeSystem {
     this.figuras = new Figuras(MAX_SMOKES * TUFOS, nuvens);
     this.group.add(this.figuras.malha);
     for (let k = 0; k < MAX_SMOKES; k++) {
-      const s: Smoke = { active: false, pos: new THREE.Vector3(), age: 0, tufos: [] };
+      const s: Smoke = {
+        active: false, pos: new THREE.Vector3(), age: 0, tufos: [],
+        naTela: { pos: new THREE.Vector3(), chao: 0, raio: 0, dentro: 0, luz: new THREE.Color(), idade: 0 },
+      };
       for (let i = 0; i < TUFOS; i++) {
         const tufo: Tufo = {
           de: s, onde: new THREE.Vector3(), tam: 1, quadro: NUVEM.po[i % NUVEM.po.length]!, fase: Math.random() * 6.283,
@@ -205,6 +210,31 @@ export class GrenadeSystem {
     }
 
     this.moverFumaca(dt, camera);
+    this.naTela.length = 0;
+    for (const s of this.smokes) if (s.active) this.naTela.push(this.medirDeDentro(s, dt));
+  }
+
+  /**
+   * Quanto o olho (`_p`) esta' dentro da nuvem. Entra aos poucos, no trecho em que os tufos
+   * da beira somem de perto do olho: um toma o lugar do outro. E parede no meio e' parede.
+   */
+  private medirDeDentro(s: Smoke, dt: number): NuvemNaTela {
+    const n = s.naTela, r = this.smokeRadiusNow(s), y = _p.y - s.pos.y;
+    n.raio = r;
+    n.idade = s.age;
+    n.pos.set(s.pos.x, s.pos.y + GRENADES.smokeHeight / 2, s.pos.z);
+    n.chao = s.pos.y;
+    let quanto = clamp((r + 0.6 - Math.hypot(_p.x - s.pos.x, _p.z - s.pos.z)) / 1.5, 0, 1)
+      * clamp((GRENADES.smokeHeight + 0.7 - y) / 0.9, 0, 1) * clamp((y + 0.6) / 0.4, 0, 1);
+    if (quanto > 0 && !this.alcanca(s, _p)) quanto = 0;
+    quanto *= Math.min(1, (GRENADES.smokeLife - s.age) / 2.6);
+    n.dentro = quanto > 0 || n.dentro > 0.01 ? damp(n.dentro, quanto, 9, dt) : 0;
+    return n;
+  }
+
+  /** A nuvem se espalha a partir de onde abriu: ela chega ate' aqui, ou ha' parede no meio? */
+  private alcanca(s: Smoke, p: THREE.Vector3): boolean {
+    return this.level.hasLineOfSight(_e.copy(s.pos).setY(s.pos.y + 1.2), p);
   }
 
   /** Cresce, fica, se desfaz; e os tufos em ordem, senao o de tras cobre o da frente. */
@@ -257,6 +287,8 @@ export class GrenadeSystem {
     const { smokeRadius: R, smokeHeight: H } = GRENADES;
     luzDoPo(s.pos.x, s.pos.z, false, _sombra);
     luzDoPo(s.pos.x, s.pos.z, true, _sol);
+    const media = s.naTela.luz.setRGB(0, 0, 0);
+    s.naTela.dentro = 0;
     _sol.r -= _sombra.r; _sol.g -= _sombra.g; _sol.b -= _sombra.b;
     _p.copy(s.pos).setY(s.pos.y + 0.5);
     s.tufos.forEach((tufo, i) => {
@@ -279,7 +311,10 @@ export class GrenadeSystem {
       const virado = clamp((tufo.onde.x * SUN_DIR.x + (tufo.onde.y - H * 0.45) * SUN_DIR.y + tufo.onde.z * SUN_DIR.z) / R * 0.75 + 0.55, 0, 1);
       tufo.luz.copy(_sombra).multiplyScalar(0.62 + 0.5 * (tufo.onde.y / H));
       tufo.luz.r += _sol.r * bate * virado; tufo.luz.g += _sol.g * bate * virado; tufo.luz.b += _sol.b * bate * virado;
+      media.r += tufo.luz.r / TUFOS; media.g += tufo.luz.g / TUFOS; media.b += tufo.luz.b / TUFOS;
     });
+    // De dentro a luz chega de todo lado, ja' misturada: mais clara que a media, e sem cor.
+    media.multiply(FUMACA).multiplyScalar(1.5).lerp(_sol.setScalar(media.r * 0.3 + media.g * 0.59 + media.b * 0.11), 0.45);
   }
 
   private integrate(g: Live, dt: number): void {
@@ -315,24 +350,12 @@ export class GrenadeSystem {
       if (!s.active) continue;
       const r = this.smokeRadiusNow(s);
       if (r <= 0.3) continue;
-      if (segmentHitsCylinder(a, b, s.pos, r * 0.92, GRENADES.smokeHeight + 0.4)) return true;
+      const trecho = segmentInCylinder(a, b, s.pos, r * 0.92, GRENADES.smokeHeight + 0.4);
+      if (!trecho) continue;
+      // O cilindro atravessa parede e a nuvem nao: conta se ela chega em algum ponto do trecho.
+      for (const t of trecho) if (this.alcanca(s, _q.lerpVectors(a, b, t))) return true;
     }
     return false;
-  }
-
-  /** 0..1: quanto o ponto esta' afundado numa nuvem (pro veu na tela). */
-  densityAt(p: THREE.Vector3): number {
-    let best = 0;
-    for (const s of this.smokes) {
-      if (!s.active) continue;
-      const r = this.smokeRadiusNow(s);
-      if (r <= 0.1) continue;
-      const dy = p.y - s.pos.y;
-      if (dy < -0.2 || dy > GRENADES.smokeHeight + 0.6) continue;
-      const d = Math.hypot(p.x - s.pos.x, p.z - s.pos.z);
-      best = Math.max(best, Math.min(1, (1 - d / r) * 1.6));
-    }
-    return best;
   }
 
   private smokeRadiusNow(s: Smoke): number {
@@ -341,18 +364,8 @@ export class GrenadeSystem {
     return GRENADES.smokeRadius * Math.min(cresce * (2 - cresce), some);
   }
 
-  /** As nuvens abertas agora, como esferas: a oclusao some atras delas. */
-  nuvens(): readonly NuvemNaTela[] {
-    this.naTela.length = 0;
-    this.smokes.forEach((s, i) => {
-      if (!s.active) return;
-      const n = this.reservaDeNuvens[i]!;
-      n.pos.set(s.pos.x, s.pos.y + GRENADES.smokeHeight / 2, s.pos.z);
-      n.raio = this.smokeRadiusNow(s);
-      this.naTela.push(n);
-    });
-    return this.naTela;
-  }
+  /** As nuvens abertas agora, como o `Pos` precisa delas. */
+  nuvens(): readonly NuvemNaTela[] { return this.naTela; }
 
   /** Pra bot nao jogar fumaca em cima de fumaca. */
   smokeNear(p: THREE.Vector3, dist: number): boolean {
@@ -362,6 +375,7 @@ export class GrenadeSystem {
   clear(): void {
     for (const g of this.live) { g.active = false; g.mesh.visible = false; }
     for (const s of this.smokes) s.active = false;
+    this.naTela.length = 0;
     for (const tufo of this.fila) tufo.fundo = -1;
     this.figuras.mostrar(0);
   }
@@ -383,15 +397,19 @@ export class GrenadeSystem {
   dispose(): void { this.figuras.dispose(); }
 }
 
-/** Segmento `a`-`b` passa a menos de `r` do eixo vertical [base, base+altura]? */
-function segmentHitsCylinder(a: THREE.Vector3, b: THREE.Vector3, base: THREE.Vector3, r: number, altura: number): boolean {
+const _trecho: [number, number, number] = [0, 0, 0];
+/**
+ * O segmento `a`-`b` passa a menos de `r` do eixo vertical [base, base+altura]? Devolve onde, em
+ * fracao dele: o ponto mais perto do eixo, a entrada e a saida.
+ */
+function segmentInCylinder(a: THREE.Vector3, b: THREE.Vector3, base: THREE.Vector3, r: number, altura: number): typeof _trecho | null {
   // Ponto do segmento mais perto do eixo, no plano XZ.
   const dx = b.x - a.x, dz = b.z - a.z;
   const len2 = dx * dx + dz * dz;
   let t = len2 > 1e-6 ? ((base.x - a.x) * dx + (base.z - a.z) * dz) / len2 : 0;
   t = Math.max(0, Math.min(1, t));
   const px = a.x + dx * t, pz = a.z + dz * t;
-  if (Math.hypot(px - base.x, pz - base.z) > r) return false;
+  if (Math.hypot(px - base.x, pz - base.z) > r) return null;
   // O trecho dentro do circulo precisa cruzar a faixa de altura.
   const meia = Math.sqrt(Math.max(0, r * r - (px - base.x) ** 2 - (pz - base.z) ** 2));
   const lenXZ = Math.sqrt(len2);
@@ -399,5 +417,7 @@ function segmentHitsCylinder(a: THREE.Vector3, b: THREE.Vector3, base: THREE.Vec
   const t0 = Math.max(0, t - dt), t1 = Math.min(1, t + dt);
   const y0 = a.y + (b.y - a.y) * t0, y1 = a.y + (b.y - a.y) * t1;
   const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
-  return hi >= base.y - 0.1 && lo <= base.y + altura;
+  if (hi < base.y - 0.1 || lo > base.y + altura) return null;
+  _trecho[0] = t; _trecho[1] = t0; _trecho[2] = t1;
+  return _trecho;
 }

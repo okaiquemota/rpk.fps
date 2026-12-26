@@ -633,11 +633,9 @@ export class Competitive implements BotWorld {
     else if (this.bombState === 'done' && this.desarmouRodada) this.carga.desarmada();
     else this.carga.sumir();
 
-    // ---- veu de flash e de fumaca ----
+    // ---- veu de flash ----
     this.flashAmount = Math.max(0, this.flashAmount - dt);
     this.host.ui.setFlash(clamp(this.flashAmount / 1.4, 0, 1));
-    const cam = this.host.player.camera.position;
-    this.host.ui.setSmoke(this.host.grenades.densityAt(cam));
 
     this.updateHud();
   }

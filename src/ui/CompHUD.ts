@@ -112,7 +112,6 @@ export class CompHUD {
 
   // telas
   private clarao = el('div', 'c-clarao');
-  private fumaca = el('div', 'c-fumaca');
   private geral = el('div', 'c-geral hidden');
   private loja = el('div', 'c-loja hidden');
   private lojaDinheiro = el('b', 'h-num');
@@ -129,16 +128,12 @@ export class CompHUD {
   private morteT = 0;
   private open = false;
   private last = {
-    topo: '', money: -1, dicaLoja: '', prog: '', clarao: -1, fumaca: -1, geral: '', assist: '', dica: '', loja: '', bipe: '',
+    topo: '', money: -1, dicaLoja: '', prog: '', clarao: -1, geral: '', assist: '', dica: '', loja: '', bipe: '',
   };
 
   constructor() {
     const r = this.root;
     this.hud.appendChild(r);
-    // A fumaca fica por baixo dos numeros; o clarao cega de verdade, entao vai
-    // por cima do HUD inteiro.
-    r.append(this.fumaca);
-
     // ---- topo ----
     const topo = el('div', 'c-topo', r);
     const placar = el('div', 'placar');
@@ -177,7 +172,6 @@ export class CompHUD {
     this.setSpectate(null, 'atk');
     this.hideDeath();
     this.setFlash(0);
-    this.setSmoke(0);
     this.dica.classList.add('hidden');
     this.dicaT = 0;
     for (const k of Object.keys(this.last) as (keyof typeof this.last)[]) {
@@ -384,13 +378,6 @@ export class CompHUD {
     if (a === this.last.clarao) return;
     this.last.clarao = a;
     this.clarao.style.opacity = String(a);
-  }
-
-  setSmoke(alpha: number): void {
-    const a = Math.round(clamp(alpha, 0, 1) * 100) / 100;
-    if (a === this.last.fumaca) return;
-    this.last.fumaca = a;
-    this.fumaca.style.opacity = String(a * 0.92);
   }
 
   // ------------------------------------------------------------------
