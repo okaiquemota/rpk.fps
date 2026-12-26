@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from './WeaponDefs';
 import type { WeaponModel } from './WeaponModels';
+import { bloco, juntar, pintar, tubo } from '../core/formas';
 import { PEGADAS } from './pegadas';
 
 /**
@@ -168,18 +169,6 @@ function assar(malha: THREE.Mesh, mat: THREE.MeshStandardMaterial): THREE.Buffer
 // desenhadas aqui
 // ---------------------------------------------------------------------------
 
-function pintar(g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
-  const c = new THREE.Color(hex);
-  const n = g.getAttribute('position').count;
-  const arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) arr.set([c.r, c.g, c.b], i * 3);
-  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  return g;
-}
-
-const bloco = (w: number, h: number, d: number, x: number, y: number, z: number, hex: number): THREE.BufferGeometry =>
-  pintar(new THREE.BoxGeometry(w, h, d).translate(x, y, z), hex);
-
 const CORPO_DA_GRANADA: Partial<Record<WeaponId, [number, number]>> = {
   he: [0x4c5a36, 0xc9a227], flash: [0x8d959c, 0x2f6fb4], smoke: [0x555d58, 0xd9dcd6],
 };
@@ -220,18 +209,6 @@ function deCaixas(id: WeaponId): ArmaDeFora {
   }
   return { geo: juntar(partes), mat: matCor!, telha, boca, inclinaPunho };
 }
-
-function juntar(partes: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const geo = mergeGeometries(partes, false)!;
-  for (const p of partes) p.dispose();
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-/** Tubo ao longo de Z, de `z0` ate' `z1`. */
-const tubo = (r: number, z0: number, z1: number, hex: number, lados = 8): THREE.BufferGeometry =>
-  pintar(new THREE.CylinderGeometry(r, r, Math.abs(z1 - z0), lados)
-    .rotateX(Math.PI / 2).translate(0, 0, (z0 + z1) / 2), hex);
 
 function adereco(id: Aderecos): ArmaDeFora {
   const partes: THREE.BufferGeometry[] = [];

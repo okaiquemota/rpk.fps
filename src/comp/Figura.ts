@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bloco, juntar, pintar } from '../core/formas';
 import { clamp, type AABB } from '../core/math';
 import { WEAPON_DEFS, type WeaponId } from '../weapons/WeaponDefs';
 import { armaDeFora } from '../weapons/armasDeFora';
 import { clonarComLuz } from '../world/luz';
+import { carga } from '../world/miudezas';
 import { makeBotBody, type BotBody, type Empunhadura } from './BotBodies';
 import type { Golpe } from './Boneco';
 import type { Team } from './types';
@@ -19,35 +20,22 @@ import type { Team } from './types';
 // cor por vertice) e so' pernas e arma separadas. Dez bots com dez pecas cada seriam cem
 // chamadas de desenho — mais que o mapa inteiro. Assim sao quatro por bot.
 
-const PALETA: Record<Team, { shirt: string; pants: string; vest: string; accent: string; face: string }> = {
+const PALETA: Record<Team, { shirt: number; pants: number; vest: number; accent: number; face: number }> = {
   // Corsarios: caqui e bandana cor de ferrugem.
-  atk: { shirt: '#7a6a4f', pants: '#4b4234', vest: '#3a3328', accent: '#b0472a', face: '#2a2420' },
+  atk: { shirt: 0x7a6a4f, pants: 0x4b4234, vest: 0x3a3328, accent: 0xb0472a, face: 0x2a2420 },
   // Guarda: azul-marinho e capacete azul claro — de longe, a cor do capacete
   // e' o que diz de que lado o boneco esta'.
-  def: { shirt: '#3b4a5e', pants: '#2a3442', vest: '#1f2731', accent: '#5b93cf', face: '#c49a74' },
+  def: { shirt: 0x3b4a5e, pants: 0x2a3442, vest: 0x1f2731, accent: 0x5b93cf, face: 0xc49a74 },
 };
 
-function paint(geo: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
-  const c = new THREE.Color(hex);
-  const n = geo.getAttribute('position').count;
-  const arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
-  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  return geo;
-}
-
-function box(w: number, h: number, d: number, x: number, y: number, z: number, hex: string): THREE.BufferGeometry {
-  return paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), hex);
-}
-
 /** Caixa comprida de `a` ate' `b` — braco. */
-function limb(a: THREE.Vector3, b: THREE.Vector3, t: number, hex: string): THREE.BufferGeometry {
+function limb(a: THREE.Vector3, b: THREE.Vector3, t: number, hex: number): THREE.BufferGeometry {
   const len = a.distanceTo(b);
   const geo = new THREE.BoxGeometry(t, t, len);
   const m = new THREE.Matrix4().lookAt(a, b, new THREE.Vector3(0, 1, 0));
   geo.applyMatrix4(m);
   geo.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
-  return paint(geo, hex);
+  return pintar(geo, hex);
 }
 
 interface SharedBotGeo {
@@ -65,39 +53,35 @@ function sharedGeo(): SharedBotGeo {
   for (const team of ['atk', 'def'] as Team[]) {
     const p = PALETA[team];
     const partes = [
-      box(0.36, 0.18, 0.22, 0, 0.86, 0, p.pants),
-      box(0.44, 0.5, 0.24, 0, 1.19, 0, p.shirt),
-      box(0.48, 0.36, 0.3, 0, 1.22, 0, p.vest),
-      box(0.12, 0.08, 0.12, 0, 1.47, 0, p.face),
-      box(0.24, 0.26, 0.25, 0, 1.6, 0, '#c49a74'),
-      box(0.29, 0.12, 0.3, 0, 1.73, 0, p.accent),
+      bloco(0.36, 0.18, 0.22, 0, 0.86, 0, p.pants),
+      bloco(0.44, 0.5, 0.24, 0, 1.19, 0, p.shirt),
+      bloco(0.48, 0.36, 0.3, 0, 1.22, 0, p.vest),
+      bloco(0.12, 0.08, 0.12, 0, 1.47, 0, p.face),
+      bloco(0.24, 0.26, 0.25, 0, 1.6, 0, 0xc49a74),
+      bloco(0.29, 0.12, 0.3, 0, 1.73, 0, p.accent),
       // Corsario de bandana no rosto, guarda de oculos escuro.
       team === 'atk'
-        ? box(0.25, 0.1, 0.26, 0, 1.53, -0.005, p.accent)
-        : box(0.25, 0.06, 0.04, 0, 1.63, -0.125, '#16181b'),
+        ? bloco(0.25, 0.1, 0.26, 0, 1.53, -0.005, p.accent)
+        : bloco(0.25, 0.06, 0.04, 0, 1.63, -0.125, 0x16181b),
       // Bracos segurando a arma: a mao direita no punho, a esquerda la' na frente.
       limb(new THREE.Vector3(0.25, 1.38, 0.02), new THREE.Vector3(0.08, 1.26, -0.3), 0.11, p.shirt),
       limb(new THREE.Vector3(-0.25, 1.38, 0.02), new THREE.Vector3(-0.02, 1.27, -0.5), 0.11, p.shirt),
-      box(0.08, 0.08, 0.08, 0.08, 1.26, -0.31, '#2a2622'),
-      box(0.08, 0.08, 0.08, -0.02, 1.27, -0.51, '#2a2622'),
+      bloco(0.08, 0.08, 0.08, 0.08, 1.26, -0.31, 0x2a2622),
+      bloco(0.08, 0.08, 0.08, -0.02, 1.27, -0.51, 0x2a2622),
     ];
-    body[team] = mergeGeometries(partes, false)!;
-    for (const g of partes) g.dispose();
+    body[team] = juntar(partes);
 
-    const pernas = [
-      box(0.17, 0.78, 0.2, 0, -0.39, 0, p.pants),
-      box(0.18, 0.12, 0.28, 0, -0.8, -0.03, '#1c1a18'),
-    ];
-    leg[team] = mergeGeometries(pernas, false)!;
-    for (const g of pernas) g.dispose();
+    leg[team] = juntar([
+      bloco(0.17, 0.78, 0.2, 0, -0.39, 0, p.pants),
+      bloco(0.18, 0.12, 0.28, 0, -0.8, -0.03, 0x1c1a18),
+    ]);
   }
 
-  const packParts = [
-    box(0.32, 0.34, 0.16, 0, 1.2, 0.22, '#4f4426'),
-    box(0.33, 0.06, 0.17, 0, 1.3, 0.22, '#b03a22'),
-  ];
-  const pack = mergeGeometries(packParts, false)!;
-  for (const g of packParts) g.dispose();
+  // A propria carga, de pe' nas costas e presa por duas cintas.
+  const pack = juntar([
+    carga().rotateX(Math.PI / 2).rotateZ(Math.PI / 2).translate(0, 1.2, 0.15),
+    bloco(0.05, 0.4, 0.02, -0.09, 1.2, 0.14, 0x2a2722), bloco(0.05, 0.4, 0.02, 0.09, 1.2, 0.14, 0x2a2722),
+  ]);
 
   shared = {
     body, leg, pack,

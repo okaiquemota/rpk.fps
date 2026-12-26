@@ -5,7 +5,7 @@ import { Input } from './Input';
 import { AudioManager, SHOT_SOUND } from './Audio';
 import { Level } from '../world/Level';
 import { iluminarMao, luzDoLugar, SOL, SUN_DIR } from '../world/luz';
-import { PickupManager, type PickupKind } from '../world/Pickups';
+import { PICKUP_KINDS, PickupManager, type PickupKind } from '../world/Pickups';
 import { Player } from '../player/Player';
 import { CorpoDoJogador } from '../player/CorpoDoJogador';
 import { CameraDaMorte, type Algoz } from '../player/CameraDaMorte';
@@ -98,8 +98,6 @@ const TECLAS_PRESAS = [
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyG', 'KeyB', 'KeyC',
   'KeyF', 'KeyT', 'KeyN', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Space',
 ];
-
-const PICKUP_KINDS: PickupKind[] = ['health', 'armor', 'ammo', 'weapon-rifle', 'weapon-shotgun'];
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -473,7 +471,7 @@ export class Game {
     });
     corposNoAquecimento(this.scene, new THREE.Vector3(start.x, 0, start.z - 8));
     PICKUP_KINDS.forEach((kind, i) => {
-      this.pickups.spawn(kind, new THREE.Vector3(start.x - 2 + i, 0, start.z - 4));
+      this.pickups.spawn(kind, new THREE.Vector3(start.x - 3 + i * 0.5, 0, start.z - 4));
     });
 
     this.effects.setVisibleForWarmup(true);
