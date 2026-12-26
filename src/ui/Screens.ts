@@ -64,7 +64,7 @@ const MODOS: { id: GameMode; nome: string; resumo: string; tinta: string; texto:
   },
   {
     id: 'waves', nome: 'Sobrevivencia', resumo: 'Ondas cada vez maiores', tinta: '#177a78',
-    texto: 'A horda vem de todo lado e cresce a cada onda. Entre uma e outra, escolha uma melhoria e siga ate\' onde der.',
+    texto: 'A horda vem de todo lado e cresce a cada onda. Entre uma e outra, escolha uma melhoria e siga ate onde der.',
   },
   {
     id: 'firefight', nome: 'Confronto', resumo: 'Soldados que atiram de volta', tinta: '#2c5a90',
@@ -447,7 +447,7 @@ export class Screens {
     const lista = el('dl', '', b);
     for (const l of linhas) {
       el('dt', '', lista, l.de);
-      el('dd', 'h-num', lista, `+${l.valor}`);
+      el('dd', 'h-num mais', lista, String(l.valor));
     }
     const nivelAntes = nivelDe(de).nivel;
     const pintar = (xp: number): void => {

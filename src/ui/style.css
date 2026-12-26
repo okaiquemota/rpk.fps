@@ -55,6 +55,8 @@ html, body {
 button, input, select { font: inherit; font-variation-settings: inherit; color: inherit; }
 button { background: none; border: 0; cursor: pointer; }
 svg { display: block; width: 1em; height: 1em; }
+/* O "+" da Anybody tem metade da altura de um numero: aqui ele sai do tamanho certo. */
+.mais::before { content: '+'; font-size: 1.75em; line-height: 0; vertical-align: -0.11em; }
 .hidden { display: none !important; }
 [data-time='atk'] { --time: var(--atk); --time-tinta: var(--atk-tinta); }
 [data-time='def'] { --time: var(--def); --time-tinta: var(--def-tinta); }

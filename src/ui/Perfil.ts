@@ -14,7 +14,7 @@ export interface Perfil {
 }
 
 export const PERFIL_VAZIO: Perfil = {
-  nome: 'Voce', xp: 0, partidas: 0, vitorias: 0, abates: 0, mortes: 0, cabecas: 0, destaques: 0,
+  nome: 'Voc\u00ea', xp: 0, partidas: 0, vitorias: 0, abates: 0, mortes: 0, cabecas: 0, destaques: 0,
 };
 
 /** Quanto cada coisa rende. Objetivo vale mais que abate avulso. */

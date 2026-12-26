@@ -14,6 +14,7 @@ import { GRENADE_ORDER, WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weap
 import type { WeaponModel } from '../weapons/WeaponModels';
 import { EnemyManager } from '../enemies/EnemyManager';
 import { Enemy, disposeEnemyGeometries } from '../enemies/Enemy';
+import { corposNoAquecimento, descartarCorposDeInimigo, prepararCorposDeInimigo, temCorpos } from '../enemies/EnemyBodies';
 import { ENEMY_DEFS, type EnemyKind } from '../enemies/EnemyTypes';
 import { ProjectileSystem } from '../enemies/Projectile';
 import { Effects } from '../fx/Effects';
@@ -168,7 +169,6 @@ export class Game {
   /** Ondas: conta pra abrir a melhoria. Negativo = nada pendente. */
   private upgradeTimer = -1;
   private upgradeWave = 0;
-  private wasInFallback = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -178,6 +178,7 @@ export class Game {
     this.viewModel = new ViewModel(models);
     // Antes de nascer o primeiro boneco: ele ja' pega a arma pronta.
     prepararArmasDeFora(models);
+    prepararCorposDeInimigo();
     // ---------- renderer ----------
     // Vem pronto do `main.ts` quando existe: ele precisa nascer antes dos
     // modelos, pra que o carregador saiba que texturas comprimidas esta GPU
@@ -335,7 +336,7 @@ export class Game {
 
     // ---------- entrada e UI ----------
     this.input = new Input(canvas);
-    this.input.onFallback = () => { this.wasInFallback = true; this.announceFallback(); };
+    this.input.onFallback = () => this.announceFallback();
     this.input.onLockChange = (locked) => this.onPointerLockChange(locked);
 
     // Clicar no jogo tenta recapturar o mouse. Vale mesmo estando em fallback:
@@ -426,6 +427,7 @@ export class Game {
       this.scene.add(e.group);
       dummies.push(e);
     });
+    corposNoAquecimento(this.scene, new THREE.Vector3(start.x, 0, start.z - 8));
     PICKUP_KINDS.forEach((kind, i) => {
       this.pickups.spawn(kind, new THREE.Vector3(start.x - 2 + i, 0, start.z - 4));
     });
@@ -462,13 +464,16 @@ export class Game {
     this.comp.endWarmup();
     this.level.useArenaLayout();
     this.pickups.clear();
+    corposNoAquecimento(this.scene, null);
     for (const e of dummies) this.scene.remove(e.group);
 
     // Os figurantes saem da cena mas os materiais NAO sao descartados: o three
     // libera o programa compilado junto com o ultimo material que o usa, e ai' o
     // primeiro inimigo de verdade pagaria a compilacao de novo. Quatro materiais
-    // vivos custam nada perto disso.
-    this.warmupKeepAlive = dummies;
+    // vivos custam nada perto disso. Com corpo de modelo nao ha' material do
+    // figurante a guardar: o corpo volta pra reserva, que ja' segura o dela.
+    if (temCorpos()) for (const e of dummies) e.dispose();
+    else this.warmupKeepAlive = dummies;
   }
 
   /** Pede tela cheia. Se o navegador recusar, o jogo segue igual. */
@@ -496,8 +501,7 @@ export class Game {
    * fazer, que serve nos dois casos.
    */
   private announceFallback(): void {
-    this.hud.showToast('O navegador nao prendeu o mouse',
-      'Clique na tela, ou aperte F pra tela cheia. Ate\' la\', encoste o mouse na borda pra girar.');
+    this.hud.showToast('Mouse solto', 'Clique na tela pra prender, ou aperte F pra tela cheia.');
   }
 
   private applySettings(s: Settings): void {
@@ -665,10 +669,6 @@ export class Game {
 
   private onPointerLockChange(locked: boolean): void {
     if (locked) {
-      if (this.wasInFallback) {
-        this.wasInFallback = false;
-        this.hud.showToast('Mouse preso', 'Pode mirar sem medo da borda.');
-      }
       return;
     }
     // Perder o lock durante o jogo = pausa. Sair pelo menu ja' esta' tratado.
@@ -1526,6 +1526,7 @@ export class Game {
     this.range.dispose();
     this.grenades.dispose();
     disposeBotGeometries();
+    descartarCorposDeInimigo();
     descartarArmasDeFora();
     disposeBotBodies();
     for (const e of this.warmupKeepAlive) e.dispose();

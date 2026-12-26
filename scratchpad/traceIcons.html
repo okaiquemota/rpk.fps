@@ -219,8 +219,10 @@ for (const name of NAMES) {
     mixer.update(0);
   }
   const ossos = [];
-  if (SPECS[name].hiddenBones?.length) {
-    obj.traverse(o => { if (o.isBone && SPECS[name].hiddenBones.includes(o.name)) ossos.push(o); });
+  // As duas listas: o pente avulso so' aparece na recarga, e aqui nao ha' uma.
+  const fora = [...(SPECS[name].hiddenBones ?? []), ...(SPECS[name].reloadBones ?? [])];
+  if (fora.length) {
+    obj.traverse(o => { if (fora.includes(o.name)) ossos.push({ bone: o, escala: o.scale.clone() }); });
     esconder(ossos);
   }
   obj.updateMatrixWorld(true);

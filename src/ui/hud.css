@@ -485,7 +485,7 @@
 /* ----------------------------------------------------------------- placar (Tab) */
 
 .c-geral { position: absolute; left: 50%; top: 50%; translate: -50% -50%; }
-.tabela { width: 66em; background: rgba(13, 25, 35, 0.93); }
+.tabela { width: 66em; background: rgba(13, 25, 35, 0.965); }
 .tabela .cabeca { display: flex; align-items: center; gap: 0.9em; padding: 0.65em 1.1em; background: rgba(6, 13, 18, 0.4); }
 .tabela .cabeca svg { font-size: 1.9em; color: var(--time); }
 .tabela .cabeca b { font-size: 1.55em; font-weight: 850; font-variation-settings: 'wdth' 115; }
@@ -503,7 +503,9 @@
 .tabela .linha > * { text-align: right; font-variant-numeric: tabular-nums; }
 .tabela .linha > :first-child { text-align: left; display: flex; align-items: center; gap: 0.5em; }
 .tabela .linha:nth-child(odd) { background: rgba(243, 239, 230, 0.045); }
-.tabela .linha.rotulos { height: 1.9em; background: none; color: var(--cal-fraca); font-size: 0.98em; }
+/* O tamanho muda nas palavras, nao na linha: as colunas sao em `em`. */
+.tabela .linha.rotulos { height: 1.8em; background: none; color: var(--cal-fraca); }
+.tabela .linha.rotulos > * { font-size: 0.9em; }
 .tabela .linha.fora { color: rgba(243, 239, 230, 0.42); }
 .tabela .linha.eu { background: var(--time); color: var(--time-tinta); font-weight: 750; }
 .tabela .linha.eu.fora { opacity: 0.7; }
@@ -527,7 +529,7 @@
 .c-loja { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(7, 14, 20, 0.62); pointer-events: auto; cursor: default; }
 .loja { width: 88em; max-width: 96vw; }
 .loja header { display: flex; align-items: flex-end; gap: 1em; margin-bottom: 1em; }
-.loja header h2 { font-size: 3em; font-weight: 900; font-variation-settings: var(--larga); line-height: 0.9; }
+.loja header h2 { font-size: 3em; font-weight: 900; font-variation-settings: var(--larga); line-height: 1.12; }
 .loja header p { font-size: 1.2em; color: var(--cal-fraca); }
 .loja header b { margin-left: auto; font-size: 3.3em; line-height: 0.82; color: var(--boia); }
 .loja .colunas { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.6em; }
@@ -562,7 +564,7 @@
 .loja .medida { display: grid; grid-template-columns: 6.2em 1fr; align-items: center; gap: 0.7em; font-size: 1.05em; }
 .loja .medida i { height: 0.6em; background: rgba(243, 239, 230, 0.14); }
 .loja .medida i::before { content: ''; display: block; height: 100%; width: calc(var(--v, 0) * 100%); background: var(--cal); }
-.loja .rapida { flex: none; width: 17em; display: grid; place-content: center; gap: 0.3em; background: var(--boia); color: var(--boia-tinta); font-weight: 800; }
+.loja .rapida { flex: none; width: 20em; padding: 0 1.1em; display: grid; align-content: center; justify-items: start; text-align: left; gap: 0.35em; background: var(--boia); color: var(--boia-tinta); font-weight: 800; }
 .loja .rapida b { font-size: 1.45em; font-weight: 850; font-variation-settings: 'wdth' 110; }
 .loja .rapida span { font-size: 1.05em; font-weight: 600; }
 .loja .rapida:hover:not(:disabled) { background: #ffd04a; }
@@ -575,4 +577,4 @@
 #hud:not([data-modo='range']) .h-treino { display: none; }
 /* Com a loja ou o placar abertos, o resto cala. */
 #hud.com-loja :is(#crosshair, .h-slots, .h-arma, .c-faixa, .c-dica-loja, .c-dica) { visibility: hidden; }
-#hud.com-placar :is(#crosshair, .c-faixa, .h-abate, .c-morte, .c-dica-loja) { visibility: hidden; }
+#hud.com-placar :is(#crosshair, .c-faixa, .h-abate, .c-morte, .c-dica-loja, .h-dica, .h-aviso) { visibility: hidden; }

@@ -2015,7 +2015,7 @@ export class Competitive implements BotWorld {
     const ui = this.host.ui;
     const p = this.host.player;
     const visto = this.spectating?.position ?? p.position;
-    if (this.phase === 'freeze' || this.phase === 'live') {
+    if (this.phase !== 'planted') {
       const t = Math.max(0, Math.ceil(this.phaseTime));
       this.relogio = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     }
@@ -2026,7 +2026,8 @@ export class Competitive implements BotWorld {
         : f.bot ? Math.max(0.05, f.bot.health / 100) : Math.max(0.05, p.health / p.maxHealth),
       eu: f === this.you,
     }));
-    ui.setTopBar(this.us, this.them, this.you.team, this.relogio, this.phase === 'planted', this.phase === 'freeze',
+    ui.setTopBar(this.us, this.them, this.you.team, this.relogio, this.phase === 'planted',
+      this.phase === 'freeze' ? 'Compra' : this.phase === 'end' ? 'Intervalo' : '',
       vivos(this.you.team), vivos(otherTeam(this.you.team)));
     ui.setMoney(this.you.money);
     this.host.hud.setRegiao(this.map.regionAt(visto.x, visto.z));
