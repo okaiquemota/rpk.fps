@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>as superficies do forno</title>
+<!--
+  Confere as superficies de `src/world/receitas.ts` fora do jogo: cada uma num
+  muro de 6 x 4 m ao sol rasante, e embaixo um recorte de perto. E' o jeito de
+  mexer numa receita vendo o resultado: `npm run dev` e abra
+  /scratchpad/texturas.html (com ?so=tijolo,chapa pra escolher).
+-->
+<style>
+  body { margin: 0; background: #20262c; color: #dfe6ea; font: 13px system-ui; }
+  canvas { display: block; }
+  #nomes { position: absolute; inset: 0; pointer-events: none; }
+  #nomes b { position: absolute; padding: 4px 8px; background: #0b1015aa; }
+</style>
+<div id="nomes"></div>
+<script type="module">
+import * as THREE from 'three';
+import { Forno } from '/src/world/forno.ts';
+import { RECEITAS } from '/src/world/receitas.ts';
+
+const so = new URLSearchParams(location.search).get('so');
+const nomes = so ? so.split(',') : Object.keys(RECEITAS);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+const W = innerWidth, H = innerHeight;
+renderer.setSize(W, H);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.append(renderer.domElement);
+const forno = new Forno(renderer, 1024);
+const cols = Math.min(4, nomes.length), lins = Math.ceil(nomes.length / cols);
+renderer.autoClear = false;
+renderer.setScissorTest(true);
+const t0 = performance.now();
+const cena = new THREE.Scene();
+cena.background = new THREE.Color(0x20262c);
+const sol = new THREE.DirectionalLight(0xfff0dc, 4.6);
+sol.position.set(4, 5, 3.2);
+cena.add(sol, new THREE.HemisphereLight(0xbcd2ea, 0x8a7f70, 1.6));
+nomes.forEach((nome, i) => {
+  const s = forno.assar(nome);
+  const mat = new THREE.MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, roughnessMap: s.orm, metalnessMap: s.orm, aoMap: s.orm, metalness: 1, roughness: 1 });
+  if (['chapa', 'reboco', 'aco', 'casco'].includes(nome)) mat.color.set({ chapa: 0x3f7f96, reboco: 0xd8c9a0, aco: 0xe0a81c, casco: 0x9c3226 }[nome]);
+  const geo = new THREE.PlaneGeometry(6, 4);
+  const uv = geo.attributes.uv;
+  for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * 6 / s.metros, uv.getY(k) * 4 / s.metros);
+  const m = new THREE.Mesh(geo, mat);
+  if (nome === 'piso') m.rotation.x = -Math.PI / 2;
+  cena.add(m);
+  const cw = W / cols, ch = H / lins, x = (i % cols) * cw, y = H - (Math.floor(i / cols) + 1) * ch;
+  for (const perto of [false, true]) {
+    const cam = new THREE.PerspectiveCamera(perto ? 30 : 46, cw / (ch / 2), 0.05, 50);
+    if (nome === 'piso') { cam.position.set(0, perto ? 0.9 : 1.7, perto ? 1.4 : 2.6); cam.lookAt(0.2, 0, perto ? 0.2 : -0.6); }
+    else { cam.position.set(perto ? 0.6 : 1.6, perto ? -0.4 : -0.2, perto ? 1.5 : 4.2); cam.lookAt(perto ? 0.3 : 0, perto ? -0.4 : 0, 0); }
+    const vy = y + (perto ? 0 : ch / 2);
+    renderer.setViewport(x, vy, cw - 2, ch / 2 - 2);
+    renderer.setScissor(x, vy, cw - 2, ch / 2 - 2);
+    renderer.clear();
+    renderer.render(cena, cam);
+  }
+  cena.remove(m);
+  const b = document.createElement('b');
+  b.textContent = nome; b.style.left = x + 'px'; b.style.top = Math.floor(i / cols) * ch + 'px';
+  document.getElementById('nomes').append(b);
+});
+window.__ms = performance.now() - t0;
+window.__ready = true;
+</script>
