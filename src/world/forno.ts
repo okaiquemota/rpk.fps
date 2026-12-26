@@ -16,6 +16,7 @@ import { NORMAL_DO_RELEVO, RECEITAS, RUIDOS, type NomeDaSuperficie } from './rec
  * deduzia o relevo da cor, e mancha escura virava buraco.
  */
 export interface Superficie {
+  /** Cor; nas pintadas, no alfa vai a camada de tinta (ver `receitas.ts`). */
   map: THREE.Texture;
   normalMap: THREE.Texture;
   /** Oclusao no vermelho, aspereza no verde, metal no azul: um mapa so'. */
@@ -34,7 +35,11 @@ export class Forno {
   private readonly geo = new THREE.BufferGeometry();
   private readonly quadro: THREE.Mesh;
 
-  constructor(private readonly r: THREE.WebGLRenderer, private readonly lado: number) {
+  /**
+   * `anisotropia`: sem ela o chao esticando ate' o muro vira borrao, que e' a
+   * textura mais visivel do jogo. O maximo da placa costuma ser 16.
+   */
+  constructor(private readonly r: THREE.WebGLRenderer, private readonly lado: number, private readonly anisotropia: number) {
     this.geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     this.geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2));
     this.quadro = new THREE.Mesh(this.geo);
@@ -66,7 +71,7 @@ export class Forno {
     const base = `#define METROS ${metros.toFixed(3)}\n#define LADO ${n.toFixed(1)}\n${RUIDOS}\n${codigo}\nvarying vec2 vUv;\n`;
     const repete = {
       wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, generateMipmaps: true,
-      minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: maxAnisotropy,
+      minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: this.anisotropia,
     } as const;
 
     const altura = this.pintar(`${base}
@@ -95,10 +100,9 @@ export class Forno {
       void main() {
         Superficie s = superficie(vUv);
         float c = cavidade(0.03);
-        vec3 cor = s.cor * mix(1.0, 0.45, clamp(c * 90.0, 0.0, 1.0));
-        // Quina gasta: onde sobressai, a cor clareia um pouco.
-        cor *= 1.0 + clamp(-c * 40.0, 0.0, 0.3);
-        gl_FragColor = vec4(max(cor, vec3(0.0)), 1.0);
+        // Fundo escurece; quina gasta, onde sobressai, clareia um pouco.
+        float k = mix(1.0, 0.45, clamp(c * 90.0, 0.0, 1.0)) * (1.0 + clamp(-c * 40.0, 0.0, 0.3));
+        gl_FragColor = vec4(max(s.cor * k, vec3(0.0)), clamp(s.tinta * k, 0.0, 1.0));
       }`, n, n, { ...repete, colorSpace: THREE.SRGBColorSpace }, comAltura);
     const orm = this.pintar(`${base}${fundo}
       void main() {
@@ -112,14 +116,4 @@ export class Forno {
   }
 
   fechar(): void { this.geo.dispose(); }
-}
-
-/**
- * Anisotropia: sem ela o chao esticando ate' o muro vira borrao, que e' a
- * textura mais visivel do jogo. O maximo do hardware costuma ser 16; o valor
- * chega pelo renderer, porque `capabilities` so' existe depois que ele nasce.
- */
-let maxAnisotropy = 8;
-export function setMaxAnisotropy(v: number): void {
-  maxAnisotropy = Math.max(1, v);
 }

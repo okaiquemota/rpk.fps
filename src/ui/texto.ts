@@ -54,8 +54,7 @@ export function pt(texto: string): string {
     if (!certo) {
       const vogal = apostrofo ? AGUDO[p.slice(-1).toLowerCase()] : undefined;
       if (!vogal) return tudo;
-      const solta = p.length === 1 && p === p.toUpperCase();
-      return p.slice(0, -1) + (solta ? vogal.toUpperCase() : vogal);
+      return p.slice(0, -1) + (p === p.toUpperCase() ? vogal.toUpperCase() : vogal);
     }
     if (p.length > 1 && p === p.toUpperCase()) return certo.toUpperCase();
     return p[0] === p[0]!.toUpperCase() ? maiuscula(certo) : certo;

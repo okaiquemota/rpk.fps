@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clonarComLuz } from '../world/luz';
 import { makeBotBody, type BotBody, type Empunhadura } from '../comp/BotBodies';
 import { armaDeFora, type ArmaDeFora, type Aderecos } from '../weapons/armasDeFora';
 import type { WeaponId } from '../weapons/WeaponDefs';
@@ -57,7 +58,7 @@ export class CorpoDeInimigo {
     this.escala = def.height / ALTURA;
     corpo.escalar(this.escala);
     // Material proprio: o clarao do acerto acende um boneco, nao a onda toda.
-    this.material = (corpo.malha.material as THREE.MeshStandardMaterial).clone();
+    this.material = clonarComLuz(corpo.malha.material as THREE.MeshStandardMaterial);
     corpo.malha.material = this.material;
     this.peca = armaDeFora(NA_MAO[kind]);
     this.empunhadura = def.ranged ? 'longa' : 'faca';

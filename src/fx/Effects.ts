@@ -369,6 +369,7 @@ export class Effects {
   private static readonly BLOOD = new THREE.Color(0x9e1f14);
   private static readonly DUST = new THREE.Color(0x8b8378);
   private static readonly SMOKE = new THREE.Color(0x4a4742);
+  private static readonly ESPUMA = new THREE.Color(0xe6eef0);
 
   // ------------------------------------------------------------------
   // clarões e luz
@@ -448,6 +449,19 @@ export class Effects {
     for (let i = 0; i < 14; i++) {
       _vel.set(randRange(-1, 1), randRange(-0.4, 1), randRange(-1, 1)).normalize().multiplyScalar(randRange(3, 8));
       this.sparks.emit(pos, _vel, Effects.SPARK_HOT, randRange(0.08, 0.2), randRange(2, 4), 2, 3);
+    }
+  }
+
+  /** Algo caiu na agua: coluna de espuma e respingo em volta. */
+  splash(pos: THREE.Vector3, forca = 1): void {
+    for (let i = 0; i < Math.round(18 * forca); i++) {
+      _vel.set(randRange(-1.4, 1.4), randRange(2.2, 5.5) * forca, randRange(-1.4, 1.4));
+      this.smoke.emit(pos, _vel, Effects.ESPUMA, randRange(0.4, 0.9), randRange(0.35, 0.9) * forca, 11, 0.8, 0.8, 0.75);
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      _vel.set(Math.cos(a) * 1.8, 0.25, Math.sin(a) * 1.8).multiplyScalar(forca);
+      this.smoke.emit(pos, _vel, Effects.ESPUMA, randRange(0.6, 1), randRange(0.8, 1.2) * forca, 0, 1.6, 1.8, 0.4);
     }
   }
 

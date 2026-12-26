@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp, damp, lerp } from '../core/math';
 import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from './WeaponDefs';
 import { esconder, mostrar, type WeaponModel } from './WeaponModels';
-import { muzzleFlashTexture } from '../world/textures';
+import { muzzleFlashTexture } from '../fx/clarao';
 
 interface Rig {
   root: THREE.Group;

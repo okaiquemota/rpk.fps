@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { luzDoLugar } from '../world/luz';
 import { AABB, clamp, damp, randRange } from '../core/math';
 import { COMBAT } from '../config';
 import type { Level } from '../world/Level';
@@ -149,14 +150,14 @@ export class Enemy {
     // `transparent: true` desde o nascimento, mesmo opaco: ligar isso so' na hora
     // da morte mudaria os parametros do material e obrigaria o three a recompilar
     // o shader bem no frame do abate — que era exatamente onde o jogo travava.
-    this.bodyMat = new THREE.MeshStandardMaterial({
+    this.bodyMat = luzDoLugar(new THREE.MeshStandardMaterial({
       color: d.color, roughness: 0.75, metalness: 0.15, transparent: true,
-    });
+    }));
     // Equipamento — capacete, colete e bracos. Antes era o corpo CLAREADO, o que
     // dava cara de boneco; escuro le' como capacete e vest, e recorta o tronco.
-    this.headMat = new THREE.MeshStandardMaterial({
+    this.headMat = luzDoLugar(new THREE.MeshStandardMaterial({
       color: d.gearColor, roughness: 0.68, metalness: 0.22, transparent: true,
-    });
+    }));
 
     const geo = geometriesFor(d.kind);
     this.body = new THREE.Mesh(geo.body, this.bodyMat);
@@ -176,10 +177,10 @@ export class Enemy {
 
     // Visor emissivo: da' pra saber pra onde ele esta' olhando de longe. O brilho
     // e' fraco de proposito — forte demais vira farol de desenho animado.
-    this.eyeMat = new THREE.MeshStandardMaterial({
+    this.eyeMat = luzDoLugar(new THREE.MeshStandardMaterial({
       color: d.eyeColor, emissive: d.eyeColor, emissiveIntensity: EYE_GLOW, roughness: 0.3,
       transparent: true,
-    });
+    }));
     const eye = new THREE.Mesh(geo.eye, this.eyeMat);
     eye.position.set(0, headY + headH * 0.08, -w * 0.31);
     this.group.add(eye);
@@ -216,9 +217,9 @@ export class Enemy {
       // Metal proprio, e nao a cor do equipamento: com o mesmo tom do colete a
       // arma existia na silhueta mas sumia na cor — quase preta sobre quase
       // preto. Arma e' arma em todo mundo, entao a cor nao vem do `gearColor`.
-      this.gunMat = new THREE.MeshStandardMaterial({
+      this.gunMat = luzDoLugar(new THREE.MeshStandardMaterial({
         color: 0x15171a, roughness: 0.42, metalness: 0.55, transparent: true,
-      });
+      }));
       const gun = new THREE.Mesh(geo.gun, this.gunMat);
       gun.position.set(w * 0.3, bodyY + bodyH * 0.02, -w * 0.46);
       gun.rotation.set(-0.12, 0.62, 0);
@@ -321,7 +322,7 @@ export class Enemy {
     this.velocity.y = Math.max(this.velocity.y - 22 * dt, -40);
     const res = moveCharacter(
       this.position, this.velocity, this.def.radius, this.def.height,
-      level.colliders, dt, 0.55,
+      level.paraCorpo, dt, 0.55,
     );
     this.grounded = res.grounded;
 
@@ -495,7 +496,7 @@ export class Enemy {
     // tomba pra tras e afunda no chao
     this.group.rotation.x = damp(this.group.rotation.x, -Math.PI / 2, 7, dt);
     this.velocity.y -= 22 * dt;
-    moveCharacter(this.position, this.velocity, this.def.radius, 0.4, level.colliders, dt, 0);
+    moveCharacter(this.position, this.velocity, this.def.radius, 0.4, level.paraCorpo, dt, 0);
     this.group.position.copy(this.position);
     this.group.position.y -= Math.max(0, this.deathTimer - 0.9) * 1.6;
 
