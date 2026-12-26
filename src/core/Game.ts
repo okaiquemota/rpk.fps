@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { PLAYER, WORLD, FIREFIGHT, WAVES, TACTICAL, GRENADES, MELEE } from '../config';
-import { AABB, clamp, randRange } from './math';
+import { PLAYER, WORLD, FIREFIGHT, WAVES, TACTICAL, GRENADES, MELEE, QUALIDADES } from '../config';
+import { AABB, clamp, damp, randRange } from './math';
 import { Input } from './Input';
 import { AudioManager, SHOT_SOUND } from './Audio';
 import { Level, SUN_DIR } from '../world/Level';
@@ -23,6 +23,8 @@ import { warmupWeaponIcons } from '../ui/weaponIcons';
 import { WorldMarkers } from '../ui/WorldMarkers';
 import { PerfMeter } from '../ui/PerfMeter';
 import { createRenderer } from './gpu';
+import { Pos } from './Pos';
+import { Fluidez } from './Fluidez';
 import { Minimap } from '../ui/Minimap';
 import { Compass } from '../ui/Compass';
 import { Screens, type FimDePartida, type Settings } from '../ui/Screens';
@@ -154,6 +156,10 @@ export class Game {
   /** Frame REAL, sem o clamp do dt — o medidor precisa do numero cru. */
   private lastFrameDt = 0;
   private resolution = 1;
+  /** O quadro inteiro passa por ele: HDR, brilho, oclusao e cor. */
+  private pos: Pos;
+  private fluidez = new Fluidez();
+  private autoResolution = true;
   private accumulatedLook = { dx: 0, dy: 0 };
 
   private score = 0;
@@ -333,6 +339,7 @@ export class Game {
     const rimLight = new THREE.DirectionalLight(0x7fb0ff, 2.2);
     rimLight.position.set(-0.9, 0.1, -0.5);
     this.viewScene.add(rimLight);
+    this.pos = new Pos(this.renderer, this.viewScene);
 
     // ---------- entrada e UI ----------
     this.input = new Input(canvas);
@@ -445,17 +452,20 @@ export class Game {
 
     // `compile` resolve os programas dos materiais, mas nao os shaders de sombra
     // nem o envio das geometrias pra GPU. Um frame de verdade resolve os tres.
+    //
+    // No nivel mais alto, que roda todos os passes: trocar de nivel depois so'
+    // muda tamanho de alvo. E num alvo de selo, porque programa e geometria nao
+    // dependem da resolucao — em tela cheia isto levava segundos sem GPU.
+    const nivel = this.pos.qualidade;
+    this.pos.configurar('alta');
+    this.pos.redimensionar(96, 54);
+    this.renderer.setRenderTarget(this.pos.alvo);
     this.renderer.compile(this.scene, this.player.camera);
     this.renderer.compile(this.viewScene, this.viewCamera);
-    this.renderer.clear();
-    this.renderer.render(this.scene, this.player.camera);
-
-    // O sol do mundo, levado pro espaco da camera: a cena da arma vive ali, com
-    // a camera na origem olhando pra -Z. Vira a cabeca e a arma reage junto.
-    _sol.copy(SUN_DIR).applyQuaternion(_giro.copy(this.player.camera.quaternion).invert());
-    this.armaKey.position.copy(_sol).multiplyScalar(10);
-    this.renderer.clearDepth();
-    this.renderer.render(this.viewScene, this.viewCamera);
+    const mundo = { cena: this.scene, camera: this.player.camera };
+    this.pos.desenhar(mundo, { cena: this.viewScene, camera: this.viewCamera });
+    this.pos.desenhar(mundo, null);
+    this.pos.configurar(nivel);
 
     this.effects.setVisibleForWarmup(false);
     this.viewModel.setVisibleForWarmup(false);
@@ -514,19 +524,33 @@ export class Game {
     this.hud.setMira(s.mira);
     this.markers.numeros = s.damageNumbers;
     this.resolution = s.resolution;
+    this.autoResolution = s.autoResolution;
+    if (!s.autoResolution) this.fluidez.reiniciar();
+    const q = QUALIDADES[s.quality];
+    this.pos.configurar(s.quality);
+    this.level.qualidadeDaSombra(q.sombra, q.borda);
     this.applyResolution();
   }
 
   /**
-   * Desenha numa resolucao menor que a da tela, deixando o navegador esticar.
+   * Desenha numa resolucao menor que a da tela.
    *
    * O custo do quadro cresce com a AREA: 70% de resolucao sao 49% dos pixels.
    * Como o gargalo aqui e' por pixel (a geometria e' de 4 mil triangulos, que
    * nao derruba nada), este e' o ajuste com mais efeito do jogo inteiro.
+   *
+   * No nivel baixo encolhe a propria tela e o navegador estica de graca. Nos
+   * outros a tela fica nativa e quem encolhe e' so' a cena: esticada pelo passe
+   * final, que devolve a nitidez, 75% mal se distingue de 100%.
    */
   private applyResolution(): void {
     const base = Math.min(window.devicePixelRatio, 2);
-    this.renderer.setPixelRatio(base * this.resolution);
+    const junto = QUALIDADES[this.pos.qualidade].encolheTela;
+    this.renderer.setPixelRatio(junto ? base * this.resolution : base);
+    const t = this.renderer.getDrawingBufferSize(_bufSize);
+    const k = junto ? 1 : this.resolution;
+    this.pos.redimensionar(t.x * k, t.y * k);
+    this.pos.escala = this.autoResolution ? this.fluidez.escala : 1;
   }
 
   private startRun(mode: GameMode = 'waves'): void {
@@ -1434,6 +1458,12 @@ export class Game {
         weapon.def.name, weapon.canReload, weapon.magSize, weapon.def.id,
       );
     }
+    // Vida no fim tinge a borda da tela; morto, o mundo perde a cor.
+    const vida = assistido ? assistido.health / 100 : player.health / player.maxHealth;
+    const vivo = player.alive || !!assistido;
+    this.pos.perigo = damp(this.pos.perigo, vivo ? clamp(1 - vida / 0.35, 0, 1) : 0, 6, dt);
+    this.pos.apagado = damp(this.pos.apagado, vivo ? 0 : 1, 3, dt);
+
     // So' o topo da tela muda entre os modos (quem escolhe e' o CSS, por
     // `data-modo`). Mira, giro de borda e lista de armas valem em todos.
     if (this.mode === 'firefight') {
@@ -1477,17 +1507,21 @@ export class Game {
   }
 
   private render(): void {
-    // O info do three zera sozinho a cada render(): le' ANTES do proximo passe,
-    // senao a conta vem so' da arma.
-    const alvo = this.renderer.getDrawingBufferSize(_bufSize);
-    this.perf.sample(this.lastFrameDt, this.renderer.info, alvo.x, alvo.y);
+    // Os numeros do quadro que passou, somando todos os passes (sombra, mundo,
+    // arma e tela): o `Pos` desliga a limpeza automatica do `info`.
+    const vista = this.pos.alvo.viewport;
+    this.perf.sample(this.lastFrameDt, this.renderer.info, vista.z, vista.w);
 
-    this.renderer.clear();
+    this.renderer.info.reset();
+    if (this.autoResolution && this.state === 'playing' && this.fluidez.quadro(this.lastFrameDt)) {
+      this.pos.escala = this.fluidez.escala;
+    }
+
     if (this.state === 'menu') {
-      this.renderer.render(this.scene, this.vitrine.camera);
+      this.pos.perigo = this.pos.apagado = 0;
+      this.pos.desenhar({ cena: this.scene, camera: this.vitrine.camera }, null);
       return;
     }
-    this.renderer.render(this.scene, this.player.camera);
 
     // O sol do mundo, levado pro espaco da camera: a cena da arma vive ali, com
     // a camera na origem olhando pra -Z. Vira a cabeca e a arma reage junto.
@@ -1496,10 +1530,12 @@ export class Game {
 
     // A arma vai depois, com o depth buffer limpo: sempre por cima do mundo.
     // Morto no competitivo o estado segue 'playing' (assistindo): sem arma.
-    if (this.state === 'playing' && this.player.alive) {
-      this.renderer.clearDepth();
-      this.renderer.render(this.viewScene, this.viewCamera);
-    }
+    const comArma = this.state === 'playing' && this.player.alive;
+    this.pos.desenhar(
+      { cena: this.scene, camera: this.player.camera },
+      comArma ? { cena: this.viewScene, camera: this.viewCamera } : null,
+      this.grenades.nuvens(),
+    );
   }
 
   private onResize = (): void => {
@@ -1532,6 +1568,7 @@ export class Game {
     for (const e of this.warmupKeepAlive) e.dispose();
     disposeEnemyGeometries();
     this.envMap.dispose();
+    this.pos.dispose();
     this.renderer.dispose();
   }
 }

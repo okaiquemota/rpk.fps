@@ -85,6 +85,52 @@ export const WORLD = {
   gravityProjectile: 0,
 } as const;
 
+export type Qualidade = 'baixa' | 'media' | 'alta';
+
+/**
+ * O que cada nivel grafico liga. O custo aqui e' todo por PIXEL (ver
+ * Desempenho no CLAUDE.md), entao e' isto que decide o fps de quem joga.
+ *
+ * `amostras` e' a suavizacao de borda; `sombra`, o lado do mapa em texels;
+ * `borda`, o quanto a sombra amacia, tambem em texels. No nivel baixo a propria
+ * tela encolhe junto com a resolucao (o navegador estica de graca); nos outros,
+ * quem estica e' o passe final, que devolve a nitidez.
+ */
+export const QUALIDADES: Record<Qualidade, {
+  amostras: number; oclusao: boolean; brilho: boolean; nitidez: number;
+  sombra: number; borda: number; encolheTela: boolean;
+}> = {
+  baixa: { amostras: 0, oclusao: false, brilho: false, nitidez: 0, sombra: 1024, borda: 1, encolheTela: true },
+  media: { amostras: 4, oclusao: false, brilho: true, nitidez: 0.1, sombra: 2048, borda: 1.4, encolheTela: false },
+  alta: { amostras: 4, oclusao: true, brilho: true, nitidez: 0.12, sombra: 4096, borda: 2.2, encolheTela: false },
+};
+
+/** Oclusao de ambiente: alcance em metros e peso do canto escuro. */
+export const OCLUSAO = { raio: 0.6, forca: 2.2 } as const;
+
+/** A cor do quadro inteiro (ver `FRAG_FINAL` em `core/Pos`). */
+export const COR = {
+  /** Brilho acima deste valor vaza pros vizinhos. */
+  limiar: 1.15,
+  brilho: 0.34,
+  /** Quanto cada nivel mais largo do halo soma no de cima. */
+  espalha: 0.8,
+  contraste: 0.24,
+  saturacao: 1.1,
+  vinheta: 0.2,
+  sombra: [0.93, 0.99, 1.08],
+  luz: [1.03, 1.0, 0.95],
+} as const;
+
+/** A resolucao que se ajusta sozinha pra segurar os 60 quadros. */
+export const FLUIDEZ = {
+  /** Quadro mais lento que isto, em media, e' motivo pra encolher (s). */
+  lento: 1 / 54,
+  /** E mais rapido que isto, pra tentar crescer de volta. */
+  folga: 1 / 57,
+  minimo: 0.6,
+} as const;
+
 export const COMBAT = {
   headshotMultiplier: 2.4,
   headHeightFraction: 0.78, // acima disso do corpo do inimigo conta como cabeca

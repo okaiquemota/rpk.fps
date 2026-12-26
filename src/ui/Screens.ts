@@ -1,5 +1,5 @@
-import { COMP, FIREFIGHT, STORAGE_KEY, type BotLevel } from '../config';
-import { detectRenderer } from '../core/gpu';
+import { COMP, FIREFIGHT, STORAGE_KEY, type BotLevel, type Qualidade } from '../config';
+import { detectRenderer, qualidadeSugerida } from '../core/gpu';
 import type { GameMode } from '../core/Game';
 import type { Team } from '../comp/types';
 import type { Upgrade } from '../player/Stats';
@@ -24,6 +24,10 @@ export interface Settings {
    * de alta densidade, e' a diferenca entre 10 e 40 fps sem tocar no cenario.
    */
   resolution: number;
+  /** Suavizacao, sombra, brilho e oclusao de uma vez (ver `QUALIDADES`). */
+  quality: Qualidade;
+  /** Baixar a resolucao sozinho quando o quadro atrasa. */
+  autoResolution: boolean;
   /** Dificuldade dos bots do competitivo. */
   botLevel: BotLevel;
   mira: MiraConfig;
@@ -45,6 +49,7 @@ const DEFAULTS: SaveData = {
   settings: {
     sensitivity: 1, fov: 85, volume: 0.7, edgeTurn: true,
     resolution: detectRenderer().software ? 0.5 : 1,
+    quality: qualidadeSugerida(), autoResolution: true,
     botLevel: 'normal', mira: MIRA_PADRAO, damageNumbers: true,
   },
   bestWave: 0,

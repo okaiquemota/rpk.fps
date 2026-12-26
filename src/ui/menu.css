@@ -212,6 +212,12 @@
 .ajuste input[type='checkbox']:checked { background: var(--boia); }
 .ajuste input[type='checkbox']:checked::before { transform: translateX(1.65em); background: var(--boia-tinta); }
 
+.ajuste.escolha { grid-template-columns: 1fr auto; }
+.ajuste.escolha div { display: flex; gap: 0.25em; }
+.ajuste.escolha button { padding: 0.5em 1em; font-size: 1.15em; background: rgba(243, 239, 230, 0.1); transition: background 0.12s; }
+.ajuste.escolha button:hover { background: rgba(243, 239, 230, 0.24); }
+.ajuste.escolha button.on { background: var(--boia); color: var(--boia-tinta); }
+
 /* A mira sobre o que ela encontra em jogo: sombra, concreto e ceu. */
 .previa { position: relative; height: 9.5em; margin-bottom: 0.6em; background: linear-gradient(90deg, #33404a 0 34%, #b6a88c 34% 67%, #86b1d6 67%); }
 .ajuste.cores { grid-template-columns: 1fr auto; }
