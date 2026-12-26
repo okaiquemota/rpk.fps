@@ -14,6 +14,10 @@ export interface Settings {
   sensitivity: number;
   fov: number;
   volume: number;
+  /** A musica, por cima do volume geral. */
+  musica: number;
+  /** Som de fone: da' pra ouvir frente, costas e altura. */
+  fone: boolean;
   /** Girar a camera ao levar o mouse ate' a borda (so' vale sem pointer lock). */
   edgeTurn: boolean;
   /**
@@ -47,7 +51,7 @@ const DEFAULTS: SaveData = {
   // sao 25% dos pixels, e e' a diferenca entre injogavel e jogavel. Quem tem
   // GPU comeca em 100%; quem ja' escolheu um valor mantem o dele.
   settings: {
-    sensitivity: 1, fov: 85, volume: 0.7, edgeTurn: true,
+    sensitivity: 1, fov: 85, volume: 0.7, musica: 0.6, fone: true, edgeTurn: true,
     resolution: detectRenderer().software ? 0.5 : 1,
     quality: qualidadeSugerida(), autoResolution: true,
     botLevel: 'normal', mira: MIRA_PADRAO, damageNumbers: true,
@@ -135,6 +139,8 @@ export class Screens {
   onUpgradePicked: ((u: Upgrade) => void) | null = null;
   /** Clique em qualquer botao do menu: som. */
   onClick: (() => void) | null = null;
+  /** O cursor entrou num botao. */
+  onPassa: (() => void) | null = null;
 
   constructor() {
     this.save = this.load();
@@ -151,6 +157,10 @@ export class Screens {
     this.montarPausa();
     this.root.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('button, a, input')) this.onClick?.();
+    });
+    this.root.addEventListener('pointerover', (e) => {
+      const b = (e.target as HTMLElement).closest('button, a');
+      if (b && !b.contains(e.relatedTarget as Node | null)) this.onPassa?.();
     });
     window.addEventListener('keydown', this.onKey);
   }

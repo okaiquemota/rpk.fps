@@ -209,6 +209,8 @@ export class Folhas {
   private som(p: HTMLElement): void {
     const s = this.ler();
     this.regua(p, 'Volume geral', '', 0, 100, 1, Math.round(s.volume * 100), (v) => String(v), (v) => this.mudar({ volume: v / 100 }));
+    this.regua(p, 'Musica', 'Toca no menu, na compra, nas ondas e no fim da carga. Com a rodada valendo, silencio.', 0, 100, 1, Math.round(s.musica * 100), (v) => String(v), (v) => this.mudar({ musica: v / 100 }));
+    this.chave(p, 'Som pra fone de ouvido', 'Da\' pra saber se o passo veio de frente, das costas ou de cima. Com caixa de som, desligue.', s.fone, (v) => this.mudar({ fone: v }));
   }
 
   // ------------------------------------------------------------------

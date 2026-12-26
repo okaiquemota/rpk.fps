@@ -1,16 +1,19 @@
 import * as THREE from 'three';
-import { AABB, distanceToBoxXZ, randRange, rayAABB } from '../core/math';
+import { AABB, distanceToBoxXZ, randRange, rayAABB, type Casca } from '../core/math';
 import { WORLD } from '../config';
 import { Arena } from './Arena';
 import { BRUMA, Ceu } from './ceu';
 import { Forno } from './forno';
-import { SOL, SUN_DIR, usarCarta, type CartaDeLuz } from './luz';
+import { pisoDe, type Piso } from '../som/batidas';
+import { ceuVisto, SOL, SUN_DIR, usarCarta, type CartaDeLuz } from './luz';
 import { Materiais } from './Materiais';
 import { Pele } from './Pele';
 import { TacticalMap } from './TacticalMap';
 
 const _losDir = new THREE.Vector3();
 const _face = new THREE.Vector3();
+const _ouve = new THREE.Vector3();
+const _soa = new THREE.Vector3();
 
 /** Daqui pra cima e' teto, viga e passarela: nao ocupa o chao de ninguem. */
 const TETO = 2.5;
@@ -243,6 +246,46 @@ export class Level {
     for (const box of this.colliders) if (rayAABB(p, SUN_DIR, box, 90) >= 0) return false;
     return true;
   }
+
+  // ------------------------------------------------------------------
+  // pro som
+  // ------------------------------------------------------------------
+
+  /** Existe parede entre os dois, sem contar os ultimos centimetros? Bala na parede e' som NA parede. */
+  private separa(a: THREE.Vector3, b: THREE.Vector3): boolean {
+    _losDir.subVectors(b, a);
+    const d = _losDir.length() - 0.35;
+    if (d <= 0) return false;
+    _losDir.normalize();
+    for (const box of this.colliders) if (rayAABB(a, _losDir, box, d) >= 0) return true;
+    return false;
+  }
+
+  /**
+   * Quanto de parede ha' entre o ouvido e um som: 0 livre, 1 tapado. No meio fica a quina e o
+   * engradado, que tapam em linha reta mas deixam o som passar por cima.
+   */
+  tapado(ouvido: THREE.Vector3, som: { x: number; y: number; z: number }): number {
+    _soa.set(som.x, som.y + 0.25, som.z);
+    if (!this.separa(ouvido, _soa)) return 0;
+    _soa.y += 1.7;
+    return this.separa(_ouve.copy(ouvido).setY(ouvido.y + 1.7), _soa) ? 1 : 0.45;
+  }
+
+  /** De que e' feito o chao que se pisa em `p`. */
+  pisoEm(p: THREE.Vector3): Piso {
+    let topo = 0.02, casca: Casca = 'concreto';
+    for (const box of this.paraCorpo) {
+      if (box.max.y > p.y + 0.2 || box.max.y < topo) continue;
+      if (p.x + 0.2 < box.min.x || p.x - 0.2 > box.max.x || p.z + 0.2 < box.min.z || p.z - 0.2 > box.max.z) continue;
+      topo = box.max.y;
+      casca = box.casca;
+    }
+    return pisoDe(casca);
+  }
+
+  /** 0 a ceu aberto, 1 debaixo de telha. */
+  fechado(x: number, z: number): number { return 1 - THREE.MathUtils.smoothstep(ceuVisto(x, z), 0.12, 0.62); }
 
   /** Altura do chao em (x, z): topo do bloco mais alto abaixo de `fromY`. */
   groundHeightAt(x: number, z: number, fromY: number, radius = 0.1): number {

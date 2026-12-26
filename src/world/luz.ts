@@ -510,6 +510,9 @@ export function iluminarMao(x: number, z: number, camera: THREE.Quaternion): voi
   NA_MAO.uGiro.value.setFromMatrix4(_giro.makeRotationFromQuaternion(camera));
 }
 
+/** Quanto de ceu se ve' do chao em (x, z), de 0 a 1. O som usa a mesma conta: teto e' eco. */
+export const ceuVisto = (x: number, z: number): number => cartaEmUso?.em(x, z, 0, _cor) ?? 1;
+
 type Remendo = Parameters<THREE.Material['onBeforeCompile']>[0];
 
 /** Arma e bracos na tela. `remendo` mexe no shader antes; `chave` separa os programas. */

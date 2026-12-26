@@ -26,8 +26,12 @@ no repositorio, fora do bundle.
 
 **Ponha 3 ou 4 tomadas nas automaticas.** O fuzil dispara doze vezes por
 segundo — uma amostra so', repetida nessa cadencia, o ouvido escuta como
-zumbido periodico, nao como tiro. O jogo ja' sorteia entre as tomadas e varia o
-tom em ±4%, o que ajuda mas nao substitui ter gravacoes diferentes.
+zumbido periodico, nao como tiro. Com menos de tres, o jogo poe um tiro feito
+no codigo por baixo de cada copia (11 dB mais baixo, um diferente em cada uma):
+quebra a repeticao, mas nao substitui ter gravacoes diferentes.
+
+O volume da gravacao nao importa: o jogo iguala o pico ao dos outros sons. Quem
+decide a altura de cada arma na mistura e' o `CATALOGO` (`src/som/catalogo.ts`).
 
 ## Formato e tamanho
 
@@ -43,10 +47,10 @@ Por segundo de audio, mono:
 | mp3 96 kbps      | ~12 KB   | ~72 KB → 96 KB       | ~216 KB → 288 KB      |
 | ogg/opus 64 kbps | ~8 KB    | ~48 KB → 64 KB       | ~144 KB → 192 KB      |
 
-O bundle inteiro tem ~1.4 MB hoje. Um tiro dura meio segundo: **seis wav curtos
-custam uns 350 KB, o que e' perfeitamente aceitavel.** O que pesa e' wav LONGO
-(cauda de reverb gravada junto) ou ESTEREO — que dobra tudo, e nem serve, porque
-o jogo espacializa o som sozinho.
+Um tiro dura meio segundo: **seis wav curtos custam uns 350 KB, o que e'
+perfeitamente aceitavel.** O que pesa e' wav LONGO (cauda de reverb gravada
+junto) ou ESTEREO — que dobra tudo, e so' se ouve no tiro da propria mao: o dos
+outros o jogo poe no lugar sozinho.
 
 Entao: use wav se e' o que voce tem. Corte curto, deixe mono, e so' converta pra
 ogg/mp3 se for por muitas tomadas por arma.
@@ -67,11 +71,11 @@ a capsula batia no chao e o som chegava meio segundo depois. Aparado, o mesmo
 arquivo caiu de 532 KB pra 96 KB (silencio das duas pontas, estereo pra mono,
 24 bits pra 16) sem perder nada do que se ouve.
 
-Vale medir em vez de confiar no olho da forma de onda: `scratchpad/somDoTiro.html`
-renderiza o disparo num OfflineAudioContext e diz em quantos ms o som comeca.
+Vale medir em vez de confiar no olho da forma de onda: `scratchpad/som.html` toca
+todos os sons do jogo, e o botao "Medir tudo" diz em quantos ms cada um comeca.
 
-**Mono pra capsula.** Ela toca sem panner, entao estereo so' dobra o peso. Pra
-arma do jogador, estereo faz sentido — o proprio tiro nao e' espacializado.
+**Mono pra capsula.** Ela sai de um ponto do mundo, entao estereo so' dobra o
+peso. Pra arma do jogador, estereo faz sentido: o proprio tiro nao tem lugar.
 
 ## Licenca
 

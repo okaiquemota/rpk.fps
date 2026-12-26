@@ -38,6 +38,7 @@ export interface BotWorld {
   botShoot(bot: Bot, origin: THREE.Vector3, dir: THREE.Vector3, weapon: Weapon): void;
   botThrow(bot: Bot, kind: WeaponId, origin: THREE.Vector3, velocity: THREE.Vector3): void;
   botStep(bot: Bot): void;
+  botReload(bot: Bot): void;
   botSpotted(bot: Bot, enemy: Agent): void;
 }
 
@@ -541,8 +542,8 @@ export class Bot implements Agent {
     // Recarrega quando esta' calmo e o pente esta' baixo.
     const w = this.weapon;
     if (!this.targetVisible && w.def.kind === 'gun' && !w.reloading
-      && w.ammoInMag < w.magSize * 0.45 && world.time - this.lastKnownTime > 1.5) {
-      w.startReload();
+      && w.ammoInMag < w.magSize * 0.45 && world.time - this.lastKnownTime > 1.5 && w.startReload()) {
+      world.botReload(this);
     }
     // Sem bala na principal e nenhuma reserva: saca a pistola.
     if (w.def.kind === 'gun' && w.ammoInMag === 0 && !w.canReload) this.equipBest();
@@ -660,7 +661,7 @@ export class Bot implements Agent {
     if (w.def.kind === 'grenade') { this.equipBest(); return; }
     if (w.reloading) return;
     if (w.def.kind === 'gun' && w.ammoInMag === 0) {
-      if (!w.startReload()) this.equipBest();
+      if (w.startReload()) world.botReload(this); else this.equipBest();
       return;
     }
 
