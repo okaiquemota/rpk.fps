@@ -4,10 +4,10 @@ import { AABB, clamp, damp, randRange } from './math';
 import { Input } from './Input';
 import { AudioManager, SHOT_SOUND } from './Audio';
 import { Level } from '../world/Level';
-import { luzDoLugar, SUN_DIR } from '../world/luz';
+import { iluminarMao, luzDoLugar, SOL, SUN_DIR } from '../world/luz';
 import { PickupManager, type PickupKind } from '../world/Pickups';
 import { Player } from '../player/Player';
-import { ViewModel } from '../weapons/ViewModel';
+import { UNIFORMES, ViewModel } from '../weapons/ViewModel';
 import { descartarArmasDeFora, prepararArmasDeFora } from '../weapons/armasDeFora';
 import { CombatSystem } from '../weapons/Combat';
 import { GRENADE_ORDER, WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs';
@@ -225,7 +225,6 @@ export class Game {
     this.scene.environment = this.envMap;
     this.scene.environmentIntensity = 1;
     this.viewScene.environment = this.envMap;
-    this.viewScene.environmentIntensity = 0.45;
     // As capsulas ejetadas precisam saber onde e' o chao pra parar em cima da
     // caixa certa, e nao atravessar tudo ate' o infinito.
     this.effects = new Effects((x, z, fromY) => this.level.groundHeightAt(x, z, fromY));
@@ -326,15 +325,21 @@ export class Game {
       70, window.innerWidth / window.innerHeight, 0.01, 5,
     );
     this.viewScene.add(this.viewModel.group);
-    this.viewScene.add(new THREE.AmbientLight(0xbfd0e8, 2.4));
-    const keyLight = new THREE.DirectionalLight(0xfff2dd, 5.5);
-    this.armaKey = keyLight;
-    keyLight.position.set(0.7, 1.1, 0.9);
-    this.viewScene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0x7fb0ff, 2.2);
-    rimLight.position.set(-0.9, 0.1, -0.5);
-    this.viewScene.add(rimLight);
+    // O MESMO sol do mundo, e mais nada: a luz do ceu e do rebatido vem da carta
+    // (`iluminarMao`). Com luz propria a arma parecia colada por cima da foto.
+    const sol = this.armaKey = new THREE.DirectionalLight(SOL.cor, SOL.forca);
+    // Sempre com sombra, pra ligar e desligar nao recompilar: quem decide se ela
+    // aparece e' o `castShadow` de cada peca (`ViewModel.setSombras`).
+    sol.castShadow = true;
+    sol.shadow.mapSize.set(1024, 1024);
+    sol.shadow.radius = 1.6;
+    sol.shadow.bias = -0.0004;
+    sol.shadow.normalBias = 0.0016;
+    Object.assign(sol.shadow.camera, { left: -0.42, right: 0.42, top: 0.42, bottom: -0.42, near: 0.1, far: 2.4 });
+    sol.target.position.set(0.05, -0.16, -0.42);
+    this.viewScene.add(sol, sol.target);
     this.pos = new Pos(this.renderer, this.viewScene);
+    this.viewModel.onSom = (som) => this.audio.mao(som);
 
     // ---------- entrada e UI ----------
     this.input = new Input(canvas);
@@ -532,6 +537,7 @@ export class Game {
     const q = QUALIDADES[s.quality];
     this.pos.configurar(s.quality);
     this.level.qualidadeDaSombra(q.sombra, q.borda);
+    this.viewModel.setSombras(q.sombraDaArma);
     this.applyResolution();
   }
 
@@ -1055,8 +1061,7 @@ export class Game {
 
     // --- recarregar ---
     if (this.input.wasPressed('KeyR') && weapon.startReload()) {
-      this.audio.reload('out');
-      this.viewModel.onReloadStart(weapon.def.reloadTime);
+      this.viewModel.onReloadStart(weapon.reloadTime, weapon.isMagEmpty);
     }
 
     // --- atirar ---
@@ -1070,10 +1075,7 @@ export class Game {
         this.fireShot();
       } else if (result === 'empty' && this.input.wasMousePressed(0)) {
         this.audio.dryFire();
-        if (weapon.startReload()) {
-          this.audio.reload('out');
-          this.viewModel.onReloadStart(weapon.def.reloadTime);
-        }
+        if (weapon.startReload()) this.viewModel.onReloadStart(weapon.reloadTime, weapon.isMagEmpty);
       }
     }
   }
@@ -1316,8 +1318,7 @@ export class Game {
       player.updateMovement(this.input, dt);
       this.updateThrow(dt);
 
-      const reloadEvent = player.weapon.update(dt);
-      if (reloadEvent === 'reload-finished') this.audio.reload('in');
+      player.weapon.update(dt);
 
       // combo esfria se voce parar de matar
       if (this.comboTimer > 0) {
@@ -1437,9 +1438,22 @@ export class Game {
       lookDY: this.accumulatedLook.dy,
       reloadProgress: player.weapon.reloadProgress,
       reloading: player.weapon.reloading,
+      vazia: player.weapon.isMagEmpty,
     });
+    this.iluminarArma(dt);
 
     this.updateHud(dt);
+  }
+
+  /** A arma na mao recebe a luz de onde o jogador esta': sol tapado por parede, tapado nela. */
+  private iluminarArma(dt: number): void {
+    const camera = this.player.camera;
+    iluminarMao(camera.position.x, camera.position.z, camera.quaternion);
+    _sol.copy(SUN_DIR).multiplyScalar(90).add(camera.position);
+    const alvo = this.level.hasLineOfSight(camera.position, _sol) ? SOL.forca : 0;
+    this.armaKey.intensity = damp(this.armaKey.intensity, alvo, 14, dt);
+    // A manga e' da cor do time; fora do competitivo, a da Guarda.
+    this.viewModel.vestir(this.mode === 'comp' ? UNIFORMES[this.comp.playerTeam] : UNIFORMES.def);
   }
 
   private updateHud(dt: number): void {
@@ -1529,8 +1543,11 @@ export class Game {
 
     // O sol do mundo, levado pro espaco da camera: a cena da arma vive ali, com
     // a camera na origem olhando pra -Z. Vira a cabeca e a arma reage junto.
-    _sol.copy(SUN_DIR).applyQuaternion(_giro.copy(this.player.camera.quaternion).invert());
-    this.armaKey.position.copy(_sol).multiplyScalar(10);
+    _giro.copy(this.player.camera.quaternion).invert();
+    _sol.copy(SUN_DIR).applyQuaternion(_giro);
+    this.armaKey.position.copy(this.armaKey.target.position).addScaledVector(_sol, 1.2);
+    // O reflexo tambem fica parado no mundo: girou a cabeca, o ceu corre no metal.
+    this.viewScene.environmentRotation.setFromQuaternion(_giro);
 
     // A arma vai depois, com o depth buffer limpo: sempre por cima do mundo.
     // Morto no competitivo o estado segue 'playing' (assistindo): sem arma.

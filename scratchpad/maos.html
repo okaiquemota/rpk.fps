@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Maos da primeira pessoa</title>
+<style>body{margin:0;background:#8f9aa0;font:14px system-ui}canvas{display:block}</style>
+<!-- Todas as poses de `src/weapons/mao.ts`, de palma, de dorso e de lado. Rode `npm run dev` e abra esta pagina. -->
+<script type="module">
+import * as THREE from 'three';
+import { maoNaPose, NOMES_DAS_POSES } from '/src/weapons/mao.ts';
+
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+const quais = (new URLSearchParams(location.search).get('poses') ?? NOMES_DAS_POSES.join(',')).split(',');
+const W = 1600, L = W / 3, A = L * 0.8;
+r.setSize(W, A * quais.length); r.setScissorTest(true); r.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.append(r.domElement);
+const mat = new THREE.MeshStandardMaterial({ roughness: 0.75 });
+mat.onBeforeCompile = (sh) => {
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 faixas; varying vec4 vF;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvF = faixas;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vF;')
+    .replace('#include <color_fragment>', `vec3 w = fwidth(vF.xyz); vec3 k = smoothstep(-w, w, vF.xyz);
+      vec3 c = mix(vec3(0.03, 0.045, 0.06), vec3(0.3, 0.17, 0.07), k.x); c = mix(c, vec3(0.012), k.y); c = mix(c, vec3(0.1, 0.12, 0.13), k.z);
+      diffuseColor.rgb = c * vF.w;`);
+};
+const info = [];
+quais.forEach((nome, j) => {
+  const t0 = performance.now();
+  const g = maoNaPose(nome);
+  info.push(`${nome} ${Math.round(performance.now() - t0)}ms ${g.index.count / 3}t`);
+  const cena = new THREE.Scene(); cena.background = new THREE.Color(0xb9c2c4);
+  cena.add(new THREE.Mesh(g, mat), new THREE.HemisphereLight(0xcfe0ee, 0x8a7a66, 2.4));
+  const s = new THREE.DirectionalLight(0xfff0da, 3.6); cena.add(s);
+  [[0, 0.02, 0.32], [0, 0.04, -0.32], [0.3, 0.08, 0.1]].forEach((o, i) => {
+    const cam = new THREE.PerspectiveCamera(36, L / A, 0.01, 5);
+    cam.position.set(o[0], o[1] + 0.07, o[2]); cam.lookAt(0, 0.072, 0.012);
+    s.position.copy(cam.position).add(new THREE.Vector3(0.15, 0.25, 0));
+    const y = A * (quais.length - 1 - j);
+    r.setViewport(i * L, y, L, A); r.setScissor(i * L, y, L, A); r.render(cena, cam);
+  });
+});
+window.__pronto = info.join(' | ');
+</script>

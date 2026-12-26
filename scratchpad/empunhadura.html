@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Empunhadura: maos, mira e recarga de cada arma</title>
+<style>
+  body{margin:0;background:#8f9aa0;color:#10171b;font:14px system-ui}
+  form{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:8px 12px;background:#dfe5e8}
+  label{display:flex;gap:6px;align-items:center} input[type=range]{width:320px}
+  canvas{display:block;width:100%}
+</style>
+<form>
+  <label>Arma <select name="arma"></select></label>
+  <label>Gesto <select name="gesto"><option value="nada">parada<option value="recarga">recarga<option value="tiro">tiro<option value="golpe">golpe<option value="estoca">estocada<option value="lance">arremesso</select></label>
+  <label>Momento <input name="t" type="range" min="0" max="1" step="0.01" value="0"><output>0</output></label>
+  <label><input name="mira" type="checkbox"> mirando</label>
+  <label><input name="toca" type="checkbox"> tocar</label>
+</form>
+<canvas id="c"></canvas>
+<!--
+  A esquerda, o que o jogador ve' (com a cruz no centro da tela, pra conferir a mira);
+  a` direita, a mesma arma de fora. Quem monta e anima e' o `ViewModel` do jogo, entao
+  mexer em src/weapons/empunhaduras.ts aparece aqui ao salvar.
+  Aceita os campos na URL: /scratchpad/empunhadura.html?arma=smg&gesto=recarga&t=0.4
+-->
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { loadWeaponModels } from '/src/weapons/WeaponModels.ts';
+import { ViewModel } from '/src/weapons/ViewModel.ts';
+import { WEAPON_DEFS, WEAPON_ORDER } from '/src/weapons/WeaponDefs.ts';
+
+const W = 1600, H = 900, LARGO = 1000;
+const r = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true, preserveDrawingBuffer: true });
+r.setSize(W, H, false); r.setScissorTest(true); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.25; r.shadowMap.enabled = true;
+const f = document.forms[0], arma = f.elements.arma;
+for (const id of WEAPON_ORDER) arma.add(new Option(WEAPON_DEFS[id].name, id));
+for (const [k, v] of new URLSearchParams(location.search)) {
+  const campo = f.elements[k];
+  if (campo) campo.type === 'checkbox' ? (campo.checked = v !== '0') : (campo.value = v);
+}
+
+const modelos = await loadWeaponModels();
+let vm, cena, agora = -1, chave = '';
+const nada = { moveSpeed01: 0, grounded: true, lookDX: 0, lookDY: 0, scopedOut: false };
+
+/** Refaz do zero e anda ate' o momento pedido: o gesto depende do que veio antes. */
+function montar(t) {
+  const id = arma.value, def = WEAPON_DEFS[id], gesto = f.elements.gesto.value, mira = f.elements.mira.checked ? 1 : 0;
+  const nova = `${id} ${gesto} ${mira}`;
+  if (nova !== chave || t < agora) {
+    vm.setWeapon(id === 'knife' ? 'pistol' : 'knife'); vm.setWeapon(id);
+    for (let i = 0; i < 90; i++) vm.update(1 / 60, { ...nada, adsAmount: mira, reloading: false, reloadProgress: 0 });
+    if (gesto === 'recarga') vm.onReloadStart(def.reloadTime, true);
+    if (gesto === 'tiro') vm.onFire(def.kickback ?? 0.05, 60 / (def.rpm || 60));
+    if (gesto === 'golpe' || gesto === 'estoca') vm.onMelee(gesto === 'estoca');
+    if (gesto === 'lance') vm.onThrow();
+    chave = nova; agora = 0;
+  }
+  const dura = gesto === 'recarga' ? def.reloadTime : gesto === 'tiro' ? 1.2 : 0.6;
+  while (agora < t - 1e-6) {
+    const dt = Math.min(1 / 120 / dura, t - agora);
+    agora += dt;
+    vm.update(dt * dura, { ...nada, adsAmount: mira, reloading: gesto === 'recarga' && def.kind === 'gun', reloadProgress: agora });
+  }
+}
+
+function desenhar() {
+  const t = Number(f.elements.t.value);
+  f.querySelector('output').textContent = t.toFixed(2);
+  montar(t);
+  const olho = new THREE.PerspectiveCamera(70, LARGO / H, 0.01, 10);
+  const fora = new THREE.PerspectiveCamera(34, (W - LARGO) / H, 0.01, 10);
+  fora.position.set(-0.85, 0.12, -0.75); fora.lookAt(0.06, -0.13, -0.22);
+  for (const [cam, x0, larg] of [[olho, 0, LARGO], [fora, LARGO, W - LARGO]]) {
+    r.setViewport(x0, 0, larg, H); r.setScissor(x0, 0, larg, H); r.render(cena, cam);
+  }
+}
+
+function nascer() {
+  vm = new ViewModel(modelos);
+  vm.setSombras(true);
+  cena = new THREE.Scene();
+  cena.background = new THREE.Color(0xb9c2c4);
+  cena.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment()).texture;
+  const sol = new THREE.DirectionalLight(0xfff0da, 3.2);
+  sol.position.set(-0.6, 1, 0.35); sol.castShadow = true; sol.shadow.mapSize.set(1024, 1024);
+  Object.assign(sol.shadow.camera, { left: -0.5, right: 0.5, top: 0.5, bottom: -0.5, near: 0.1, far: 3 });
+  sol.shadow.bias = -0.0004; sol.shadow.normalBias = 0.0016;
+  cena.add(sol, sol.target, vm.group);
+}
+
+nascer();
+f.addEventListener('input', desenhar);
+desenhar();
+setInterval(() => {
+  if (!f.elements.toca.checked) return;
+  f.elements.t.value = (Number(f.elements.t.value) + 0.01) % 1;
+  desenhar();
+}, 16);
+// Cruz no centro do olho: e' onde a linha de mira tem que cair.
+document.body.insertAdjacentHTML('beforeend', '<i style="position:absolute;pointer-events:none;width:14px;height:14px;transform:translate(-50%,-50%);background:linear-gradient(#e0218a,#e0218a) 50%/1px 100% no-repeat,linear-gradient(#e0218a,#e0218a) 50%/100% 1px no-repeat"></i>');
+const cruz = document.body.lastElementChild;
+const por = () => { const q = r.domElement.getBoundingClientRect(); cruz.style.left = `${q.left + q.width * LARGO / W / 2}px`; cruz.style.top = `${q.top + scrollY + q.height / 2}px`; };
+addEventListener('resize', por); por();
+window.__pronto = true;
+</script>

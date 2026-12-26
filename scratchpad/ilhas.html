@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ilhas: as pecas soltas de cada arma</title>
+<style>
+  body{margin:0;background:#20262b;color:#dfe6ea;font:13px system-ui}
+  canvas{display:block;width:100%}
+  pre{margin:0;padding:8px 12px;columns:2;font:12px ui-monospace,monospace}
+  nav{padding:8px 12px} a{color:#8fd0ff;margin-right:12px}
+</style>
+<nav></nav>
+<canvas id="c"></canvas>
+<pre></pre>
+<!--
+  O numero de cada peca solta de um .glb, na MESMA conta que o jogo faz: e' daqui que
+  saem `partes`, `fora` e `ilhas` das RECEITAS em src/weapons/vestidas.ts.
+  Rode `npm run dev` e abra /scratchpad/ilhas.html?arma=pistol
+-->
+<script type="module">
+import * as THREE from 'three';
+import { loadWeaponModels } from '/src/weapons/WeaponModels.ts';
+import { ilhasDe } from '/src/weapons/vestidas.ts';
+
+const modelos = await loadWeaponModels();
+const arma = new URLSearchParams(location.search).get('arma') ?? 'pistol';
+document.querySelector('nav').innerHTML = [...modelos.keys()].map((id) => `<a href="?arma=${id}">${id === arma ? `<b>${id}</b>` : id}</a>`).join('');
+
+const W = 1600, H = 820;
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(W, H, false);
+const cena = new THREE.Scene();
+cena.background = new THREE.Color(0x20262b);
+cena.add(new THREE.AmbientLight(0xffffff, 1.6));
+const sol = new THREE.DirectionalLight(0xffffff, 2); sol.position.set(1, 1.5, 0.4); cena.add(sol);
+
+const f = (x) => x.toFixed(3);
+const ilhas = ilhasDe(modelos.get(arma).object).map(({ material, geo }, i) => {
+  geo.computeVertexNormals(); geo.computeBoundingBox();
+  const cor = new THREE.Color().setHSL((i * 0.381966) % 1, 0.75, 0.55);
+  cena.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: cor, side: THREE.DoubleSide })));
+  return { material, caixa: geo.boundingBox, tris: geo.getAttribute('position').count / 3 };
+});
+
+const tudo = new THREE.Box3().setFromObject(cena), c = tudo.getCenter(new THREE.Vector3()), t = tudo.getSize(new THREE.Vector3());
+const L = Math.max(t.z * 1.08, t.y * 1.08 * W / H);
+// De +X olhando pra -X: a direita da tela e' o cano (-Z).
+const cam = new THREE.OrthographicCamera(-L / 2, L / 2, L * H / W / 2, -L * H / W / 2, 0.01, 10);
+cam.position.set(c.x + 2, c.y, c.z); cam.lookAt(c); cam.updateMatrixWorld(true);
+r.render(cena, cam);
+
+const tela = document.getElementById('c'); tela.width = W; tela.height = H;
+const x = tela.getContext('2d'); x.drawImage(r.domElement, 0, 0);
+x.font = '700 15px ui-monospace,monospace'; x.lineWidth = 3; x.strokeStyle = '#000'; x.fillStyle = '#fff';
+ilhas.forEach(({ caixa }, i) => {
+  const q = caixa.getCenter(new THREE.Vector3()).project(cam);
+  const X = (q.x + 1) * W / 2, Y = (1 - q.y) * H / 2;
+  x.strokeText(i, X, Y); x.fillText(i, X, Y);
+});
+document.querySelector('pre').textContent = `${arma}: ${ilhas.length} ilhas\n` + ilhas.map(({ material, caixa: { min, max }, tris }, i) =>
+  `${String(i).padStart(3)} ${material} (${tris}t) x ${f(min.x)}..${f(max.x)} y ${f(min.y)}..${f(max.y)} z ${f(min.z)}..${f(max.z)}`).join('\n');
+window.__pronto = `${arma} ${ilhas.length}`;
+</script>

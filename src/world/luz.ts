@@ -382,11 +382,11 @@ export class CartaDeLuz {
  * do mapa de normal some numa luz que e' igual pra toda a face; na sombra ela vem
  * de cima, entao quina virada pro alto clareia e a virada pro chao escurece.
  */
-const trocarAmbiente = (fragmento: string, ler: string): string => fragmento
+const trocarAmbiente = (fragmento: string, ler: string, cima = 'viewMatrix[ 1 ].xyz'): string => fragmento
   .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin
     .replace('vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );', `
       vec4 lugar = ${ler};
-      float quina = dot( normal - nonPerturbedNormal, viewMatrix[ 1 ].xyz );
+      float quina = dot( normal - nonPerturbedNormal, ${cima} );
       vec3 irradiance = lugar.rgb * clamp( 1.0 + 0.6 * quina, 0.45, 1.5 );`)
     .replace('irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );', ''))
   .replace('#include <lights_fragment_maps>', `
@@ -423,7 +423,10 @@ const CARTA = {
   uFaixas: { value: 1 },
 };
 
+let cartaEmUso: CartaDeLuz | null = null;
+
 export function usarCarta(c: CartaDeLuz): void {
+  cartaEmUso = c;
   CARTA.tCarta.value = c.textura;
   CARTA.uCarta.value.set(c.halfX, c.halfZ, 1 / (c.halfX * 2), 1 / (c.halfZ * 2));
   CARTA.uFaixas.value = c.textura.image.height / 3;
@@ -461,4 +464,50 @@ export function clonarComLuz(m: THREE.MeshStandardMaterial): THREE.MeshStandardM
   const c = m.clone();
   c.userData.luz = false;
   return luzDoLugar(c);
+}
+
+/**
+ * A luz de onde o jogador esta', pra cena da arma. Ela vive no espaco da camera,
+ * entao le' tres faixas prontas em vez do lugar no mundo, e gira a normal de volta.
+ */
+const NA_MAO = {
+  // Um patio aberto, ate' a primeira carta: e' o que `scratchpad/empunhadura.html` mostra.
+  uCima: { value: new THREE.Vector4(1.42, 1.58, 1.83, 0.92) },
+  uLados: { value: new THREE.Vector4(1.06, 1.02, 0.98, 0.29) },
+  uBaixo: { value: new THREE.Vector4(1.18, 1, 0.76, 0) },
+  uGiro: { value: new THREE.Matrix3() },
+};
+const _cor = new THREE.Color();
+const _giro = new THREE.Matrix4();
+
+/** Uma vez por quadro: a luz do ponto (x, z) e pra onde a camera esta' virada. */
+export function iluminarMao(x: number, z: number, camera: THREE.Quaternion): void {
+  const c = cartaEmUso;
+  if (!c) return;
+  ([NA_MAO.uCima, NA_MAO.uLados, NA_MAO.uBaixo] as const).forEach((u, faixa) => {
+    const ceu = c.em(x, z, faixa as 0 | 1 | 2, _cor);
+    u.value.set(_cor.r, _cor.g, _cor.b, ceu);
+  });
+  NA_MAO.uGiro.value.setFromMatrix4(_giro.makeRotationFromQuaternion(camera));
+}
+
+type Remendo = Parameters<THREE.Material['onBeforeCompile']>[0];
+
+/** Arma e bracos na tela. `remendo` mexe no shader antes; `chave` separa os programas. */
+export function luzNaMao<T extends THREE.MeshStandardMaterial>(m: T, chave = '', remendo?: (s: Remendo) => void): T {
+  m.onBeforeCompile = (s) => {
+    remendo?.(s);
+    Object.assign(s.uniforms, NA_MAO);
+    s.fragmentShader = `
+      uniform vec4 uCima, uLados, uBaixo;
+      uniform mat3 uGiro;
+      vec4 luzNaMao( vec3 n ) {
+        float y = dot( vec3( uGiro[ 0 ].y, uGiro[ 1 ].y, uGiro[ 2 ].y ), n );
+        return mix( uLados, y > 0.0 ? uCima : uBaixo, y * y );
+      }
+      ${trocarAmbiente(s.fragmentShader, 'luzNaMao( normal )', 'vec3( uGiro[ 0 ].y, uGiro[ 1 ].y, uGiro[ 2 ].y )')}`;
+  };
+  m.customProgramCacheKey = () => `luz-na-mao${chave}`;
+  m.userData.luz = true;
+  return m;
 }
