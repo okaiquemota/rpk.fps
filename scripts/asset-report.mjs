@@ -14,7 +14,9 @@
 import { readdir, stat } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 
-const PASTAS = ['assets/models', 'assets/sounds'];
+const PASTAS = ['assets/models', 'assets/corpos', 'assets/fonts', 'assets/sounds'];
+/** Texto que acompanha o asset (licenca, regras) nao vai pro jogo. */
+const TEXTO = new Set(['.md', '.txt']);
 /** Acima disso o Vite emite arquivo em vez de data URI (build normal). */
 const LIMITE_INLINE = 4096;
 /** Base64 cresce 4/3, e e' isso que vai parar dentro do .html avulso. */
@@ -33,7 +35,7 @@ async function varrer(dir, saida = [], raiz = dir) {
     const caminho = join(dir, item.name);
     // Subpasta e' gaveta de original (assets/sounds/originais), fora do bundle.
     if (item.isDirectory()) continue;
-    if (item.name.startsWith('.') || extname(item.name) === '.md') continue;
+    if (item.name.startsWith('.') || TEXTO.has(extname(item.name))) continue;
     const { size } = await stat(caminho);
     saida.push({ caminho, raiz, size });
   }
@@ -67,8 +69,7 @@ console.log(`
     separado, com cache proprio — modelo pesado aqui nao e' problema.
 
   Arquivo unico (npm run build:single):
-    soma ~${kb(soma * BASE64)} de asset dentro do .html, alem do codigo. Ele nao
-    tem limite rigido, mas o arquivo inteiro e' baixado de uma vez antes de
-    qualquer coisa aparecer: passando de uns 8 MB, a espera fica ruim.
-    Se algum asset nao puder ser embutido, o build FALHA e diz qual.
+    soma ~${kb(soma * BASE64)} de asset dentro do .html, alem do codigo. E' pra
+    baixar e jogar offline: no site ninguem espera por ele. Se algum asset nao
+    puder ser embutido, o build FALHA e diz qual.
 `);

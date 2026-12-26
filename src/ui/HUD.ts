@@ -287,13 +287,14 @@ export class HUD {
 
   private linhaDeSlot(itens: Slot[], ativa: WeaponId): void {
     const linha = el('div', 'h-slot', this.slots);
-    if (itens.some((s) => s.id === ativa)) linha.classList.add('ativa');
+    const naMao = itens.some((s) => s.id === ativa);
+    if (naMao) linha.classList.add('ativa');
     if (itens.length > 1 || itens[0]!.qtd !== undefined) linha.classList.add('grupo');
     for (const s of itens) {
       const img = el('img', '', linha);
       img.src = weaponIcon(s.id);
       img.alt = '';
-      if (itens.length > 1 && s.id !== ativa) img.style.opacity = '0.6';
+      if (naMao && s.id !== ativa) img.style.opacity = '0.6';
       if ((s.qtd ?? 0) > 1) el('b', '', linha, String(s.qtd));
     }
     el('span', '', linha, itens[0]!.tecla);

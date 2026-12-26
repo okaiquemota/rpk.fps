@@ -8,19 +8,19 @@ escrito à mão.
 
 ### ▶ [Jogar agora](https://okaiquemota.github.io/rpk.fps/)
 
-[![Uma partida no modo sobrevivencia: a arena ao sol, um inimigo na mira e o fuzil em punho](docs/screenshot.jpg)](https://okaiquemota.github.io/rpk.fps/)
+[![Uma dobradinha no estaleiro: o navio atracado ao fundo, fumaça no pátio A, o fuzil disparando e um aliado atirando ao lado](docs/screenshot.jpg)](https://okaiquemota.github.io/rpk.fps/)
 
 Quatro modos: um **competitivo tático 5 contra 5** com rodadas, economia, loja e
 carga pra armar ou desarmar; aguentar ondas de inimigos; trocar tiro com
 soldados que atiram de volta; ou treinar no campo de tiro. Seis armas de fogo,
-faca e três granadas, com padrão de recuo determinístico — dá pra decorar o
+faca e três granadas, com padrão de recuo determinístico: dá pra decorar o
 desenho de cada arma e compensar puxando o mouse ao contrário.
 
-Quase tudo é gerado por código: as texturas são desenhadas em canvas 2D, o som é
-sintetizado em WebAudio e a geometria do mundo é `BoxGeometry`. Os únicos
-arquivos de arte são os seis `.glb` das armas e duas gravações de tiro — e mesmo
-esses são **opcionais**: faltando o arquivo, a arma cai no modelo procedural e o
-som volta pro sintetizado.
+Quase tudo é gerado por código. As texturas são calculadas na placa de vídeo ao
+abrir, os 82 sons são sintetizados amostra por amostra, e navio, galpão,
+contêiner, mão e granada são geometria escrita à mão. De arquivo há seis armas,
+onze personagens, uma letra e duas gravações, e todos são **opcionais**: faltando
+um deles, o jogo usa a versão feita por código e segue funcionando.
 
 ## Rodando
 
@@ -40,8 +40,8 @@ npm run dev      # http://localhost:5173
 
 **São duas saídas diferentes, e a diferença importa.** `build` gera a pasta
 `dist/` com os assets como arquivos separados — é isso que o GitHub Pages
-publica. `build:single` embute tudo em base64 num HTML só, pra baixar e jogar
-offline com duplo clique; é um extra, não o deploy.
+publica. `build:single` embute tudo em base64 num HTML só (uns 10 MB), pra baixar
+e jogar offline com duplo clique; é um extra, não o deploy.
 
 ## Controles
 
@@ -52,21 +52,32 @@ offline com duplo clique; é um extra, não o deploy.
 | `Espaço` | Pular |
 | `Ctrl` / `C` | Agachar |
 | Botão esquerdo | Atirar · faca: golpe rápido · granada: lançar longe |
-| Botão direito | Mirar (ADS) · faca: golpe forte · granada: lançar curto, por baixo |
+| Botão direito | Mirar · faca: golpe forte · granada: lançar curto, por baixo |
 | `R` | Recarregar |
-| `1` a `6` / scroll | Trocar de arma |
+| `1` a `4` / scroll | No competitivo: principal, pistola, faca e granadas |
+| `1` a `7` / scroll | Nos outros modos: uma tecla por arma |
 | `Q` | Voltar pra arma anterior |
 | Setas | Olhar (alternativa ao mouse) |
-| `F` | Tela cheia |
-| `F3` | Painel de diagnóstico (fps, desenhos, renderizador) |
-| `L` | Limpar a parede de padrão (só no campo de tiro) |
 | `B` | Loja (competitivo, no começo da rodada) |
 | `E` | Armar / desarmar a carga, pegar arma do chão (competitivo) |
-| `G` | Largar a carga ou a arma na mão (competitivo) |
+| `G` | Largar a carga ou a arma na mão (competitivo) · trocar de granada (campo de tiro) |
 | `Tab` | Placar (competitivo) |
+| `L` | Limpar a parede de padrão (campo de tiro) |
+| `F` | Tela cheia |
+| `F3` | Painel de diagnóstico (fps, desenhos, renderizador) |
 | `Esc` | Pausar |
 
-O menu de pausa tem sensibilidade, campo de visão, volume e escala de resolução.
+O menu inteiro também funciona no teclado: setas escolhem o modo, `Enter` joga.
+
+### Ajustes
+
+- **Jogo:** sensibilidade e campo de visão.
+- **Mira:** cor, tamanho, espessura, vão, ponto e se ela abre quando o tiro vai sair
+  torto, com prévia ao lado.
+- **Imagem:** qualidade (baixa, média, alta), resolução, e uma chave que segura os
+  60 quadros baixando a resolução sozinha quando o jogo pesa.
+- **Som:** volume, música, e som pra fone de ouvido, que diz se o passo veio de
+  frente, das costas ou de cima.
 
 ### Sobre a captura do mouse
 
@@ -80,7 +91,7 @@ Enquanto a captura não vem, entra o modo de mira solta: o mouse continua girand
 a câmera, e empurrá-lo contra a borda da tela mantém o giro, para você dar a
 volta completa sem o cursor esbarrar na moldura. Esse giro só age com o mouse em
 movimento — largar o cursor na borda não faz a tela girar sozinha — e pode ser
-desligado no menu de pausa.
+desligado nos ajustes.
 
 **Uma página dentro de um iframe pode ter a captura bloqueada por política do
 navegador, e aí não há o que o jogo faça.** Nesse caso, rode-o fora do iframe:
@@ -91,24 +102,28 @@ mouse passa a ser o monitor inteiro.
 ## Modos
 
 - **Competitivo 5v5** — duas equipes de cinco, você e nove bots, no mapa
-  **ESTALEIRO**: um pátio portuário com duas áreas de armar (A e B), meio,
-  escritório e cais. Os **CORSÁRIOS** atacam e precisam armar a carga numa das
-  áreas; a **GUARDA** defende e precisa impedir ou desarmar. Explicado em
-  detalhe logo abaixo.
-- **Sobrevivência** — ondas de inimigos, melhorias entre elas, o jogo em si.
-  Você morreu, acabou.
+  **ESTALEIRO**: um cais de verdade, com um navio atracado de um lado, armazém de
+  tijolo, galpão de zinco, guindaste e fileiras de contêineres. São duas áreas de
+  armar (A e B), meio, escritório e cais. Os **CORSÁRIOS** atacam e precisam armar
+  a carga numa das áreas; a **GUARDA** defende e precisa impedir ou desarmar.
+  Explicado em detalhe logo abaixo.
+- **Sobrevivência** — ondas de inimigos, melhorias entre elas. Você morreu, acabou.
 - **Confronto** — tiroteio contra soldados armados, cinco em campo o tempo
   todo. Não há ondas nem escalada de vida: a dificuldade é que eles atiram de
   volta. **Morrer não encerra a partida** — você volta no ponto mais longe de
   quem está vivo. Quem termina é o placar (25 abates) ou o relógio (5 min), e
   todas as armas já entram liberadas.
-- **Campo de tiro** — sem inimigos, seis armas liberadas e munição infinita.
+- **Campo de tiro** — sem inimigos, tudo liberado, granadas inclusive, e munição infinita.
   Serve pra sentir recuo e som, e pra comparar armas com número em vez de
   impressão: uma parede clara registra os impactos e o painel mostra o
   **agrupamento** (raio médio dos furos em torno do centro deles). `L` limpa a
   parede pra repetir o teste. Há marcos no chão a 10, 20 e 30 m, e cinco alvos
   que caem e levantam — três parados a distâncias diferentes e dois em
   movimento, pra treinar acompanhamento.
+
+Tudo que você faz rende experiência. São nove patentes, de Grumete a Almirante, e o
+perfil guarda partidas, vitórias, abates e precisão de cabeça — no seu navegador, sem
+conta.
 
 ## O competitivo
 
@@ -118,22 +133,27 @@ rodadas**; depois da sexta, os lados trocam.
 - **Rodada.** 9 s congelado pra comprar, 1:55 de rodada. O ataque vence
   eliminando a defesa ou fazendo a carga explodir (40 s depois de armada); a
   defesa vence eliminando o ataque antes de armarem, desarmando, ou deixando o
-  relógio zerar. Morreu, assiste o resto da rodada pelos olhos de um aliado
-  (clique troca de quem).
+  relógio zerar.
+- **Morreu?** A câmera sai da sua cabeça, mostra quem atirou e o quanto de vida
+  sobrou nele, e depois você assiste o resto pelos olhos de um aliado, com a arma
+  que ele tem na mão (clique troca de quem).
 - **Carga.** Um atacante nasce com ela. Armar leva 3.2 s parado dentro da
   área; desarmar, 10 s (5 s com kit). Largou ou morreu com ela, qualquer
   atacante pode pegar. O radar marca as áreas, e a carga quando cai ou é armada.
+  Nos dez segundos finais a música sobe junto com o bipe.
 - **Economia.** Começa com $800. Vitória paga $3.250–3.500; derrota paga
   $1.400 e sobe $500 a cada derrota seguida, até $3.400. Abate paga conforme a
   arma — mais pela submetralhadora e pela escopeta, quase nada pela sniper, e
   $1.500 pela faca. Armar e desarmar dão bônus.
-- **Loja (`B`).** Pistolas, pesadas, fuzis, colete, colete com capacete, kit
-  de desarme (só a defesa) e granadas. Abre no congelamento e nos primeiros
-  20 s, perto da sua base. A arma comprada fica com você enquanto estiver vivo.
+- **Loja (`B`).** Pistolas, armas de curta distância, fuzis, colete, colete com
+  capacete, kit de desarme (só a defesa) e granadas. Abre no congelamento e nos
+  primeiros 20 s, perto da sua base. A arma comprada fica com você enquanto
+  estiver vivo.
 - **Granadas.** Explosiva (dano em área, atravessa pouco colete), flash (cega
-  quem estiver olhando — virar de costas salva) e fumaça (nuvem que bloqueia a
-  visão dos bots também, não só a sua). Botão esquerdo lança longe, direito
-  lança curto; correr e lançar vai mais longe.
+  quem estiver olhando — virar de costas salva) e fumaça, que fecha a visão dos
+  bots e a sua: dentro da nuvem os vultos somem a menos de dois metros, dos dois
+  lados. Botão esquerdo lança longe, direito lança curto; correr e lançar vai
+  mais longe.
 - **Onde o tiro pega.** Cabeça ×4, peito ×1, barriga ×1.25, pernas ×0.75.
   Colete corta parte do dano no tronco; o capacete protege a cabeça. Cada arma
   fura colete numa medida própria.
@@ -141,20 +161,30 @@ rodadas**; depois da sexta, os lados trocam.
   precisão: parado é exato, andando abre, correndo e pulando quase não acerta.
   Agachado fecha mais. `Shift` vira andar em silêncio — os bots ouvem passos.
 - **Faca.** Golpe rápido ou forte; pelas costas, o forte mata.
-- **Bots.** Três níveis (fácil, normal, difícil) escolhidos na tela inicial —
-  mudam tempo de reação, erro de mira e quanto eles hesitam. Eles compram com o
-  dinheiro que têm, dividem o time entre as rotas, armam, desarmam, rotacionam
-  quando a carga é armada, e avisam no rádio ("Inimigo no ESCRITORIO", "Carga no B! Retomada!").
-  Cada um tem corpo de personagem de verdade — dez visuais diferentes, cinco
-  por time, com a cor da equipe por cima — que anda, corre, agacha e segura a
-  arma com as duas mãos.
 - **Movimento.** Aceleração e atrito no estilo dos táticos clássicos: o atrito
   age sempre no chão, então apertar a tecla oposta (contra-strafe) para em
   ~50 ms, contra ~200 ms soltando a tecla. No ar dá pra frear e curvar, não
   pra ganhar velocidade em linha reta. `Ctrl` agacha e continua andando para
   os lados; em tela cheia o jogo segura `Ctrl+W` pra ele não fechar a aba.
 
-## Como o jogo funciona
+### Os bots
+
+Três níveis (fácil, normal, difícil), que mudam tempo de reação, erro de mira, quanto
+eles hesitam e a chance de virar o rosto pro clarão. O resto é igual pra todos:
+
+- **Jogam em time.** O ataque espera escondido, joga a fumaça, entra quando ela já
+  está no ar e solta o clarão por cima. A defesa segura ângulos conferidos: de cada
+  posto dá pra ver o que ele guarda.
+- **Miram a granada antes de jogar.** Cada lance é simulado com a mesma física da
+  sua, então ela cai onde devia, inclusive batendo na parede.
+- **Ouvem.** Tiro, passo e, principalmente, a carga sendo armada ou desarmada. Quem
+  está guardando a carga vira pra ela na hora.
+- **Compram com o dinheiro que têm**, dividem o time entre as rotas, buscam a carga
+  caída, rotacionam quando ela é armada e avisam no rádio.
+- **Atiram com as mesmas regras que você:** a mesma dispersão, o mesmo recuo e o
+  mesmo dano por região do corpo.
+
+## Como a sobrevivência funciona
 
 - **Ondas.** Cada onda traz mais inimigos, com mais vida e mais rápidos. Tipos
   novos entram conforme as ondas avançam: capanga (onda 1), corredor (2),
@@ -174,8 +204,8 @@ rodadas**; depois da sexta, os lados trocam.
   Quem manda na hora de aparecer é o campo `unlockWave` de cada arma.
 - **Vida.** Regenera até 50 depois de 6 segundos sem tomar dano. Passar de 50
   exige kit de vida — que os inimigos dropam e que aparece entre as ondas.
-- **Pontos.** Cada abate vale os pontos do tipo × um multiplicador de combo que
-  sobe a cada morte seguida (até 10×) e zera se você passar 4 segundos sem matar
+- **Pontos.** Cada abate vale os pontos do tipo, e a sequência multiplica: o `x` do
+  HUD sobe a cada morte seguida (até 10) e zera se você passar 4 segundos sem matar
   ninguém. Headshot vale 50 extras; limpar a onda N vale N × 100.
 - O recorde fica salvo no `localStorage`.
 
@@ -183,102 +213,103 @@ rodadas**; depois da sexta, os lados trocam.
 
 ```
 src/
-  config.ts             todos os números de tuning num lugar só
-  main.ts               bootstrap: renderer, modelos e Game, nessa ordem
-  core/
-    Game.ts             loop principal; conecta todos os sistemas
-    Input.ts            teclado, mouse e pointer lock
-    Audio.ts            engine de som procedural (WebAudio)
-    ShotSamples.ts      gravações de tiro opcionais, achadas por glob
-    gltf.ts             carregador de .glb (meshopt, Draco, KTX2)
-    gpu.ts              detecta renderização por software e adapta
-    math.ts             AABB, raycast, lerp/damp, aleatórios
-  world/
-    Level.ts            arena: geometria + colisores + spawns + luzes + céu
-    Physics.ts          movimento de personagem com colisão AABB
-    Pickups.ts          itens no chão
+  config.ts             os números de balanceamento e de imagem num lugar só
+  main.ts               renderer, modelos, letra e Game, nessa ordem
+  core/                 o que liga tudo
+    Game.ts             laço principal, modos, aquecimento
+    Pos.ts              o quadro: HDR, brilho, oclusão, névoa, cor
+    Fluidez.ts          baixa e devolve a resolução pra segurar os 60 quadros
+    Vitrine.ts          o cenário vivo atrás do menu
+    Audio.ts            o vocabulário do som: "um tiro ali", "um passo aqui"
+    pontos.ts           a física do que cai solto: corpos, armas, carga
+    Input.ts  Ritmo.ts  gltf.ts  gpu.ts  math.ts  formas.ts  ShotSamples.ts
+  world/                o cenário
     TacticalMap.ts      o ESTALEIRO, desenhado como grade de texto
-    NavGrid.ts          A* na grade do mapa, pros bots
-    textures.ts         texturas em canvas, com normal e roughness derivados
-  player/
-    Player.ts           movimento, câmera, vida, arsenal
-    Stats.ts            as melhorias e os multiplicadores que elas mexem
+    Estaleiro.ts        quem é dono de cada parede, e a roupa dela
+    fachadas.ts  pecas.ts  sinais.ts    portas, contêineres, placas, marcações
+    Level.ts            céu, sol, colisão e a troca de arranjo entre os modos
+    forno.ts  receitas.ts               as texturas, calculadas na carga
+    luz.ts              luz indireta calculada uma vez e guardada no cenário
+    Arena.ts  Campo.ts  Obra.ts  Materiais.ts  Pele.ts  ceu.ts
+    NavGrid.ts  Physics.ts  Pickups.ts  miudezas.ts
+  player/               movimento, melhorias, corpo e câmera da morte
   weapons/
-    WeaponDefs.ts       stats das armas
-    Weapon.ts           munição, cadência, recarga, dispersão
-    Combat.ts           hitscan: quem foi atingido e por quanto
-    ViewModel.ts        a arma na tela (bob, sway, recuo, recarga)
-    WeaponModels.ts     carrega os .glb e os entrega prontos ao ViewModel
-    WeaponAnimator.ts   toca os clipes que vêm dentro do modelo
-  enemies/
-    EnemyTypes.ts       stats dos inimigos
-    Enemy.ts            IA, animação e estado de um inimigo
-    EnemyManager.ts     ondas, spawn e resolução de ataques
-    Projectile.ts       projéteis dos atiradores
-  modes/
-    ShootingRange.ts    campo de tiro: alvos, parede de padrão, agrupamento
+    WeaponDefs.ts  Weapon.ts  Combat.ts     as regras
+    ViewModel.ts                            a arma na tela
+    WeaponModels.ts  vestidas.ts  acabamento.ts   do arquivo à arma pronta
+    empunhaduras.ts  gestos.ts  mao.ts  bracos.ts  onde a mão pega e o que ela faz
+    armasDeFora.ts  pegadas.ts              a mesma arma na mão dos outros
+  enemies/              tipos, IA, ondas e projéteis
   comp/
-    Competitive.ts      o competitivo: rodadas, economia, loja, carga, bots
-    Bot.ts              um bot: percepção, mira, tiro, rotas, objetivo
-    BotBodies.ts        corpo de personagem: malha única, locomoção, IK dos braços
-    Grenades.ts         física das granadas, explosão, cegueira e fumaça
-    types.ts            times, agentes e grupos de acerto
-  fx/Effects.ts         tracers, impactos, sangue, decals, cápsulas, shake
-  ui/
-    HUD.ts              HUD em DOM
-    CompHUD.ts          placar, dinheiro, loja e avisos do competitivo
-    Screens.ts          menus, opções e persistência
-    Minimap.ts          minimapa em canvas
-    Compass.ts          bússola em canvas
-    WorldMarkers.ts     número de dano e vida do inimigo, em DOM
-    PerfMeter.ts        o painel do F3
-    weaponIcons.ts      silhuetas das armas, traçadas dos próprios modelos
-    style.css
+    Competitive.ts      rodadas, economia, loja, carga, ordens de equipe
+    Bot.ts              um bot: ver, ouvir, mirar, atirar, andar
+    plano.ts            rotas, postos e esconderijos
+    arremesso.ts        o ensaio da granada antes de jogar
+    Grenades.ts         voo, explosão, cegueira e fumaça
+    BotBodies.ts  Figura.ts  Boneco.ts      o corpo: vestir, animar, cair
+  fx/                   impactos, fogo, fumaça, cápsulas, marcas, detonação
+  som/                  a fábrica de sons, a mesa, a música e o ambiente
+  modes/ShootingRange.ts
+  ui/                   HUD, placar, loja, menu, ajustes, radar, ícones
 ```
+
+Cada arquivo abre com um comentário que explica o papel dele e o que já deu errado ali.
 
 ## Decisões que valem explicar
 
+**O jogo**
+
 - **Tudo colide como AABB.** Sem engine de física. `moveCharacter` resolve um
   eixo por vez, o que dá deslizamento em parede e subida de degrau de graça.
-- **A geometria visual e a de colisão saem da mesma lista de blocos** em
-  `Level.buildProps()`. É impossível o mundo desenhado divergir do que colide.
+- **O mapa do competitivo é uma grade de texto.** Cada caractere é uma célula
+  de 2 m (`#` muro, `H` pilha de contêineres, `c` engradado, `A`/`B` áreas…), e
+  dela saem os colisores e a navegação dos bots. O navio, o armazém e o guindaste
+  são roupa por cima: nada passa de 14 cm da linha da parede, então o que se vê é
+  o que segura a bala.
 - **O tiro sai do olho, não do cano.** O raycast parte do centro da tela; o
   tracer é que sai da boca da arma. É o que todo FPS faz, e é o que faz a mira
   parecer honesta.
-- **A arma é renderizada numa cena separada**, com câmera e FOV próprios, por
-  cima do mundo com o depth buffer limpo. Sem isso ela atravessa parede.
-- **As melhorias são multiplicadores num só objeto** (`Stats`), que as armas e o
-  jogador consultam. Uma melhoria nova não toca no balanceamento, e o
-  balanceamento não precisa saber que melhorias existem.
-- **O relevo e a rugosidade das superfícies saem do próprio albedo**, separados
-  por frequência: detalhe fino (junta, nervura, rebite) vira normal map, mancha
-  larga (óleo, ferrugem escorrida) vira roughness. Nada é desenhado duas vezes.
-- **Um sol só, e o céu como environment map.** `SUN_DIR` é a única fonte da
-  direção: a luz direcional, o disco no céu e os reflexos leem do mesmo vetor.
-  Separados, o céu mostrava o sol num canto e a sombra caía pro outro.
-- **Cada tiro são quatro camadas** — estalo, corpo, grave e ferrolho — passando
-  por saturação e por um reverb de convolução com resposta de impulso gerada em
-  código. É o que separa "bip" de tiro. Havendo gravação em `assets/sounds/`,
-  ela entra no lugar das camadas, pelo mesmo caminho de espacialização.
 - **O padrão de recuo é determinístico**, não aleatório: dá para decorar o
   desenho de cada arma e compensar puxando o mouse ao contrário. E o recuo é um
   offset somado à mira, nunca uma alteração do `pitch`/`yaw` do jogador — por
   isso ele volta sozinho quando a rajada acaba.
-- **Som do mundo é posicional.** Tiro de inimigo, passo, morte e impacto passam
-  por um `PannerNode` e chegam do lado certo; o que é seu (tiro, recarga, seus
-  passos) vai direto pro master.
-- **Pools pré-alocados em tudo que é efeito.** Um tiro de escopeta gera 9
-  impactos no mesmo frame; alocar nesse momento é engasgo de GC na hora errada.
+- **As melhorias são multiplicadores num só objeto** (`Stats`), que as armas e o
+  jogador consultam. Uma melhoria nova não toca no balanceamento, e o
+  balanceamento não precisa saber que melhorias existem.
+
+**A imagem**
+
+- **O quadro inteiro é desenhado com luz de verdade** (HDR) e só vira imagem de
+  tela no último passe. É isso que deixa o sol, o clarão e a faísca vazarem luz em
+  volta, e a qualidade trocar no meio da partida sem travar.
+- **Só o sol é luz ao vivo.** O céu, o que rebate das paredes e as luminárias são
+  calculados uma vez, na carga, com raios de verdade: o chão ao lado do casco
+  vermelho é avermelhado, e a arma escurece quando você entra no galpão.
+- **As texturas saem de um forno.** Uma receita descreve forma, cor, aspereza e
+  metal no mesmo lugar, e a placa de vídeo calcula os mapas ao abrir o jogo. A tinta
+  é separada do que há por baixo, então uma chapa só veste o galpão azul e o
+  contêiner vermelho, com a ferrugem da cor certa nos dois.
+- **A arma é renderizada numa cena separada**, com câmera e FOV próprios. Sem
+  isso ela atravessa parede.
+- **Dentro da fumaça a névoa está no mundo**, e não num véu por cima da tela: o que
+  está perto se vê, o que está longe some, e a vida e a munição continuam legíveis.
 - **A quantidade de luzes da cena nunca muda depois que o jogo carrega**, e os
   shaders são todos compilados na tela inicial. Os dois detalhes existem pelo
-  mesmo motivo: no three, qualquer um deles fora de hora trava o frame.
-- **O mapa do competitivo é uma grade de texto.** Cada caractere é uma célula
-  de 2 m (`#` muro, `H` pilha de contentores, `c` engradado, `A`/`B` áreas…).
-  Dela saem a geometria, os colisores e a grade de navegação dos bots — o
-  mesmo princípio da arena: o que se vê é o que colide e é por onde se anda.
+  mesmo motivo: no three, qualquer um deles fora de hora trava o quadro.
+- **Pools pré-alocados em tudo que é efeito.** Um tiro de escopeta gera 9
+  impactos no mesmo quadro; alocar nesse momento é engasgo na hora errada.
 - **Os ícones das armas no HUD são traçados dos próprios `.glb`**, não
   desenhados no olho — o que vai no bundle são coordenadas, então o ícone
   continua existindo sem os modelos.
+
+**O som**
+
+- **Os sons são fabricados na carga**, numa linha de execução separada, em várias
+  versões cada. Na partida só se toca, então dá pra gastar cem filtros num tiro.
+- **O lugar conta.** O que é do mundo chega do lado certo, abafado se houver parede
+  no meio e com eco dentro do galpão. O que é seu vai direto.
+- **O tiro foi afinado contra uma gravação**, medindo as duas curvas: o que faltava
+  no sintetizado era o patamar que o lugar devolve depois do estalo.
 
 Durante o jogo, `window.__RPK` expõe a instância do `Game` — dá pra bisbilhotar
 `__RPK.player`, `__RPK.enemies.enemies`, etc. no console do navegador.
@@ -307,31 +338,33 @@ de verdade e jogar no modo de mira solta.
 
 ## Desempenho
 
-O jogo não é pesado de geometria: algumas dezenas de desenhos e uns 4 mil
-triângulos por quadro. Se o fps estiver ruim, **a primeira coisa a checar é o
-`F3`** — ele mostra o nome do renderizador e acende em vermelho quando o
-navegador caiu pra renderização por software (SwiftShader, llvmpipe, WARP).
-Nesse estado cada pixel sai da CPU, e ligar a aceleração por hardware no
-navegador resolve o que nenhuma otimização resolveria. Detectado o caso, o jogo
-já nasce adaptado: resolução em 50% e sem antialiasing.
+Se o fps estiver ruim, **a primeira coisa a checar é o `F3`**. Ele mostra o nome do
+renderizador e acende em vermelho quando o navegador caiu pra renderização por
+software (SwiftShader, llvmpipe, WARP). Nesse estado cada pixel sai da CPU, e ligar
+a aceleração por hardware no navegador resolve o que nenhuma otimização
+resolveria. Detectado o caso, o jogo já nasce adaptado: qualidade baixa e
+resolução em 50%.
 
-Fora isso, o custo é **por pixel**, não por objeto: a escala de resolução no
-menu de pausa é a alavanca mais forte, porque o custo do quadro cresce com a
-área.
+Fora isso, o custo é **por pixel**, não por objeto: o cenário inteiro sai em menos de
+cem desenhos por quadro. A alavanca mais forte é a resolução, porque o custo cresce
+com a área, e a chave "Segurar os 60 quadros" mexe nela sozinha. Depois dela vem a
+qualidade: a baixa desliga oclusão e brilho e encurta a sombra.
 
 ## Créditos
 
 **Fuzil: "Ak47", por wburton** — [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
 via [Sketchfab](https://sketchfab.com/3d-models/ak47-831519a097d84e079fd8bc4b15e5b57d).
-Alterado para o espaço do viewmodel (escala, orientação, enquadramento).
+Alterado para o espaço do viewmodel (escala, orientação, enquadramento, acabamento).
 Esta licença **exige** atribuição — o crédito também aparece na tela inicial do
 jogo.
 
 **Outras cinco armas: Ultimate Guns Pack, por Quaternius**, via
 [Poly Pizza](https://poly.pizza) — CC0.
 
-**Corpos dos bots: Ultimate Modular Men e Women Packs, por Quaternius**
+**Personagens: Ultimate Modular Men e Women Packs, por Quaternius**
 ([quaternius.com](https://quaternius.com/packs/ultimatemodularcharacters.html)) — CC0.
+
+**Letra: Anybody, por Etcetera Type Co** — SIL Open Font License 1.1.
 
 Detalhes e o resto em [`CREDITS.md`](CREDITS.md). Bibliotecas: three.js, Vite e
 TypeScript.
@@ -341,11 +374,10 @@ TypeScript.
 Coisas que o código já está preparado pra receber:
 
 - [ ] Mais mapas competitivos (o `TacticalMap` é uma grade de texto — um
-  mapa novo é outra grade)
-- [ ] Mais armas (entrada em `WEAPON_DEFS` + um rig no `ViewModel`)
+  mapa novo é outra grade, e outra roupa por cima)
+- [ ] Mais armas (o roteiro está no `CLAUDE.md`, em "Arma nova")
 - [ ] Inimigo que voa ou que explode ao morrer
 - [ ] Melhorias raras/lendárias, e melhorias que mudam como a arma funciona
 - [ ] Chefe a cada dez ondas
-- [ ] Placar online
+- [ ] Jogar com amigos pela rede, e placar online
 - [ ] Suporte a gamepad
-- [ ] Calibrar o enquadramento das outras cinco armas (só o fuzil está feito)

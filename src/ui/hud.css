@@ -18,6 +18,8 @@
   font-size: clamp(9.5px, min(1.481vh, 0.95vw), 24px);
   line-height: 1.1;
   --sombra: 0 0.06em 0 rgba(6, 13, 18, 0.6), 0 0 0.5em rgba(6, 13, 18, 0.65);
+  /* Pra texto que cai no meio da cena, sem canto escuro por tras: borda justa. */
+  --borda: 0 0 0.09em rgba(6, 13, 18, 0.95), 0 0 0.09em rgba(6, 13, 18, 0.95), 0 0.05em 0.3em rgba(6, 13, 18, 0.75);
   --time: var(--boia);
   --time-tinta: var(--boia-tinta);
 }
@@ -30,7 +32,7 @@
 }
 
 /* Escurece so' os dois cantos de baixo: sem isto, numero branco some no patio claro. */
-.h-canto { position: absolute; bottom: 0; width: 34em; height: 17em; }
+.h-canto { position: absolute; bottom: 0; width: 34em; height: 27em; }
 .h-canto.e { left: 0; background: radial-gradient(ellipse at 0% 100%, rgba(8, 17, 24, 0.72), rgba(8, 17, 24, 0) 70%); }
 .h-canto.d { right: 0; background: radial-gradient(ellipse at 100% 100%, rgba(8, 17, 24, 0.72), rgba(8, 17, 24, 0) 70%); }
 
@@ -304,7 +306,7 @@
 .h-arma.acabando .balas i:not(.gasta) { background: var(--zarcao); }
 
 .h-slots { position: absolute; right: 1.5em; bottom: 12.4em; display: grid; justify-items: end; gap: 0.15em; }
-.h-slot { display: flex; align-items: center; gap: 0.5em; height: 2.15em; opacity: 0.62; }
+.h-slot { display: flex; align-items: center; gap: 0.5em; height: 2.15em; opacity: 0.78; }
 .h-slot img { height: 1.9em; }
 .h-slot span { min-width: 0.7em; text-align: center; font-size: 0.98em; font-weight: 700; text-shadow: var(--sombra); }
 .h-slot b { font-size: 0.95em; text-shadow: var(--sombra); }
@@ -348,9 +350,9 @@
   font-weight: 900;
   font-variation-settings: var(--larga);
   color: var(--boia);
-  text-shadow: var(--sombra);
+  text-shadow: var(--borda);
 }
-.h-abate .quem { font-size: 1.3em; font-weight: 600; text-shadow: var(--sombra); }
+.h-abate .quem { font-size: 1.3em; font-weight: 600; text-shadow: var(--borda); }
 .h-abate .quem b { font-weight: 850; }
 
 /* ------------------------------------------------------------- aviso central */
@@ -431,7 +433,7 @@
 @keyframes some { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
 
 .c-radio { position: absolute; left: 1.5em; bottom: 17.5em; display: grid; gap: 0.3em; justify-items: start; }
-.c-radio div { font-size: 1.12em; font-weight: 550; text-shadow: var(--sombra); animation: some 5.2s forwards; }
+.c-radio div { font-size: 1.12em; font-weight: 550; text-shadow: var(--borda); animation: some 5.2s forwards; }
 .c-radio b { color: var(--time); font-weight: 750; margin-right: 0.45em; }
 
 /* Faixa da rodada: atravessa a tela, com a cor de quem venceu na ponta. */

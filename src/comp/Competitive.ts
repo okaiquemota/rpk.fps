@@ -23,6 +23,7 @@ import type { HUD } from '../ui/HUD';
 import type { RadarDot } from '../ui/Minimap';
 import type { ComoAcabou, DadosDoPlacar, RodadaJogada, ScoreRow } from '../ui/Placar';
 import { ICONE } from '../ui/icones';
+import { frase } from '../ui/texto';
 
 // ---------------------------------------------------------------------------
 // Quem joga
@@ -1397,7 +1398,7 @@ export class Competitive implements BotWorld {
     // O time diz onde vai estar: e' assim que da' pra saber qual lado ficou fraco.
     const quem = (l: string): string => defBots.filter((b) => b.role === `hold${l}`).map((b) => b.name).join(' e ');
     this.radioTeam('def', defBots[0]?.name ?? '', (['A', 'B', 'M'] as const)
-      .filter((l) => quem(l)).map((l) => `${quem(l)} no ${l === 'M' ? 'MEIO' : l}`).join(', '));
+      .filter((l) => quem(l)).map((l) => `${quem(l)} no ${l === 'M' ? 'meio' : l}`).join(', '));
   }
 
   /** O melhor esconderijo da rota que ainda esta' livre. */
@@ -1974,7 +1975,7 @@ export class Competitive implements BotWorld {
     const site = REGIAO_SITE[reg];
     if (bot.team === 'def' && site) this.contactCount[site]++;
     if (bot.team === 'def') this.anotar(enemy.position);
-    if (reg) this.radio(bot, `Inimigo no ${reg}`, `ini${reg}`);
+    if (reg) this.radio(bot, `Inimigo no ${frase(reg)}`, `ini${reg}`);
     // O time inteiro fica sabendo, de leve: quem nao esta' ocupado olha pra la'.
     for (const a of this.alliesOf(bot.team)) {
       if (a instanceof Bot && a !== bot && a.alive && !a.targetVisible
