@@ -1,13 +1,48 @@
 import * as THREE from 'three';
+import { COMBAT } from '../config';
 import { AABB, clamp } from '../core/math';
 import type { ShootableTarget } from '../weapons/Combat';
+import { PLANTA_DO_CAMPO } from '../world/Campo';
+import { luzDoLugar } from '../world/luz';
 
-/** Alvo de placa: cai ao levar tiro e levanta sozinho. */
+/** Folha do alvo: vulto escuro em papel, com a zona da cabeca em laranja. */
+function papelDoAlvo(): THREE.CanvasTexture {
+  const W = 192, H = 464;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d')!;
+  x.fillStyle = '#ece4d1'; x.fillRect(0, 0, W, H);
+  // A linha da cabeca e' a mesma que o combate usa pra contar tiro na cabeca.
+  const yc = H * (1 - COMBAT.headHeightFraction);
+  x.fillStyle = '#1d2a31';
+  x.beginPath();
+  x.moveTo(W * 0.38, yc - 6); x.lineTo(W * 0.62, yc - 6); x.lineTo(W * 0.64, yc + 22);
+  x.quadraticCurveTo(W * 0.92, yc + 30, W * 0.93, yc + 78);
+  x.lineTo(W * 0.88, H * 0.74); x.lineTo(W * 0.74, H * 0.76); x.lineTo(W * 0.72, H - 16);
+  x.lineTo(W * 0.28, H - 16); x.lineTo(W * 0.26, H * 0.76); x.lineTo(W * 0.12, H * 0.74);
+  x.lineTo(W * 0.07, yc + 78); x.quadraticCurveTo(W * 0.08, yc + 30, W * 0.36, yc + 22);
+  x.closePath(); x.fill();
+  x.fillStyle = '#e4622a';
+  x.beginPath(); x.ellipse(W / 2, yc * 0.52, W * 0.2, yc * 0.42, 0, 0, 7); x.fill();
+  x.strokeStyle = '#ece4d1'; x.lineWidth = 3;
+  for (const r of [18, 40, 62]) { x.beginPath(); x.ellipse(W / 2, H * 0.44, r * 0.86, r, 0, 0, 7); x.stroke(); }
+  x.setLineDash([9, 7]); x.lineWidth = 2; x.strokeStyle = 'rgba(29, 42, 49, 0.75)';
+  x.beginPath(); x.moveTo(6, yc); x.lineTo(W - 6, yc); x.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+interface PecasDoAlvo { placa: THREE.BufferGeometry; haste: THREE.BufferGeometry; papel: THREE.Material[]; aco: THREE.Material }
+
+/** Alvo de placa: cai ao levar tiro e levanta sozinho. A haste fica em pe'. */
 class Plate implements ShootableTarget {
   readonly aabb = new AABB();
   hittable = true;
 
   private group = new THREE.Group();
+  private folha: THREE.Mesh;
   private downTimer = 0;
   private phase = Math.random() * Math.PI * 2;
 
@@ -18,30 +53,15 @@ class Plate implements ShootableTarget {
     /** Distancia que percorre de um lado ao outro. 0 = alvo parado. */
     readonly travel: number,
     readonly speed: number,
-    face: THREE.MeshStandardMaterial,
-    post: THREE.MeshStandardMaterial,
-    band: THREE.MeshStandardMaterial,
+    pecas: PecasDoAlvo,
     parent: THREE.Object3D,
-    plateGeo: THREE.BufferGeometry,
-    bandGeo: THREE.BufferGeometry,
-    postGeo: THREE.BufferGeometry,
     private onScore: (points: number, headshot: boolean) => void,
   ) {
-    const plate = new THREE.Mesh(plateGeo, face);
-    plate.position.y = height / 2;
-    plate.castShadow = true;
-    this.group.add(plate);
-
-    // Faixa vermelha no alto: marca a zona que vale dobrado, do mesmo jeito que
-    // a cabeca de um inimigo.
-    const top = new THREE.Mesh(bandGeo, band);
-    top.position.y = height * 0.86;
-    this.group.add(top);
-
-    const stand = new THREE.Mesh(postGeo, post);
-    stand.position.y = -0.25;
-    this.group.add(stand);
-
+    this.folha = new THREE.Mesh(pecas.placa, pecas.papel);
+    this.folha.castShadow = true;
+    const haste = new THREE.Mesh(pecas.haste, pecas.aco);
+    haste.castShadow = true;
+    this.group.add(this.folha, haste);
     this.group.position.copy(origin);
     parent.add(this.group);
     this.syncBox();
@@ -69,10 +89,10 @@ class Plate implements ShootableTarget {
     if (!this.hittable) {
       this.downTimer -= dt;
       // Tomba depressa e fica deitada ate' o tempo acabar.
-      this.group.rotation.x = -Math.PI / 2 * clamp((1.3 - this.downTimer) * 7, 0, 1);
+      this.folha.rotation.x = -Math.PI / 2 * clamp((1.3 - this.downTimer) * 7, 0, 1);
       if (this.downTimer <= 0) {
         this.hittable = true;
-        this.group.rotation.x = 0;
+        this.folha.rotation.x = 0;
       }
     }
 
@@ -82,7 +102,7 @@ class Plate implements ShootableTarget {
   reset(): void {
     this.hittable = true;
     this.downTimer = 0;
-    this.group.rotation.x = 0;
+    this.folha.rotation.x = 0;
     this.group.position.copy(this.origin);
     this.syncBox();
   }
@@ -112,8 +132,7 @@ export class ShootingRange {
   readonly group = new THREE.Group();
   private plates: Plate[] = [];
   private patternHits: THREE.Vector3[] = [];
-  private materials: THREE.Material[] = [];
-  private geometries: THREE.BufferGeometry[] = [];
+  private readonly descartaveis: { dispose(): void }[] = [];
 
   private shots = 0;
   private hits = 0;
@@ -121,56 +140,41 @@ export class ShootingRange {
   private headshots = 0;
 
   /** Onde o jogador nasce nesse modo, de frente pra parede de padrao. */
-  readonly spawn = new THREE.Vector3(0, 0, 16);
-  private readonly wallZ = -6;
-  /** Colisores que o nivel adota enquanto o campo de tiro esta' em uso. */
+  readonly spawn = new THREE.Vector3(0, 0, PLANTA_DO_CAMPO.linha);
+  private readonly wallZ = PLANTA_DO_CAMPO.parede.z;
+  /**
+   * Colisores que o nivel adota enquanto o campo de tiro esta' em uso: so' a
+   * parede de padrao. O resto do lugar e' cenario (`world/Campo.ts`).
+   */
   readonly colliders: AABB[] = [];
 
   constructor() {
-    this.buildWall();
+    const { z, larg, alto } = PLANTA_DO_CAMPO.parede;
+    this.colliders.push(AABB.fromCenterSize(0, alto / 2, z - 0.2, larg, alto, 0.4));
     this.buildPlates();
-    this.buildMarkers();
   }
 
-  private trackMat<T extends THREE.Material>(m: T): T { this.materials.push(m); return m; }
-  private trackGeo<T extends THREE.BufferGeometry>(g: T): T { this.geometries.push(g); return g; }
-
-  /** Parede clara: buraco de bala escuro em fundo claro le' de longe. */
-  private buildWall(): void {
-    const mat = this.trackMat(new THREE.MeshStandardMaterial({ color: 0xd8d3c8, roughness: 0.95 }));
-    const wall = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(15, 8, 0.4)), mat);
-    wall.position.set(0, 4, this.wallZ);
-    wall.receiveShadow = true;
-    this.group.add(wall);
-    this.colliders.push(AABB.fromCenterSize(0, 4, this.wallZ, 15, 8, 0.4));
-
-    const ringMat = this.trackMat(new THREE.MeshStandardMaterial({
-      color: 0xb03a2e, roughness: 0.9,
-    }));
-    for (let i = 0; i < 3; i++) {
-      const ring = new THREE.Mesh(
-        this.trackGeo(new THREE.TorusGeometry(0.35 + i * 0.45, 0.035, 6, 40)), ringMat,
-      );
-      ring.position.set(0, 1.6, this.wallZ + 0.21);
-      this.group.add(ring);
-    }
-  }
+  private guardar<T extends { dispose(): void }>(x: T): T { this.descartaveis.push(x); return x; }
 
   private buildPlates(): void {
-    const face = this.trackMat(new THREE.MeshStandardMaterial({
-      color: 0xe8e2d4, roughness: 0.8, metalness: 0.1,
-    }));
-    const post = this.trackMat(new THREE.MeshStandardMaterial({
-      color: 0x3a3f45, roughness: 0.6, metalness: 0.5,
-    }));
-    const band = this.trackMat(new THREE.MeshStandardMaterial({
-      color: 0xff6a3d, emissive: 0xff3b20, emissiveIntensity: 0.4, roughness: 0.7,
-    }));
-
-    const W = 0.62, H = 1.5;
-    const plateGeo = this.trackGeo(new THREE.BoxGeometry(W, H, 0.07));
-    const bandGeo = this.trackGeo(new THREE.BoxGeometry(W * 0.98, H * 0.2, 0.075));
-    const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.5, 8));
+    const W = 0.62, H = 1.5, BASE = 0.9;
+    const frente = this.guardar(new THREE.MeshStandardMaterial({ map: this.guardar(papelDoAlvo()), roughness: 0.85, metalness: 0 }));
+    const aco = this.guardar(new THREE.MeshStandardMaterial({ color: 0x4a5055, roughness: 0.55, metalness: 0.7 }));
+    luzDoLugar(frente);
+    luzDoLugar(aco);
+    // Ordem das faces da caixa: +X -X +Y -Y +Z -Z. So' a da frente tem papel, e
+    // as outras cinco vao juntas: um desenho por grupo.
+    const placa = this.guardar(new THREE.BoxGeometry(W, H, 0.035).translate(0, H / 2, 0));
+    placa.clearGroups();
+    placa.addGroup(0, 24, 1);
+    placa.addGroup(24, 6, 0);
+    placa.addGroup(30, 6, 1);
+    const papel = [frente, aco];
+    const pecas: PecasDoAlvo = {
+      placa,
+      haste: this.guardar(new THREE.CylinderGeometry(0.028, 0.04, BASE, 10).translate(0, -BASE / 2, -0.03)),
+      papel, aco,
+    };
 
     const score = (points: number, head: boolean): void => {
       this.score += points;
@@ -179,40 +183,15 @@ export class ShootingRange {
     };
 
     // Tres distancias fixas, pra sentir queda de dano e alcance. Todos ficam
-    // ENTRE o jogador (z = 16) e a parede (z = -6), e fora do corredor central,
-    // que fica livre pra atirar na parede de padrao sem esbarrar em alvo.
-    const fixos: [number, number][] = [[-3.4, 9], [3.4, 2], [-3.4, -4]];
-    // ...e dois moveis, pra treinar acompanhamento.
-    const moveis: [number, number, number, number][] = [
-      [-7.5, 6, 7, 1.1], [7.5, -3, 8, 0.75],
-    ];
-
-    for (const [x, z] of fixos) {
-      this.plates.push(new Plate(
-        new THREE.Vector3(x, 0.9, z), W, H, 0, 0,
-        face, post, band, this.group, plateGeo, bandGeo, postGeo, score,
-      ));
+    // ENTRE o atirador e a parede, e fora do corredor central, que fica livre
+    // pra atirar na parede de padrao sem esbarrar em alvo.
+    for (const [x, z] of [[-3.4, 9], [3.4, 2], [-3.4, -4]] as const) {
+      this.plates.push(new Plate(new THREE.Vector3(x, BASE, z), W, H, 0, 0, pecas, this.group, score));
     }
-    for (const [x, z, travel, speed] of moveis) {
-      this.plates.push(new Plate(
-        new THREE.Vector3(x, 0.9, z), W, H, travel, speed,
-        face, post, band, this.group, plateGeo, bandGeo, postGeo, score,
-      ));
-    }
-  }
-
-  /** Marcos no chao dizendo a que distancia voce esta'. */
-  private buildMarkers(): void {
-    const mat = this.trackMat(new THREE.MeshBasicMaterial({
-      color: 0xff9d2e, transparent: true, opacity: 0.3,
-    }));
-    const geo = this.trackGeo(new THREE.PlaneGeometry(14, 0.09));
-    for (const dist of [10, 20, 30]) {
-      const line = new THREE.Mesh(geo, mat);
-      line.rotation.x = -Math.PI / 2;
-      line.position.set(0, 0.02, this.spawn.z - dist);
-      this.group.add(line);
-    }
+    // ...e dois que andam no trilho, pra treinar acompanhamento.
+    PLANTA_DO_CAMPO.trilhos.forEach((t, i) => {
+      this.plates.push(new Plate(new THREE.Vector3(t.x, BASE, t.z), W, H, t.curso, i ? 0.75 : 1.1, pecas, this.group, score));
+    });
   }
 
   noteShot(pellets: number): void { this.shots += pellets; }
@@ -268,7 +247,6 @@ export class ShootingRange {
   dispose(): void {
     for (const p of this.plates) p.detach();
     this.plates.length = 0;
-    for (const m of this.materials) m.dispose();
-    for (const g of this.geometries) g.dispose();
+    for (const d of this.descartaveis) d.dispose();
   }
 }

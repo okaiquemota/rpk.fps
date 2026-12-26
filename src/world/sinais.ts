@@ -13,7 +13,7 @@ import { pt } from '../ui/texto';
  *
  * Nomes e marcas sao inventados. Nada aqui copia empresa, navio ou jogo real.
  */
-const LADO = 2048;
+const LARGURA = 2048;
 const FOLGA = 12;
 
 type Pintar = (c: CanvasRenderingContext2D, w: number, h: number) => void;
@@ -200,6 +200,18 @@ const FOLHA: Record<string, [number, number, Pintar]> = {
     c.strokeStyle = branco; c.lineWidth = 34; c.beginPath(); c.arc(w / 2, h / 2, w * 0.42, 0, 7); c.stroke();
     c.fillStyle = branco; c.lineWidth = 26; ancora(c, w / 2, h * 0.2, h * 0.58, 26); gastar(c, w, h, 0.6, 30);
   }],
+  campo: [760, 88, (c, w, h) => { c.fillStyle = branco; escrita(c, 'CAMPO DE TIRO', 6, 6, w - 12, h - 12, 'expanded'); gastar(c, w, h, 0.12, 31); }],
+  dez: [240, 120, (c, w, h) => { c.fillStyle = branco; escrita(c, '10 M', 6, 8, w - 12, h - 16); gastar(c, w, h, 0.45, 32); }],
+  vinte: [240, 120, (c, w, h) => { c.fillStyle = branco; escrita(c, '20 M', 6, 8, w - 12, h - 16); gastar(c, w, h, 0.45, 33); }],
+  alvo: [420, 420, (c, w, h) => {
+    // Um metro vale 161 px: os aneis ficam a 35, 80 e 125 cm do centro.
+    c.strokeStyle = branco;
+    for (const [m, l] of [[0.35, 9], [0.8, 9], [1.25, 9]] as const) { c.lineWidth = l; c.beginPath(); c.arc(w / 2, h / 2, (m / 2.6) * w, 0, 7); c.stroke(); }
+    c.fillStyle = branco; c.beginPath(); c.arc(w / 2, h / 2, 9, 0, 7); c.fill();
+    c.lineWidth = 4;
+    for (let i = 0; i < 4; i++) { const g = (i * Math.PI) / 2; c.beginPath(); c.moveTo(w / 2 + Math.cos(g) * 26, h / 2 + Math.sin(g) * 26); c.lineTo(w / 2 + Math.cos(g) * 205, h / 2 + Math.sin(g) * 205); c.stroke(); }
+    gastar(c, w, h, 0.18, 34);
+  }],
   chapado: [32, 32, (c, w, h) => { c.fillStyle = branco; c.fillRect(0, 0, w, h); }],
 };
 
@@ -210,16 +222,23 @@ export class Sinais {
   private readonly recortes = new Map<string, Recorte>();
 
   constructor(anisotropia: number) {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = LADO;
-    const c = canvas.getContext('2d')!;
-    // Prateleiras: do mais alto pro mais baixo, da esquerda pra direita.
-    const ordem = Object.entries(FOLHA).sort((a, b) => b[1][1] - a[1][1]);
+    // Prateleiras: do mais alto pro mais baixo, da esquerda pra direita. A altura
+    // da folha e' a que sobrar disso: sinal novo so' a faz crescer.
+    const lugares: [string, number, number][] = [];
     let x = 0, y = 0, linha = 0;
-    for (const [nome, [w, h, pintar]] of ordem) {
-      if (x + w + FOLGA > LADO) { x = 0; y += linha + FOLGA; linha = 0; }
-      if (y + h > LADO) throw new Error(`folha de sinais cheia em ${nome}`);
+    for (const [nome, [w, h]] of Object.entries(FOLHA).sort((a, b) => b[1][1] - a[1][1])) {
+      if (x + w + FOLGA > LARGURA) { x = 0; y += linha + FOLGA; linha = 0; }
       linha = Math.max(linha, h);
+      lugares.push([nome, x, y]);
+      x += w + FOLGA;
+    }
+    const altura = Math.ceil((y + linha) / 64) * 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = LARGURA;
+    canvas.height = altura;
+    const c = canvas.getContext('2d')!;
+    for (const [nome, px, py] of lugares) {
+      const [w, h, pintar] = FOLHA[nome]!;
       // Cada desenho nasce num canvas proprio: o que apaga (tinta gasta) nao
       // pode comer o vizinho.
       const um = document.createElement('canvas');
@@ -230,9 +249,8 @@ export class Sinais {
       u.fillStyle = 'rgba(255,255,255,0.004)';
       u.fillRect(0, 0, w, h);
       pintar(u, w, h);
-      c.drawImage(um, x, y);
-      this.recortes.set(nome, [x / LADO, 1 - (y + h) / LADO, w / LADO, h / LADO]);
-      x += w + FOLGA;
+      c.drawImage(um, px, py);
+      this.recortes.set(nome, [px / LARGURA, 1 - (py + h) / altura, w / LARGURA, h / altura]);
     }
     this.textura = new THREE.CanvasTexture(canvas);
     this.textura.colorSpace = THREE.SRGBColorSpace;

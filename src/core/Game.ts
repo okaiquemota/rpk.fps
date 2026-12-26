@@ -458,6 +458,7 @@ export class Game {
     // No nivel mais alto, que roda todos os passes: trocar de nivel depois so'
     // muda tamanho de alvo. E num alvo de selo, porque programa e geometria nao
     // dependem da resolucao — em tela cheia isto levava segundos sem GPU.
+    for (const c of this.level.cartas) this.renderer.initTexture(c.textura);
     const nivel = this.pos.qualidade;
     this.pos.configurar('alta');
     this.pos.redimensionar(96, 54);

@@ -45,7 +45,7 @@ const ELENCO: Figura[] = [
   { x: 0.05, fundo: 0, giro: -0.12, arma: 'rifle', jeito: 'descanso' },
   { x: -1.02, fundo: 0.55, giro: 0.3, arma: 'shotgun', jeito: 'descanso' },
   { x: 1.08, fundo: 0.6, giro: -0.42, arma: 'smg', jeito: 'descanso' },
-  { x: -1.95, fundo: 1.75, giro: 0.5, arma: 'sniper', jeito: 'descanso' },
+  { x: 0.62, fundo: 2.6, giro: 0.16, arma: 'sniper', jeito: 'descanso' },
   { x: 2.05, fundo: 1.9, giro: -0.6, arma: 'rifle', jeito: 'mirando' },
 ];
 
@@ -60,7 +60,7 @@ export const CENAS: Record<GameMode, Cena> = {
       { x: -0.75, fundo: 0, giro: 0.12, arma: 'rifle', jeito: 'mirando', inimigo: 'soldier' },
       { x: 0.75, fundo: 0.9, giro: -0.2, arma: 'rifle', jeito: 'mirando', inimigo: 'soldier' },
       { x: 2.1, fundo: 2.6, giro: -0.1, arma: 'rifle', jeito: 'mirando', inimigo: 'soldier' },
-      { x: -2.3, fundo: 3.2, giro: 0.25, arma: 'rifle', jeito: 'mirando', inimigo: 'soldier' },
+      { x: 0.1, fundo: 3.4, giro: 0.05, arma: 'rifle', jeito: 'mirando', inimigo: 'soldier' },
     ],
   },
   waves: {
@@ -71,11 +71,10 @@ export const CENAS: Record<GameMode, Cena> = {
       { x: -1.6, fundo: 1.2, giro: 0.3, arma: 'knife', jeito: 'mirando', inimigo: 'runner', ergue: 0.6 },
       { x: 0.35, fundo: 2.4, giro: -0.08, arma: 'knife', jeito: 'mirando', inimigo: 'brute' },
       { x: 2.3, fundo: 2.2, giro: -0.35, arma: 'knife', jeito: 'mirando', inimigo: 'grunt', ergue: 0.3 },
-      { x: -2.6, fundo: 3.4, giro: 0.35, arma: 'knife', jeito: 'mirando', inimigo: 'shooter' },
     ],
   },
   range: {
-    mapa: 'campo', olho: [2.6, 1.75, 19.4], alvo: [0.4, 1.35, 15.2], fov: 38, time: 'def',
+    mapa: 'campo', olho: [2.7, 1.62, 17.9], alvo: [0.45, 1.16, 13.8], fov: 36, time: 'def',
     figuras: [{ x: 0, fundo: 0, giro: Math.PI + 0.12, arma: 'rifle', jeito: 'mirando' }],
   },
 };
