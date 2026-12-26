@@ -1,6 +1,4 @@
-import { clamp, randRange } from './math';
-
-/** Posicao no mundo, pros sons que vem de algum lugar. */
+import { clamp, randRange, type Casca } from './math';
 import { fetchShotSamples, decodeShotSamples, SHELL_KEY, type RawSamples, type SampleBank } from './ShotSamples';
 import type { WeaponId } from '../weapons/WeaponDefs';
 import type { SomDaMao } from '../weapons/empunhaduras';
@@ -23,6 +21,7 @@ const SAMPLE_GAIN = 0.55;
  */
 const SHELL_GAIN = 0.85;
 
+/** Posicao no mundo, pros sons que vem de algum lugar. */
 export interface SoundPos { x: number; y: number; z: number; }
 
 export type ShotKind = 'pistol' | 'rifle' | 'shotgun' | 'heavy' | 'sniper';
@@ -109,6 +108,8 @@ interface VoiceOptions {
   drive?: number;
   /** Atraso antes de tocar. */
   delay?: number;
+  /** Saida pronta (de `output`): as camadas de um som so' dividem o mesmo lugar no mundo. */
+  saida?: AudioNode | null;
 }
 
 /**
@@ -138,13 +139,6 @@ export class AudioManager {
   private rawSamples: RawSamples | null = null;
 
   /**
-   * Precisa ser chamado a partir de um gesto do usuario (clique).
-   *
-   * `external` existe para os testes: passando um OfflineAudioContext da' pra
-   * renderizar os efeitos num buffer e MEDIR o resultado (pico, ataque, cauda)
-   * em vez de depender de alguem escutando.
-   */
-  /**
    * Baixa as amostras opcionais de tiro, se houver alguma.
    *
    * Separado do init de proposito: baixar nao precisa de AudioContext, entao
@@ -158,6 +152,13 @@ export class AudioManager {
     return this.rawSamples.size;
   }
 
+  /**
+   * Precisa ser chamado a partir de um gesto do usuario (clique).
+   *
+   * `external` existe para os testes: passando um OfflineAudioContext da' pra
+   * renderizar os efeitos num buffer e MEDIR o resultado (pico, ataque, cauda)
+   * em vez de depender de alguem escutando.
+   */
   init(external?: BaseAudioContext): void {
     if (this.ctx) return;
     let ctx: BaseAudioContext;
@@ -276,8 +277,27 @@ export class AudioManager {
 
   private now(): number { return this.ctx?.currentTime ?? 0; }
 
+  private ouvido: SoundPos = { x: 0, y: 0, z: 0 };
+  private ultimos = new Map<string, number>();
+
+  /**
+   * Ha' lugar pra mais um destes? Nove chumbos batem na parede no mesmo quadro, e
+   * nove copias do mesmo som somadas sao um estouro, e nao nove impactos.
+   */
+  private cabe(chave: string, intervalo: number): boolean {
+    const t = this.now();
+    if (t - (this.ultimos.get(chave) ?? -1) < intervalo) return false;
+    this.ultimos.set(chave, t);
+    return true;
+  }
+
+  private distancia(p: SoundPos): number {
+    return Math.hypot(p.x - this.ouvido.x, p.y - this.ouvido.y, p.z - this.ouvido.z);
+  }
+
   /** Onde estao os ouvidos do jogador. Chamado uma vez por frame. */
   setListener(pos: SoundPos, forward: SoundPos, up: SoundPos): void {
+    this.ouvido = { x: pos.x, y: pos.y, z: pos.z };
     const l = this.ctx?.listener;
     if (!l) return;
     if (l.positionX) {
@@ -358,7 +378,7 @@ export class AudioManager {
     q: number, opts: VoiceOptions = {},
   ): void {
     const ctx = this.ctx;
-    const dest = this.output(opts);
+    const dest = opts.saida ?? this.output(opts);
     if (!ctx || !dest || !this.noiseBuffer) return;
 
     const t = this.now() + (opts.delay ?? 0);
@@ -397,7 +417,7 @@ export class AudioManager {
     type: OscillatorType = 'sine', opts: VoiceOptions = {},
   ): void {
     const ctx = this.ctx;
-    const dest = this.output(opts);
+    const dest = opts.saida ?? this.output(opts);
     if (!ctx || !dest) return;
 
     const t = this.now() + (opts.delay ?? 0);
@@ -418,9 +438,8 @@ export class AudioManager {
 
   // ================= efeitos do jogo =================
 
-  /** Disparo do jogador: as quatro camadas do perfil da arma. */
   /**
-   * `sample` e' o id da arma; havendo gravacao pra ele em assets/sounds/, ela
+   * Disparo: as cinco camadas do perfil da arma. `sample` e' o id da arma; havendo gravacao pra ele em assets/sounds/, ela
    * toca no lugar das cinco camadas sintetizadas. Sem arquivo, nada muda.
    */
   shot(kind: ShotKind, at?: SoundPos, sample?: string): void {
@@ -518,25 +537,85 @@ export class AudioManager {
     this.burst(0.05, 0.12, 'bandpass', 950, 1.6, { delay: 0.08 });
   }
 
-  /** Bala batendo em superficie dura. */
-  impact(at?: SoundPos): void {
-    this.burst(0.03, 0.55, 'bandpass', randRange(2400, 3800), 0.9, { at, reverb: 0.18, drive: 2 });
-    this.burst(0.08, 0.2, 'bandpass', randRange(700, 1200), 1.4, { at, reverb: 0.16 });
-    // estilhaco ricocheteando
-    if (Math.random() < 0.4) {
-      this.blip(randRange(2400, 4200), randRange(600, 1100), 0.14, 0.09, 'sine',
-        { at, delay: 0.02, reverb: 0.3 });
+  /**
+   * Bala na parede, com a voz do material: chapa toca como sino rachado, concreto
+   * estala e esfarela, madeira da' uma batida oca. `zuniu`: a bala saiu de raspao.
+   */
+  impact(at: SoundPos, casca: Casca, zuniu = false): void {
+    const longe = this.distancia(at);
+    if (longe > 48 || !this.cabe(longe < 14 ? 'impacto' : 'impacto-longe', longe < 14 ? 0.022 : 0.06)) return;
+    const saida = this.output({ at, reverb: 0.2, drive: 2 });
+    const v = randRange(0.88, 1.14);
+    switch (casca) {
+      case 'metal': {
+        // Parciais que nao sao multiplos inteiros: e' o que separa chapa de sino afinado.
+        const f = randRange(620, 1500);
+        this.burst(0.01, 0.6, 'highpass', 3400 * v, 0.9, { saida });
+        this.burst(0.05, 0.22, 'bandpass', 980 * v, 1.5, { saida });
+        this.blip(f, f * 0.985, 0.2, 0.13, 'sine', { saida });
+        this.blip(f * 2.37, f * 2.33, 0.13, 0.08, 'sine', { saida });
+        this.blip(f * 4.13, f * 4.1, 0.07, 0.05, 'sine', { saida });
+        break;
+      }
+      case 'madeira':
+        this.burst(0.022, 0.5, 'bandpass', 1350 * v, 1.2, { saida });
+        this.burst(0.07, 0.28, 'bandpass', 430 * v, 1.8, { saida });
+        this.blip(260 * v, 130, 0.08, 0.22, 'triangle', { saida });
+        break;
+      case 'vidro':
+        this.burst(0.012, 0.5, 'highpass', 4200 * v, 0.8, { saida });
+        // Estilhacos: cada caco e' uma notinha aguda, e eles nao caem juntos.
+        for (let i = 0; i < 7; i++) {
+          const f = randRange(3200, 7800);
+          this.blip(f, f * 0.98, randRange(0.03, 0.09), randRange(0.02, 0.05), 'sine', { saida, delay: i === 0 ? 0 : randRange(0.01, 0.32) });
+        }
+        break;
+      case 'concreto':
+      case 'tijolo':
+      case 'reboco': {
+        const surdo = casca === 'concreto' ? 1 : casca === 'tijolo' ? 0.78 : 0.62;
+        this.burst(0.022, 0.58, 'bandpass', 3000 * v * surdo, 0.8, { saida });
+        this.burst(0.08, 0.26, 'bandpass', 860 * v * surdo, 1.2, { saida });
+        // Caco caindo, logo depois.
+        for (let i = 0; i < 3; i++) this.burst(0.016, randRange(0.03, 0.08), 'bandpass', randRange(2800, 5200), 1.8, { saida, delay: randRange(0.05, 0.24) });
+        break;
+      }
     }
+    if (zuniu && this.cabe('ricochete', 0.25)) this.ricochete(at);
   }
 
-  shellDrop(): void {
-    const takes = this.samples.get(SHELL_KEY);
+  /** A bala que nao parou: um assobio que cai de altura enquanto ela vai embora. */
+  private ricochete(at: SoundPos): void {
+    const f = randRange(1700, 2900), dura = randRange(0.3, 0.5);
+    const saida = this.output({ at, reverb: 0.4 });
+    this.blip(f, f * 0.32, dura, 0.1, 'triangle', { saida, delay: 0.01 });
+    this.blip(f * 1.012, f * 0.36, dura * 0.9, 0.07, 'sine', { saida, delay: 0.01 });
+    this.burst(dura * 0.5, 0.03, 'bandpass', f * 1.4, 4, { saida });
+  }
+
+  /** Bala passando rente a` cabeca: o estalo dela no ar, e o sopro atras. */
+  zunido(at: SoundPos): void {
+    if (!this.cabe('zunido', 0.07)) return;
+    const saida = this.output({ at, reverb: 0.1, drive: 1.6 });
+    this.burst(0.009, 0.85, 'highpass', randRange(3000, 4200), 0.8, { saida });
+    this.burst(0.075, 0.3, 'bandpass', randRange(1500, 2300), 1.3, { saida, delay: 0.006 });
+  }
+
+  /** Capsula caindo no chao; a da escopeta e' plastico, e nao tilinta. */
+  shellDrop(at?: SoundPos, plastico = false): void {
+    if (!this.cabe('capsula', 0.03)) return;
+    const takes = plastico ? undefined : this.samples.get(SHELL_KEY);
     if (takes) {
-      this.playSample(takes, 0.08, SHELL_GAIN);
+      this.playSample(takes, 0.08, SHELL_GAIN, at);
       return;
     }
-    this.blip(randRange(2600, 3600), randRange(1500, 2100), 0.05, 0.11, 'triangle', { reverb: 0.22 });
-    this.burst(0.035, 0.09, 'bandpass', 4200, 1.6, { reverb: 0.18 });
+    if (plastico) {
+      this.burst(0.03, 0.14, 'bandpass', 1500, 2, { at, reverb: 0.14 });
+      this.blip(620, 420, 0.04, 0.08, 'triangle', { at });
+      return;
+    }
+    this.blip(randRange(2600, 3600), randRange(1500, 2100), 0.05, 0.11, 'triangle', { at, reverb: 0.22 });
+    this.burst(0.035, 0.09, 'bandpass', 4200, 1.6, { at, reverb: 0.18 });
   }
 
   hitFlesh(head: boolean, at?: SoundPos): void {

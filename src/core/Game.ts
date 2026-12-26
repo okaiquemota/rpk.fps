@@ -18,6 +18,8 @@ import { corposNoAquecimento, descartarCorposDeInimigo, prepararCorposDeInimigo,
 import { ENEMY_DEFS, type EnemyKind } from '../enemies/EnemyTypes';
 import { ProjectileSystem } from '../enemies/Projectile';
 import { Effects } from '../fx/Effects';
+import { assarFolhas } from '../fx/folhas';
+import { Forno } from '../world/forno';
 import { HUD } from '../ui/HUD';
 import { warmupWeaponIcons } from '../ui/weaponIcons';
 import { WorldMarkers } from '../ui/WorldMarkers';
@@ -55,8 +57,7 @@ const MAX_COMBO = 10;
 const _playerBox = new AABB();
 const _tmp = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
-const _camUp = new THREE.Vector3();
-const _ejectAt = new THREE.Vector3();
+const _capsula = new THREE.Vector3();
 const _muzzle = new THREE.Vector3();
 const _listenerFwd = new THREE.Vector3();
 const _listenerUp = new THREE.Vector3();
@@ -225,10 +226,13 @@ export class Game {
     this.scene.environment = this.envMap;
     this.scene.environmentIntensity = 1;
     this.viewScene.environment = this.envMap;
-    // As capsulas ejetadas precisam saber onde e' o chao pra parar em cima da
-    // caixa certa, e nao atravessar tudo ate' o infinito.
-    this.effects = new Effects((x, z, fromY) => this.level.groundHeightAt(x, z, fromY));
-    this.effects.onShellLand = () => this.audio.shellDrop();
+    const lado = detectRenderer().software ? 512 : 1024;
+    const forno = new Forno(this.renderer, lado, this.renderer.capabilities.getMaxAnisotropy());
+    const folhas = assarFolhas(forno, lado, this.renderer.capabilities.getMaxAnisotropy());
+    forno.fechar();
+    this.effects = new Effects(this.level, folhas);
+    this.effects.onShellLand = (onde, plastico) => this.audio.shellDrop(onde, plastico);
+    this.effects.onImpact = (onde, casca, zuniu) => this.audio.impact(onde, casca, zuniu);
 
     this.scene.add(this.level.group);
     this.scene.add(this.effects.group);
@@ -267,7 +271,11 @@ export class Game {
       onWaveClear: (index) => this.onWaveClear(index),
       onEnemySpawn: (enemy) => this.audio.enemyAlert(enemy.center()),
       onEnemyStep: (enemy) => this.audio.enemyStep(enemy.position),
-      onEnemyShoot: (enemy) => this.audio.enemyShot(enemy.muzzlePosition()),
+      onEnemyShoot: (enemy) => {
+        const boca = enemy.muzzlePosition();
+        this.audio.enemyShot(boca);
+        this.effects.muzzleBlast(boca, _tmp.copy(this.player.eyePosition).sub(boca).normalize(), 0.5, true);
+      },
     });
     this.scene.add(this.enemies.group);
 
@@ -281,7 +289,7 @@ export class Game {
     // ---------- competitivo ----------
     // A granada vive fora do competitivo (o campo de tiro tambem lanca), entao
     // o sistema e' do Game; o competitivo so' recebe o que interessa a ele.
-    this.grenades = new GrenadeSystem(() => this.level.colliders, {
+    this.grenades = new GrenadeSystem(this.level, folhas.nuvens, {
       onBounce: (pos, speed) => { if (speed > 1.2) this.audio.grenadeBounce(pos); },
       onExplode: (pos, owner) => {
         this.effects.explosion(pos);
@@ -340,6 +348,10 @@ export class Game {
     this.viewScene.add(sol, sol.target);
     this.pos = new Pos(this.renderer, this.viewScene);
     this.viewModel.onSom = (som) => this.audio.mao(som);
+    this.viewModel.onCapsula = (arma, de, vai, propria) => {
+      vai.applyQuaternion(this.player.camera.quaternion).multiplyScalar(randRange(0.8, 1.2)).add(this.player.velocity);
+      this.effects.ejectShell(arma, this.noMundo(de, de.length(), _capsula), vai, propria);
+    };
 
     // ---------- entrada e UI ----------
     this.input = new Input(canvas);
@@ -1173,25 +1185,26 @@ export class Game {
     this.audio.abate(sequencia, cabeca);
   }
 
+  /**
+   * Onde um ponto da arma na tela cai NO MUNDO, a `longe` metros do olho.
+   *
+   * A arma e' desenhada noutra cena, com camera e FOV proprios, entao aplicar a
+   * matriz da camera do mundo no ponto local erra o alvo: o clarao sai solto no ar,
+   * longe do cano que voce ve'. O jeito certo e' passar pela TELA — projetar na
+   * camera da arma e desprojetar na do mundo.
+   */
+  private noMundo(ponto: THREE.Vector3, longe: number, fora: THREE.Vector3): THREE.Vector3 {
+    const { camera } = this.player;
+    const ndc = ponto.project(this.viewCamera);
+    return fora.set(ndc.x, ndc.y, 0.5).unproject(camera).sub(camera.position).normalize().multiplyScalar(longe).add(camera.position);
+  }
+
   private fireShot(): void {
     const player = this.player;
     const weapon = player.weapon;
 
-    // Onde fica a boca do cano NO MUNDO?
-    //
-    // A arma e' desenhada noutra cena, com camera e FOV proprios, entao aplicar
-    // a matriz da camera do mundo no ponto local erra o alvo: o flash sai solto
-    // no ar, longe do cano que voce ve'. O jeito certo e' passar pela TELA —
-    // projetar o ponto na camera do viewmodel e desprojetar na do mundo, o que
-    // devolve um ponto que cai exatamente sobre o cano desenhado.
     this.viewModel.group.updateMatrixWorld(true);
-    const ndc = this.viewModel.muzzleWorldPosition.project(this.viewCamera);
-    const muzzleWorld = _muzzle.set(ndc.x, ndc.y, 0.5)
-      .unproject(player.camera)
-      .sub(player.eyePosition)
-      .normalize()
-      .multiplyScalar(MUZZLE_WORLD_DISTANCE)
-      .add(player.eyePosition);
+    const muzzleWorld = this.noMundo(this.viewModel.muzzleWorldPosition, MUZZLE_WORLD_DISTANCE, _muzzle);
 
     if (this.mode === 'comp') this.combat.setAgents(this.comp.agents, this.comp.playerTeam);
     const report = this.combat.fire(player, weapon, muzzleWorld);
@@ -1208,22 +1221,10 @@ export class Game {
     this.shotsFired++;
     if (report.anyHit) this.shotsHit++;
 
-    // Clarao que ilumina o mundo (o do viewmodel so' acende a arma) e a
-    // capsula saindo pela direita.
-    const forward = player.forward();
-    const strength = weapon.def.muzzleScale;
-    this.effects.muzzleBlast(muzzleWorld, forward, strength);
-
-    _camRight.set(1, 0, 0).applyQuaternion(player.camera.quaternion);
-    _camUp.set(0, 1, 0).applyQuaternion(player.camera.quaternion);
-    _ejectAt.copy(player.eyePosition)
-      .addScaledVector(_camRight, 0.24)
-      .addScaledVector(forward, 0.34)
-      .addScaledVector(_camUp, -0.1);
-    this.effects.ejectShell(_ejectAt, _camRight, _camUp);
-
+    // Clarao que ilumina o mundo (o do viewmodel so' acende a arma). A capsula sai
+    // na hora dela (`onCapsula`), e o som da bala na parede vem de la' (`onImpact`).
+    this.effects.muzzleBlast(muzzleWorld, player.forward(), weapon.def.muzzleScale);
     this.audio.shot(SHOT_SOUND[weapon.def.id] ?? 'pistol', undefined, weapon.def.id);
-    if (report.surfaceHits > 0) this.audio.impact();
     this.viewModel.onFire(weapon.def.kickback, 60 / weapon.def.rpm);
     // Mirar segura a arma: o mesmo padrao, com menos amplitude.
     const kick = weapon.recoilStep();
@@ -1395,11 +1396,8 @@ export class Game {
       PLAYER.radius, player.alive ? PLAYER.heightStand : 0.5,
     );
     for (const hit of this.projectiles.update(dt, this.level.colliders, _playerBox)) {
-      if (hit.hitPlayer) {
-        player.takeDamage(hit.damage, hit.position);
-      }
-      this.effects.impact(hit.position, _tmp.set(0, 1, 0));
-      this.audio.impact(hit.position);
+      if (hit.hitPlayer) player.takeDamage(hit.damage, hit.position);
+      else this.effects.impact(hit.position, hit.normal, hit.dir, hit.caixa);
     }
 
     for (const kind of this.pickups.update(dt, player.position)) this.onPickup(kind);

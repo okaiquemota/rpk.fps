@@ -1817,27 +1817,27 @@ export class Competitive implements BotWorld {
     const at = bot.muzzle(_a);
     if (weapon.isMelee) { this.host.audio.knifeSwing(false); return; }
     this.host.audio.shot(SHOT_SOUND[weapon.def.id] ?? 'pistol', at, weapon.def.id);
-    this.host.effects.muzzleBlast(at, _d.set(-Math.sin(bot.yaw), 0, -Math.cos(bot.yaw)), 0.55 * weapon.def.muzzleScale);
+    this.host.effects.muzzleBlast(at, _d.set(-Math.sin(bot.yaw), 0, -Math.cos(bot.yaw)), 0.55 * weapon.def.muzzleScale, true);
+    if (weapon.def.id !== 'shotgun' && weapon.def.id !== 'sniper') {
+      _d.set(Math.cos(bot.yaw), 0.9, -Math.sin(bot.yaw)).multiplyScalar(randRange(1.5, 2.4));
+      this.host.effects.ejectShell(weapon.def.id, _b.copy(at).lerp(bot.eye(_n), 0.4), _d, false);
+    }
     this.noise(at, bot.team, BOTS.hearShot);
   }
 
   botShoot(bot: Bot, origin: THREE.Vector3, dir: THREE.Vector3, weapon: Weapon): void {
     const def = weapon.def;
     const max = Math.min(def.range, 160);
-    let closest = max;
-    let normal: THREE.Vector3 | null = null;
-    for (const box of this.level.colliders) {
-      const t = rayAABB(origin, dir, box, closest, _n);
-      if (t >= 0 && t < closest) { closest = t; normal = _n.clone(); }
-    }
+    let closest = this.level.tocar(origin, dir, max, _n);
+    const parede = this.level.tocada;
     let hit: Agent | null = null;
     let head = false;
     for (const a of this.enemiesOf(bot.team)) {
       if (!a.alive) continue;
       const th = rayAABB(origin, dir, a.head, closest);
-      if (th >= 0 && th < closest) { closest = th; hit = a; head = true; normal = null; }
+      if (th >= 0 && th < closest) { closest = th; hit = a; head = true; }
       const tb = rayAABB(origin, dir, a.body, closest);
-      if (tb >= 0 && tb < closest) { closest = tb; hit = a; head = false; normal = null; }
+      if (tb >= 0 && tb < closest) { closest = tb; hit = a; head = false; }
     }
     const ponto = _b.copy(origin).addScaledVector(dir, closest);
     if (hit) {
@@ -1849,10 +1849,17 @@ export class Competitive implements BotWorld {
       this.applyWeapon(attacker, victim, def, group, closest, 1, bot.eye(_d));
       if (weapon.isMelee) this.host.audio.knifeHit(true, ponto);
     } else if (closest < max) {
-      if (!weapon.isMelee) this.host.effects.impact(ponto, normal ?? dir.clone().negate(), dir, true);
+      if (!weapon.isMelee) this.host.effects.impact(ponto, _n, dir, parede);
       else this.host.audio.knifeHit(false, ponto);
     }
-    if (!weapon.isMelee && Math.random() < 0.7) this.host.effects.tracer(bot.muzzle(_a), ponto.clone());
+    if (weapon.isMelee) return;
+    if (Math.random() < 0.7) this.host.effects.tracer(bot.muzzle(_a), ponto);
+    // Passou rente a` sua cabeca e nao pegou: da' pra ouvir, e saber de que lado veio.
+    if (!hit && this.playerAgent.alive && bot.team !== this.you.team) {
+      const olho = this.host.player.eyePosition;
+      const t = _a.subVectors(olho, origin).dot(dir);
+      if (t > 3 && t < closest + 1 && _a.copy(origin).addScaledVector(dir, t).distanceToSquared(olho) < 1.5) this.host.audio.zunido(_a);
+    }
   }
 
   botThrow(bot: Bot, kind: WeaponId, origin: THREE.Vector3, velocity: THREE.Vector3): void {

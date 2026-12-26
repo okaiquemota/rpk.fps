@@ -14,6 +14,10 @@ export interface ProjectileHit {
   hitPlayer: boolean;
   position: THREE.Vector3;
   damage: number;
+  /** Na parede: de que lado bateu, vindo de onde e em que peca. */
+  normal: THREE.Vector3;
+  dir: THREE.Vector3;
+  caixa: AABB | null;
 }
 
 const MAX_PROJECTILES = 48;
@@ -21,6 +25,8 @@ const MAX_PROJECTILES = 48;
 const _FORWARD = new THREE.Vector3(0, 0, 1);
 const _step = new THREE.Vector3();
 const _dir = new THREE.Vector3();
+const _n = new THREE.Vector3();
+const _normal = new THREE.Vector3();
 
 /**
  * Projeteis inimigos: esferas lentas e visiveis, feitas pra serem desviadas.
@@ -43,7 +49,8 @@ export class ProjectileSystem {
    * de frente, e 55 cm de rastro le' como risco de lado.
    */
   private geo = new THREE.BoxGeometry(0.075, 0.075, 0.55);
-  private mat = new THREE.MeshBasicMaterial({ color: 0xffa63d });
+  /** Passa de 1 de proposito: brilha como brasa, e da' pra ver vindo na sombra e no sol. */
+  private mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(7, 2.9, 0.7) });
 
   constructor() {
     for (let i = 0; i < MAX_PROJECTILES; i++) {
@@ -97,18 +104,19 @@ export class ProjectileSystem {
       // Raycast do passo evita atravessar parede fina em alta velocidade.
       let closest = stepLen;
       let hitPlayer = false;
+      let caixa: AABB | null = null;
 
       const tPlayer = rayAABB(p.position, _dir, playerBox, stepLen);
       if (tPlayer >= 0 && tPlayer < closest) { closest = tPlayer; hitPlayer = true; }
 
       for (const box of colliders) {
-        const t = rayAABB(p.position, _dir, box, closest);
-        if (t >= 0 && t < closest) { closest = t; hitPlayer = false; }
+        const t = rayAABB(p.position, _dir, box, closest, _n);
+        if (t >= 0 && t < closest) { closest = t; hitPlayer = false; caixa = box; _normal.copy(_n); }
       }
 
       if (closest < stepLen) {
         p.position.addScaledVector(_dir, closest);
-        hits.push({ hitPlayer, position: p.position.clone(), damage: p.damage });
+        hits.push({ hitPlayer, position: p.position.clone(), damage: p.damage, normal: _normal.clone(), dir: _dir.clone(), caixa });
         this.deactivate(p);
         continue;
       }

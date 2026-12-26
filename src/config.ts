@@ -162,10 +162,16 @@ export const WAVES = {
 } as const;
 
 export const FX = {
-  maxDecals: 90,
-  maxParticles: 700,
-  maxSmoke: 260,
+  /** Quantos cabem de cada coisa ao mesmo tempo. Cheio, o mais velho da' lugar. */
+  maxDecals: 180,
+  maxSparks: 420,
+  maxTracers: 40,
+  maxPuffs: 420,
+  maxChips: 170,
+  maxShells: 36,
+  /** Metros por segundo, e o comprimento do risco. */
   tracerSpeed: 260,
+  tracerLength: 5.5,
   /** Quanto mais alto, mais rapido o tremor da tela assenta. Era 7. */
   screenShakeDecay: 12,
 } as const;

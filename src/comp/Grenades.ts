@@ -1,10 +1,15 @@
 import * as THREE from 'three';
 import { GRENADES } from '../config';
-import { AABB, randRange } from '../core/math';
-import type { WeaponId } from '../weapons/WeaponDefs';
+import { clamp, randRange } from '../core/math';
 import type { NuvemNaTela } from '../core/Pos';
-import type { Team } from './types';
+import { Figuras } from '../fx/nuvens';
+import { NUVEM } from '../fx/folhas';
+import { armaDeFora } from '../weapons/armasDeFora';
+import type { WeaponId } from '../weapons/WeaponDefs';
 import { MAR } from '../world/ceu';
+import type { Level } from '../world/Level';
+import { luzDoPo, SUN_DIR } from '../world/luz';
+import type { Team } from './types';
 
 /** Quem jogou: pra dar o abate (HE) e pra saber de que lado veio. */
 export interface GrenadeOwner {
@@ -37,49 +42,37 @@ interface Live {
   lastBounce: number;
 }
 
+/** Um pedaco da nuvem: onde ele fica nela aberta, e a luz que recebe ali. */
+interface Tufo {
+  de: Smoke;
+  onde: THREE.Vector3;
+  tam: number;
+  quadro: number;
+  fase: number;
+  luz: THREE.Color;
+  /** Posicao de agora, e o quadrado da distancia ate' o olho (negativo: apagado). */
+  pos: THREE.Vector3;
+  fundo: number;
+}
+
 interface Smoke {
   active: boolean;
   pos: THREE.Vector3;
   age: number;
-  /** Primeiro puff deste fumo no InstancedMesh. */
-  base: number;
+  tufos: Tufo[];
 }
 
 const MAX_GRENADES = 12;
 const MAX_SMOKES = 5;
-const PUFFS = 30;
+const TUFOS = 44;
 const RADIUS = 0.07;
+/** Fumaca branca-suja: devolve quase toda a luz que recebe. */
+const FUMACA = new THREE.Color(0.66, 0.65, 0.63);
 
-const _m = new THREE.Matrix4();
-const _q = new THREE.Quaternion();
-const _s = new THREE.Vector3();
 const _p = new THREE.Vector3();
-const _c = new THREE.Color();
-
-/** Bolinha difusa pros puffs: borda sumindo, com um pouco de textura. */
-function puffTexture(): THREE.Texture {
-  const S = 128;
-  const c = document.createElement('canvas');
-  c.width = c.height = S;
-  const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
-  g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(0.55, 'rgba(255,255,255,0.85)');
-  g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, S, S);
-  // Grao: sem ele a nuvem le' como bolha de sabao cinza.
-  ctx.globalCompositeOperation = 'destination-out';
-  for (let i = 0; i < 260; i++) {
-    ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.18})`;
-    ctx.beginPath();
-    ctx.arc(Math.random() * S, Math.random() * S, 3 + Math.random() * 10, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
+const _d = new THREE.Vector3();
+const _sombra = new THREE.Color();
+const _sol = new THREE.Color();
 
 /**
  * Granadas: fisica de quique, espoleta e os tres efeitos.
@@ -95,26 +88,15 @@ export class GrenadeSystem {
   private smokes: Smoke[] = [];
   private naTela: NuvemNaTela[] = [];
   private reservaDeNuvens: NuvemNaTela[] = Array.from({ length: MAX_SMOKES }, () => ({ pos: new THREE.Vector3(), raio: 0 }));
-  private puffs: THREE.InstancedMesh;
-  /** Deslocamento e tamanho de cada puff, sorteados uma vez. */
-  private puffOffset: THREE.Vector3[] = [];
-  private puffSize: number[] = [];
-  private disposables: (THREE.BufferGeometry | THREE.Material | THREE.Texture)[] = [];
+  private readonly figuras: Figuras;
+  /** Todos os tufos, dos mais longe pros mais perto. */
+  private readonly fila: Tufo[] = [];
 
-  constructor(private colliders: () => readonly AABB[], private events: GrenadeEvents) {
-    const geos: Record<GrenadeKind, THREE.BufferGeometry> = {
-      he: new THREE.SphereGeometry(0.055, 10, 8),
-      flash: new THREE.CylinderGeometry(0.035, 0.035, 0.11, 10),
-      smoke: new THREE.CylinderGeometry(0.04, 0.04, 0.12, 10),
-    };
-    const mats: Record<GrenadeKind, THREE.Material> = {
-      he: new THREE.MeshStandardMaterial({ color: 0x3d4a2c, roughness: 0.6, metalness: 0.4 }),
-      flash: new THREE.MeshStandardMaterial({ color: 0x8d939b, roughness: 0.4, metalness: 0.7 }),
-      smoke: new THREE.MeshStandardMaterial({ color: 0x55604f, roughness: 0.6, metalness: 0.4 }),
-    };
-    this.disposables.push(...Object.values(geos), ...Object.values(mats));
+  /** `nuvens`: a folha de `assarFolhas`, a mesma da poeira dos tiros. */
+  constructor(private readonly level: Level, nuvens: THREE.Texture, private events: GrenadeEvents) {
+    const { geo, mat } = armaDeFora('he');
     for (let i = 0; i < MAX_GRENADES; i++) {
-      const mesh = new THREE.Mesh(geos.he, mats.he);
+      const mesh = new THREE.Mesh(geo, mat);
       mesh.visible = false;
       mesh.castShadow = true;
       this.group.add(mesh);
@@ -123,51 +105,28 @@ export class GrenadeSystem {
         age: 0, owner: { id: -1, team: null }, lastBounce: 0,
       });
     }
-    this.geoOf = geos;
-    this.matOf = mats;
-
-    // Fumaca: um InstancedMesh com todos os puffs de todas as nuvens. Material
-    // iluminado de proposito — o sol bate de um lado e a nuvem ganha volume.
-    const tex = puffTexture();
-    const plane = new THREE.PlaneGeometry(1, 1);
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex, transparent: true, depthWrite: false, roughness: 1, metalness: 0,
-      color: 0xc9c7c2, alphaTest: 0.02,
-    });
-    this.disposables.push(tex, plane, mat);
-    this.puffs = new THREE.InstancedMesh(plane, mat, MAX_SMOKES * PUFFS);
-    this.puffs.frustumCulled = false;
-    this.puffs.count = MAX_SMOKES * PUFFS;
-    for (let i = 0; i < MAX_SMOKES * PUFFS; i++) {
-      _m.makeScale(0, 0, 0);
-      this.puffs.setMatrixAt(i, _m);
-      const v = randRange(0.78, 1);
-      this.puffs.setColorAt(i, _c.setRGB(v, v, v * 0.98));
-    }
-    this.group.add(this.puffs);
-    for (let i = 0; i < PUFFS; i++) {
-      // Distribuicao num cilindro achatado em cima: mais denso no miolo.
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * GRENADES.smokeRadius * 0.75;
-      const y = Math.pow(Math.random(), 0.8) * GRENADES.smokeHeight * 0.8 + 0.5;
-      this.puffOffset.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
-      this.puffSize.push(randRange(2.4, 3.4));
-    }
-    for (let i = 0; i < MAX_SMOKES; i++) {
-      this.smokes.push({ active: false, pos: new THREE.Vector3(), age: 0, base: i * PUFFS });
+    this.figuras = new Figuras(MAX_SMOKES * TUFOS, nuvens);
+    this.group.add(this.figuras.malha);
+    for (let k = 0; k < MAX_SMOKES; k++) {
+      const s: Smoke = { active: false, pos: new THREE.Vector3(), age: 0, tufos: [] };
+      for (let i = 0; i < TUFOS; i++) {
+        const tufo: Tufo = {
+          de: s, onde: new THREE.Vector3(), tam: 1, quadro: NUVEM.po[i % NUVEM.po.length]!, fase: Math.random() * 6.283,
+          luz: new THREE.Color(), pos: new THREE.Vector3(), fundo: -1,
+        };
+        s.tufos.push(tufo);
+        this.fila.push(tufo);
+      }
+      this.smokes.push(s);
     }
   }
-
-  private geoOf: Record<GrenadeKind, THREE.BufferGeometry>;
-  private matOf: Record<GrenadeKind, THREE.Material>;
 
   throw(kind: WeaponId, origin: THREE.Vector3, vel: THREE.Vector3, owner: GrenadeOwner): void {
     if (kind !== 'he' && kind !== 'flash' && kind !== 'smoke') return;
     const g = this.live.find((x) => !x.active) ?? this.live[0]!;
     g.active = true;
     g.kind = kind;
-    g.mesh.geometry = this.geoOf[kind];
-    g.mesh.material = this.matOf[kind];
+    g.mesh.geometry = armaDeFora(kind).geo;
     g.mesh.visible = true;
     g.pos.copy(origin);
     g.vel.copy(vel);
@@ -199,42 +158,88 @@ export class GrenadeSystem {
       else if (g.kind === 'smoke' && ((speed < 0.25 && g.age > 0.6) || g.age >= GRENADES.smokeFuse)) this.detonate(g);
     }
 
-    // Fumaca: cresce, fica, encolhe. Os puffs giram com a camera (billboard).
-    _q.copy(camera.quaternion);
+    this.moverFumaca(dt, camera);
+  }
+
+  /** Cresce, fica, se desfaz; e os tufos em ordem, senao o de tras cobre o da frente. */
+  private moverFumaca(dt: number, camera: THREE.Camera): void {
+    const m = camera.matrixWorld.elements;
+    _p.set(m[12]!, m[13]!, m[14]!);
+    let quantos = 0;
     for (const s of this.smokes) {
       if (!s.active) continue;
       s.age += dt;
-      const vida = GRENADES.smokeLife;
-      if (s.age >= vida) {
+      if (s.age >= GRENADES.smokeLife) {
         s.active = false;
+        for (const tufo of s.tufos) tufo.fundo = -1;
         this.events.onSmokeEnd?.(s.pos);
-        for (let i = 0; i < PUFFS; i++) { _m.makeScale(0, 0, 0); this.puffs.setMatrixAt(s.base + i, _m); }
         continue;
       }
-      const cresce = Math.min(1, s.age / GRENADES.smokeGrow);
-      const some = Math.min(1, (vida - s.age) / 2.2);
-      const k = Math.min(cresce * (2 - cresce), some);
-      for (let i = 0; i < PUFFS; i++) {
-        const off = this.puffOffset[i]!;
-        const deriva = Math.sin(s.age * 0.4 + i) * 0.25;
-        _p.set(
-          s.pos.x + off.x * (0.4 + 0.6 * k) + deriva,
-          s.pos.y + off.y * (0.35 + 0.65 * k),
-          s.pos.z + off.z * (0.4 + 0.6 * k),
-        );
-        const sz = this.puffSize[i]! * k;
-        _s.set(sz, sz, sz);
-        _m.compose(_p, _q, _s);
-        this.puffs.setMatrixAt(s.base + i, _m);
+      const abre = Math.min(1, s.age / GRENADES.smokeGrow);
+      const k = abre * (2 - abre);
+      for (const tufo of s.tufos) {
+        const gira = s.age * 0.35 + tufo.fase;
+        tufo.pos.copy(tufo.onde).multiplyScalar(0.25 + 0.75 * k).add(s.pos);
+        tufo.pos.x += Math.sin(gira) * 0.16;
+        tufo.pos.z += Math.cos(gira * 0.83) * 0.16;
+        tufo.fundo = tufo.pos.distanceToSquared(_p);
       }
+      quantos += TUFOS;
     }
-    this.puffs.instanceMatrix.needsUpdate = true;
+    const f = this.fila;
+    for (let a = 1; a < f.length; a++) {
+      const tufo = f[a]!;
+      let b = a - 1;
+      while (b >= 0 && f[b]!.fundo < tufo.fundo) { f[b + 1] = f[b]!; b--; }
+      f[b + 1] = tufo;
+    }
+    for (let i = 0; i < quantos; i++) {
+      const tufo = f[i]!, { age, pos } = tufo.de;
+      const abre = Math.min(1, age / GRENADES.smokeGrow), resta = clamp((GRENADES.smokeLife - age) / 2.6, 0, 1);
+      this.figuras.por(i, tufo.pos, tufo.tam * (0.3 + 0.7 * abre * (2 - abre)), FUMACA, tufo.luz,
+        Math.min(1, age * 5) * Math.min(1, resta * 1.6), Math.sin(age * 0.22 + tufo.fase) * 0.4, tufo.quadro, 0, (1 - resta) * 0.75, pos.y - 0.05);
+    }
+    this.figuras.mostrar(quantos);
+  }
+
+  /**
+   * Arruma os tufos no lugar onde ela abriu: o que cairia atras de uma parede fica
+   * deste lado, como fumaca de verdade. E ja' resolve a luz de cada um: o lado do sol
+   * e o de cima ficam claros, e o miolo de baixo escurece.
+   */
+  private encher(s: Smoke): void {
+    const { smokeRadius: R, smokeHeight: H } = GRENADES;
+    luzDoPo(s.pos.x, s.pos.z, false, _sombra);
+    luzDoPo(s.pos.x, s.pos.z, true, _sol);
+    _sol.r -= _sombra.r; _sol.g -= _sombra.g; _sol.b -= _sombra.b;
+    _p.copy(s.pos).setY(s.pos.y + 0.5);
+    s.tufos.forEach((tufo, i) => {
+      const a = i * 2.39996, r = R * 0.74 * Math.sqrt((i + 0.5) / TUFOS);
+      const alto = (0.4 + (((i * 0.618034) % 1) ** 1.2) * (H - 0.7)) * (1 - 0.28 * (r / R) ** 2);
+      tufo.tam = randRange(1.05, 1.5);
+      _d.set(Math.cos(a) * r, alto - 0.5, Math.sin(a) * r);
+      const longe = _d.length();
+      _d.divideScalar(longe);
+      const livre = this.level.tocar(_p, _d, longe + tufo.tam * 0.45) - tufo.tam * 0.45;
+      _d.multiplyScalar(clamp(livre, 0.1, longe));
+      tufo.onde.set(_d.x, _d.y + 0.5, _d.z);
+      // Varias amostras em volta: a luz se espalha na fumaca, e sem isso a sombra de
+      // uma quina a cortava em duas, metade branca e metade marrom.
+      let bate = 0;
+      for (let k = 0; k < 8; k++) {
+        tufo.pos.copy(s.pos).add(tufo.onde).add(_d.randomDirection().multiplyScalar(k * 0.24));
+        if (tufo.pos.y > 0.1 && this.level.aoSol(tufo.pos)) bate += 1 / 8;
+      }
+      const virado = clamp((tufo.onde.x * SUN_DIR.x + (tufo.onde.y - H * 0.45) * SUN_DIR.y + tufo.onde.z * SUN_DIR.z) / R * 0.75 + 0.55, 0, 1);
+      tufo.luz.copy(_sombra).multiplyScalar(0.62 + 0.5 * (tufo.onde.y / H));
+      tufo.luz.r += _sol.r * bate * virado; tufo.luz.g += _sol.g * bate * virado; tufo.luz.b += _sol.b * bate * virado;
+    });
   }
 
   /** Movimento com quique, um eixo por vez (o mesmo truque do personagem). */
   private integrate(g: Live, dt: number): void {
     g.vel.y -= GRENADES.gravity * dt;
-    const cols = this.colliders();
+    const cols = this.level.colliders;
     for (const eixo of ['x', 'y', 'z'] as const) {
       const delta = g.vel[eixo] * dt;
       if (delta === 0) continue;
@@ -281,6 +286,7 @@ export class GrenadeSystem {
       s.active = true;
       s.age = 0;
       s.pos.set(g.pos.x, Math.max(0, g.pos.y - RADIUS), g.pos.z);
+      this.encher(s);
       this.events.onSmoke(s.pos);
     }
   }
@@ -341,32 +347,25 @@ export class GrenadeSystem {
   clear(): void {
     for (const g of this.live) { g.active = false; g.mesh.visible = false; }
     for (const s of this.smokes) s.active = false;
-    for (let i = 0; i < MAX_SMOKES * PUFFS; i++) { _m.makeScale(0, 0, 0); this.puffs.setMatrixAt(i, _m); }
-    this.puffs.instanceMatrix.needsUpdate = true;
+    for (const tufo of this.fila) tufo.fundo = -1;
+    this.figuras.mostrar(0);
   }
 
-  /** Aquecimento: uma granada de cada e uma nuvem cheia na frente da camera. */
+  /** Aquecimento: uma granada de cada na frente da camera, e a malha da fumaca. */
   setVisibleForWarmup(on: boolean, at?: THREE.Vector3): void {
-    if (!on) { this.clear(); return; }
-    const p = at ?? new THREE.Vector3();
+    this.clear();
+    if (!on) return;
+    this.figuras.mostrar(1);
     (['he', 'flash', 'smoke'] as GrenadeKind[]).forEach((k, i) => {
-      const g = this.live[i]!;
-      g.mesh.geometry = this.geoOf[k];
-      g.mesh.material = this.matOf[k];
-      g.mesh.visible = true;
-      g.mesh.position.set(p.x + i * 0.3, p.y, p.z);
+      const { mesh } = this.live[i]!;
+      mesh.geometry = armaDeFora(k).geo;
+      mesh.visible = true;
+      if (at) mesh.position.set(at.x + i * 0.3, at.y, at.z);
     });
-    for (let i = 0; i < PUFFS; i++) {
-      _m.compose(_p.copy(p).add(this.puffOffset[i]!), _q.identity(), _s.set(2, 2, 2));
-      this.puffs.setMatrixAt(i, _m);
-    }
-    this.puffs.instanceMatrix.needsUpdate = true;
   }
 
-  dispose(): void {
-    for (const d of this.disposables) d.dispose();
-    this.puffs.dispose();
-  }
+  /** As malhas das granadas sao de `armasDeFora`, que se descarta sozinho. */
+  dispose(): void { this.figuras.dispose(); }
 }
 
 /** Segmento `a`-`b` passa a menos de `r` do eixo vertical [base, base+altura]? */

@@ -64,6 +64,8 @@ class Plate implements ShootableTarget {
     this.group.add(this.folha, haste);
     this.group.position.copy(origin);
     parent.add(this.group);
+    // Chapa pintada: o tiro soa e solta faisca como metal.
+    this.aabb.casca = 'metal';
     this.syncBox();
   }
 

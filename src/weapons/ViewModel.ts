@@ -153,6 +153,13 @@ export class ViewModel {
   readonly group = new THREE.Group();
   /** Pente saindo, ferrolho batendo: quem toca o som e' o jogo. */
   onSom: ((som: SomDaMao) => void) | null = null;
+  /**
+   * A capsula deixou a arma: de onde e com que velocidade, no espaco da camera da
+   * arma. `propria`: o modelo ja' cospe a dele, entao a nossa espera sair da tela.
+   */
+  onCapsula: ((arma: WeaponId, de: THREE.Vector3, vai: THREE.Vector3, propria: boolean) => void) | null = null;
+  /** Atirou e a capsula ainda nao saiu (na escopeta e no sniper ela espera a mao). */
+  private falta = false;
   private rigs = new Map<WeaponId, Rig>();
   private current: WeaponId = 'pistol';
   private readonly bracos = new Bracos();
@@ -405,6 +412,7 @@ export class ViewModel {
     this.flashTimer = 0.055;
     this.desdeOTiro = 0;
     this.somAte = 0;
+    this.falta = true;
     // O clipe de tiro e' aditivo: soma o ferrolho por cima do idle ou do passo,
     // em vez de substituir. Por isso ele NAO dispensa o recuo procedural acima
     // — os dois falam de coisas diferentes.
@@ -434,7 +442,7 @@ export class ViewModel {
 
   /** Golpe, arremesso e sequencia do tiro sao da arma que saiu: a proxima nasce parada. */
   private largarGesto(): void {
-    this.lancada = false;
+    this.lancada = this.falta = false;
     this.throwTimer = this.slashTimer = 0;
     this.desdeOTiro = 99;
     this.somAte = 0;
@@ -554,7 +562,18 @@ export class ViewModel {
     );
 
     this.porBracos(rig, opts, seq, t);
+    this.cuspir(rig, !!modelo?.animator);
     this.acenderCano(rig, dt);
+  }
+
+  /** A capsula sai na hora do gesto: com o ferrolho sozinho, no tiro; com a bomba, na puxada. */
+  private cuspir(rig: Rig, propria: boolean): void {
+    const j = rig.pega?.janela;
+    if (!this.falta || !j || this.desdeOTiro < (j.quando ?? 0)) return;
+    this.falta = false;
+    rig.root.updateWorldMatrix(true, false);
+    this.onCapsula?.(this.current, _base.fromArray(j.em).applyMatrix4(rig.root.matrixWorld),
+      _cot.fromArray(j.vai).applyQuaternion(rig.root.quaternion), propria);
   }
 
   /** Ferrolho, pente, bomba, cao e gatilho: sequencia por cima do que o tiro faz sozinho. */
