@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BOTS, PLAYER, TACTICAL } from '../config';
+import { BOTS, GRENADES, PLAYER, TACTICAL } from '../config';
 import { AABB, clamp, damp, gaussian, randInt, randRange } from '../core/math';
 import { moveCharacter } from '../world/Physics';
 import type { Level } from '../world/Level';
@@ -8,7 +8,7 @@ import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs'
 import { BASE_STATS } from '../player/Stats';
 import type { Agent, Team } from './types';
 import { Arremesso } from './arremesso';
-import { CROUCH_SCALE, Figura } from './Figura';
+import { CROUCH_SCALE, Figura, LANCE_ARMADO } from './Figura';
 import type { GrenadeKind } from './Grenades';
 import type { Golpe } from './Boneco';
 
@@ -39,6 +39,8 @@ export interface BotWorld {
   /** Um disparo (som, clarao). Os pellets vem depois, um `botShoot` cada. */
   botFired(bot: Bot, weapon: Weapon): void;
   botShoot(bot: Bot, origin: THREE.Vector3, dir: THREE.Vector3, weapon: Weapon): void;
+  /** O braco comecou a ir: a granada sai em `GRENADES.solta`. */
+  botArremessa(bot: Bot): void;
   botThrow(bot: Bot, kind: WeaponId, origin: THREE.Vector3, velocity: THREE.Vector3): void;
   /** A granada ficou na mao: apareceu inimigo, ou (`semAngulo`) dali nao ha' lance que preste. */
   botDesistiu(bot: Bot, jogada: string, semAngulo: boolean): void;
@@ -194,7 +196,11 @@ export class Bot implements Agent {
   private stuckTimer = 0;
   private stuckFrom = new THREE.Vector3();
   private stepDist = 0;
-  private pendingThrow: { kind: GrenadeKind; target: THREE.Vector3; t: number; plano: Arremesso | null; jogada: string } | null = null;
+  /** `solta`: quanto falta pra granada sair da mao. Negativo enquanto ele ainda procura o lance. */
+  private pendingThrow: {
+    kind: GrenadeKind; target: THREE.Vector3; t: number; plano: Arremesso | null; jogada: string; solta: number;
+  } | null = null;
+  private depoisDoLance = 0;
   private strafeDir = 1;
   private strafeTimer = 0;
 
@@ -309,6 +315,9 @@ export class Bot implements Agent {
     this.current = id;
     this.figura.vestirArma(id);
     this.drawTime = id === 'knife' ? 0.3 : 0.55;
+    // Acompanhar o lance ja' era tempo de saque: surpreendido no meio do gesto, ele nao paga os dois.
+    if (this.depoisDoLance > 0) this.drawTime = Math.max(0, this.drawTime - (GRENADES.recover - this.depoisDoLance));
+    this.depoisDoLance = 0;
     this.burstLeft = 0;
   }
 
@@ -351,6 +360,7 @@ export class Bot implements Agent {
   }
 
   clearCombat(): void {
+    this.depoisDoLance = 0;
     this.target = null;
     this.targetVisible = false;
     this.lastKnown = null;
@@ -399,10 +409,21 @@ export class Bot implements Agent {
     this.targetVisible = false;
   }
 
+  /** Onde ele esta' no gesto do arremesso (ver `PoseDaFigura.lance`). */
+  private get lance(): number {
+    const pt = this.pendingThrow;
+    if (pt) {
+      return pt.solta >= 0 ? 1 - (1 - LANCE_ARMADO) * (pt.solta / GRENADES.solta)
+        : Math.max(0.01, LANCE_ARMADO * Math.min(1, pt.t / (BOTS.windup - GRENADES.solta)));
+    }
+    return this.depoisDoLance > 0 ? 2 - this.depoisDoLance / GRENADES.recover : 0;
+  }
+
   /** `jogada`: o nome da jogada combinada, pra outro poder faze-la se esta granada nao sair. */
   throwGrenade(kind: GrenadeKind, target: THREE.Vector3, jogada = ''): boolean {
     if (this.grenades(kind) <= 0 || this.pendingThrow || this.targetVisible) return false;
-    this.pendingThrow = { kind, target: target.clone(), t: 0, plano: null, jogada };
+    this.pendingThrow = { kind, target: target.clone(), t: 0, plano: null, jogada, solta: -1 };
+    this.depoisDoLance = 0;
     this.equip(kind);
     return true;
   }
@@ -523,7 +544,7 @@ export class Bot implements Agent {
     }
     // Sem bala na principal e nenhuma reserva: saca a pistola.
     if (w.def.kind === 'gun' && w.ammoInMag === 0 && !w.canReload) this.equipBest();
-    if (!this.pendingThrow && w.def.kind === 'grenade') this.equipBest();
+    if (!this.pendingThrow && this.depoisDoLance <= 0 && w.def.kind === 'grenade') this.equipBest();
   }
 
   /** `pontoDeAparicao` visto do olho deste bot. */
@@ -698,8 +719,14 @@ export class Bot implements Agent {
 
   private updateThrow(dt: number, world: BotWorld): void {
     const pt = this.pendingThrow;
-    if (!pt) return;
-    if (this.targetVisible) {
+    if (!pt) {
+      // A mao acompanha o lance antes de buscar a arma.
+      if (this.depoisDoLance <= 0) return;
+      this.depoisDoLance = Math.max(1e-3, this.depoisDoLance - dt);
+      if (this.depoisDoLance <= 1e-3) this.equipBest();
+      return;
+    }
+    if (this.targetVisible && pt.solta < 0) {
       this.pendingThrow = null;
       world.botDesistiu(this, pt.jogada, false);
       this.equipBest();
@@ -712,16 +739,26 @@ export class Bot implements Agent {
       this.eye(_eye);
       pt.plano = new Arremesso(world.level, pt.kind, new THREE.Vector3(_eye.x, _eye.y + 0.1, _eye.z), pt.target);
     }
-    if (!pt.plano.pensar(2) || pt.t < BOTS.windup) return;
+    if (pt.solta < 0) {
+      if (!pt.plano.pensar(2) || pt.t < BOTS.windup - GRENADES.solta) return;
+      if (!pt.plano.serve) {
+        // Sem lance que preste, a granada fica na mao: melhor que na parede.
+        this.pendingThrow = null;
+        world.botDesistiu(this, pt.jogada, true);
+        this.equipBest();
+        return;
+      }
+      pt.solta = GRENADES.solta;
+      world.botArremessa(this);
+    }
+    pt.solta -= dt;
+    if (pt.solta > 0) return;
     this.pendingThrow = null;
-    // Sem lance que preste, a granada fica na mao: melhor que na parede.
-    if (pt.plano.serve) {
-      const w = this.weapons.get(pt.kind)!;
-      w.ammoInMag = Math.max(0, w.ammoInMag - 1);
-      if (w.ammoInMag === 0) w.unlocked = false;
-      world.botThrow(this, pt.kind, pt.plano.de, pt.plano.vel);
-    } else world.botDesistiu(this, pt.jogada, true);
-    this.equipBest();
+    this.depoisDoLance = GRENADES.recover;
+    const w = this.weapons.get(pt.kind)!;
+    w.ammoInMag = Math.max(0, w.ammoInMag - 1);
+    if (w.ammoInMag === 0) w.unlocked = false;
+    world.botThrow(this, pt.kind, pt.plano.de, pt.plano.vel);
   }
 
   private updateMove(dt: number, world: BotWorld): void {
@@ -861,7 +898,7 @@ export class Bot implements Agent {
   private vestir(dt: number, descanso = false, cabeca = 0): void {
     this.figura.animar(dt, {
       position: this.position, velocity: this.velocity, yaw: this.yaw, pitch: this.pitch,
-      agachado: this.crouchT, arma: this.current, lancando: this.pendingThrow !== null, descanso, cabeca,
+      agachado: this.crouchT, arma: this.current, lance: this.lance, descanso, cabeca,
     });
   }
 

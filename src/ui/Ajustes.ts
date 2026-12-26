@@ -59,12 +59,15 @@ export class Folhas {
   aoFechar: () => void = () => {};
   private aba: Aba = 'jogo';
   private atual: 'ajustes' | 'controles' | 'creditos' | null = null;
+  /** O botao que abriu: ao fechar, o foco volta pra ele. */
+  private veioDe: HTMLElement | null = null;
 
   constructor(private ler: () => Settings) {}
 
   get aberta(): string | null { return this.atual; }
 
   abrir(qual: 'ajustes' | 'controles' | 'creditos'): void {
+    if (!this.atual) this.veioDe = document.activeElement as HTMLElement | null;
     this.atual = qual;
     this.root.classList.remove('hidden');
     this.desenhar();
@@ -76,6 +79,8 @@ export class Folhas {
     this.atual = null;
     this.root.classList.add('hidden');
     this.aoFechar();
+    this.veioDe?.focus({ preventScroll: true });
+    this.veioDe = null;
   }
 
   private desenhar(): void {
@@ -92,7 +97,11 @@ export class Folhas {
       for (const [id, nome] of ABAS) {
         const b = el('button', id === this.aba ? 'on' : '', abas, nome);
         b.type = 'button';
-        b.addEventListener('click', () => { this.aba = id; this.desenhar(); });
+        b.addEventListener('click', () => {
+          this.aba = id;
+          this.desenhar();
+          r.querySelector<HTMLElement>('.abas .on')?.focus({ preventScroll: true });
+        });
       }
       r.append(corpo);
       this[this.aba](corpo);

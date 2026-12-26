@@ -498,7 +498,12 @@ export class Screens {
     this.mostrar('inicio');
     this.onModeFocus?.(this.modo);
   }
-  showPause(): void { this.mostrar('pausa'); }
+  /** Com o foco no Continuar, Enter volta pro jogo sem procurar o mouse. */
+  showPause(): void {
+    this.mostrar('pausa');
+    this.telas.pausa.querySelector<HTMLElement>('.principal')?.focus({ preventScroll: true });
+  }
+
   hideAll(): void { this.mostrar(null); }
 
   get visivel(): boolean { return !this.root.classList.contains('hidden'); }

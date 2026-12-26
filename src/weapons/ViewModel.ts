@@ -99,9 +99,6 @@ const KICK_BACK_MAX = 0.035;  // teto do recuo, em metros
 const KICK_ROT = 0.45;        // giro por unidade de kickback
 const KICK_ROT_MAX = 0.09;    // teto do giro, em radianos
 const KICK_ROT_APPLIED = 0.35;// quanto do giro vira inclinacao na tela
-/** Quanto dura sacar a arma, em segundos. O clipe e' ajustado pra caber. */
-const DRAW_TIME = 0.5;
-
 const KICK_ROLL = 1.5;        // rolagem por radiano do padrao lateral
 const KICK_ROLL_MAX = 0.045;  // teto da rolagem
 
@@ -394,11 +391,8 @@ export class ViewModel {
     for (const [key, rig] of this.rigs) rig.root.visible = key === id;
     this.current = id;
     this.largarGesto();
-    const animator = this.models.get(id)?.animator;
-    animator?.draw(DRAW_TIME);
-    // Quem tem clipe de sacar nao precisa do movimento procedural por cima: o
-    // clipe ja' traz a arma pra posicao.
-    this.switchAmount = animator?.has('draw') ? 0 : 1;
+    this.models.get(id)?.animator?.repousar();
+    this.switchAmount = 1;
   }
 
   get muzzleWorldPosition(): THREE.Vector3 {

@@ -59,7 +59,8 @@ export class CorpoDoJogador {
   /** Onde o corpo caiu, e quanto ele bateu no chao desde a ultima pergunta (m/s). */
   onde(out: THREE.Vector3): number { return this.figura.caido(out); }
 
-  update(dt: number, player: Player, time: Team, lancando: boolean, colisores: readonly AABB[]): void {
+  /** `lance`: ver `PoseDaFigura.lance`. */
+  update(dt: number, player: Player, time: Team, lance: number, colisores: readonly AABB[]): void {
     if (!this.figura.group.visible) return;
     if (!player.alive) {
       if (!this.caido) return;
@@ -73,7 +74,7 @@ export class CorpoDoJogador {
     this.figura.animar(dt, {
       position: player.position, velocity: player.velocity, yaw: player.yaw, pitch: player.pitch,
       agachado: clamp((PLAYER.heightStand - player.bodyHeight) / (PLAYER.heightStand - PLAYER.heightCrouch), 0, 1),
-      arma: player.currentWeaponId, lancando,
+      arma: player.currentWeaponId, lance,
     });
   }
 

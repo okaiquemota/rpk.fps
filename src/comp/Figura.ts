@@ -110,8 +110,18 @@ const PEGADA: Record<Empunhadura, [number, number, number]> = {
   longa: [0.11, 0.055, -0.18],
   curta: [0.05, 0.02, -0.36],
   faca: [0.2, -0.3, -0.24],
-  granada: [0.22, 0.25, 0.05],
+  granada: [0, 0, 0],
 };
+/** O caminho da mao no arremesso, como a `PEGADA`: fase do gesto, lugar e giro da mao em X. */
+const LANCE: readonly (readonly [number, number, number, number, number])[] = [
+  [0, 0.12, -0.08, -0.3, 0.3],
+  [0.7, 0.27, 0.2, 0.13, 2.1],
+  [1, 0.15, 0.34, -0.34, 0.9],
+  [1.45, 0, -0.06, -0.44, -0.5],
+  [2, -0.04, -0.24, -0.34, -0.9],
+];
+/** A fase do arremesso em que o braco esta' armado, atras da orelha: e' ali que o bot espera pra soltar. */
+export const LANCE_ARMADO = 0.7;
 /** Em descanso a arma longa cruza o corpo, com o cano pra baixo e pra esquerda. */
 const DESCANSO = { arma: [0.1, -0.2, -0.24], giro: [-0.5, 1.02] } as const;
 /** O centro da mochila da carga fica isto abaixo do peito (a geometria nasce em y=1.2). */
@@ -121,6 +131,19 @@ const PACK_ALTURA = 1.32;
 export const CROUCH_SCALE = 0.72;
 
 const _peito = new THREE.Vector3();
+const _lance: [number, number, number, number] = [0, 0, 0, 0];
+
+/** Onde a mao esta' em `t` do arremesso. */
+function maoDoLance(t: number): typeof _lance {
+  let i = 1;
+  while (i < LANCE.length - 1 && LANCE[i]![0] < t) i++;
+  const a = LANCE[i - 1]!;
+  const b = LANCE[i]!;
+  const k = clamp((t - a[0]) / (b[0] - a[0]), 0, 1);
+  const s = k * k * (3 - 2 * k);
+  for (let j = 0; j < 4; j++) _lance[j] = a[j + 1]! + (b[j + 1]! - a[j + 1]!) * s;
+  return _lance;
+}
 
 const sombras = new Map<THREE.Material, THREE.Material>();
 
@@ -150,8 +173,11 @@ export interface PoseDaFigura {
   /** 0 em pe', 1 agachado. */
   readonly agachado: number;
   readonly arma: WeaponId;
-  /** Granada so' ocupa a mao no gesto do lance; fora dele os bracos seguem a clipe. */
-  readonly lancando: boolean;
+  /**
+   * O gesto do arremesso: 0 e' nenhum (granada na mao, bracos soltos na clipe), de 0 a 1 o
+   * braco arma e solta, e de 1 a 2 acompanha o lance de mao vazia.
+   */
+  readonly lance: number;
   /** So' no menu: arma baixa, e a cabeca olhando pro lado. */
   readonly descanso?: boolean;
   readonly cabeca?: number;
@@ -268,7 +294,8 @@ export class Figura {
   animar(dt: number, m: PoseDaFigura): void {
     const { corpo, arma, group } = this;
     const def = WEAPON_DEFS[m.arma];
-    const temNaMao = def.kind !== 'grenade' || m.lancando;
+    const lancando = def.kind === 'grenade' && m.lance > 0;
+    const temNaMao = def.kind !== 'grenade' || (lancando && m.lance <= 1);
     group.position.copy(m.position);
     group.rotation.set(0, m.yaw, 0);
     if (!corpo) { this.animarCaixas(dt, m, temNaMao); return; }
@@ -287,13 +314,13 @@ export class Figura {
     const pose = { frente, lado, agachado: m.agachado, pitch, empunhadura, descanso: m.descanso, cabeca: m.cabeca };
     corpo.animar(dt, pose);
 
-    const pega = m.descanso ? DESCANSO.arma : PEGADA[empunhadura];
+    const pega = m.descanso ? DESCANSO.arma : lancando ? maoDoLance(m.lance) : PEGADA[empunhadura];
     const peito = corpo.peito(_peito);
     arma.position.set(peito.x + pega[0], peito.y + pega[1], peito.z + pega[2]);
     if (m.descanso) arma.rotation.set(DESCANSO.giro[0], DESCANSO.giro[1], 0, 'YXZ');
-    else arma.rotation.set(empunhadura === 'faca' ? pitch * 0.3 + 0.55 : pitch, 0, 0, 'XYZ');
+    else arma.rotation.set(lancando ? _lance[3] : empunhadura === 'faca' ? pitch * 0.3 + 0.55 : pitch, 0, 0, 'XYZ');
     arma.visible = !this.oculta && temNaMao;
-    if (empunhadura === 'granada' && !m.lancando) corpo.soltarMaos();
+    if (empunhadura === 'granada' && !lancando) corpo.soltarMaos();
     else {
       const { telha, inclinaPunho } = armaDeFora(m.arma);
       corpo.bracos({ ...pose, arma, telha, inclinaPunho });

@@ -583,6 +583,9 @@
 #hud :is(#crosshair, .h-slots, .h-arma, .h-vida, .c-carteira) { transition: opacity 0.25s; }
 #hud.caido :is(#crosshair, .h-slots, .h-arma, .h-vida, .h-direcao, .h-recarga, .h-dica, .h-aviso, .c-carteira, .c-dica, .c-dica-loja) { opacity: 0 !important; }
 
+/* A faixa da rodada e o aviso central moram na mesma altura: com as duas, o aviso desce. */
+#hud:has(.c-faixa:not(.hidden)) .h-aviso { top: 28%; }
+
 /* Com a loja ou o placar abertos, o resto cala. */
-#hud.com-loja :is(#crosshair, .h-slots, .h-arma, .c-faixa, .c-dica-loja, .c-dica) { visibility: hidden; }
+#hud.com-loja :is(#crosshair, .h-slots, .h-arma, .c-faixa, .c-dica-loja, .c-dica, .h-aviso) { visibility: hidden; }
 #hud.com-placar :is(#crosshair, .c-faixa, .h-abate, .c-morte, .c-dica-loja, .h-dica, .h-aviso, .h-recarga) { visibility: hidden; }

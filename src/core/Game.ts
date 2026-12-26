@@ -41,7 +41,7 @@ import { GrenadeSystem } from '../comp/Grenades';
 import { Competitive } from '../comp/Competitive';
 import type { Golpe } from '../comp/Boneco';
 import { angleDiff, type Bot } from '../comp/Bot';
-import { disposeBotGeometries } from '../comp/Figura';
+import { disposeBotGeometries, LANCE_ARMADO } from '../comp/Figura';
 import { disposeBotBodies } from '../comp/BotBodies';
 import type { Team } from '../comp/types';
 import { CompHUD } from '../ui/CompHUD';
@@ -74,11 +74,6 @@ const _sol = new THREE.Vector3();
 const _giro = new THREE.Quaternion();
 const _throwAt = new THREE.Vector3();
 const _throwVel = new THREE.Vector3();
-/**
- * Quanto tempo depois do clique a granada sai da mao: o braco vai pra tras
- * antes. Sem o atraso, a granada aparecia no ar antes do gesto.
- */
-const THROW_RELEASE = 0.16;
 /** A que distancia do olho o clarao e o tracer nascem, em metros. */
 const MUZZLE_WORLD_DISTANCE = 0.85;
 /** Uma linha explicando cada tempero de onda, na hora que ele aparece. */
@@ -1139,7 +1134,8 @@ export class Game {
     if (weapon.isGrenade) {
       const lob = this.input.wasMousePressed(2);
       if ((lob || this.input.wasMousePressed(0)) && !this.pendingThrow && this.afterThrow < 0 && weapon.ammoInMag > 0) {
-        this.pendingThrow = { weapon, lob, timer: THROW_RELEASE };
+        // O braco vai pra tras antes: sem o atraso, a granada aparecia no ar antes do gesto.
+        this.pendingThrow = { weapon, lob, timer: GRENADES.solta };
         this.viewModel.onThrow();
         this.audio.grenadeThrow();
       }
@@ -1513,7 +1509,9 @@ export class Game {
     this.effects.update(dt, player.camera);
     this.grenades.update(dt, player.camera);
     player.updateCamera(dt, this.effects.shakeOffset);
-    this.corpo.update(dt, player, this.meuTime, this.pendingThrow !== null, this.level.paraCorpo);
+    const lance = this.pendingThrow ? 1 - (1 - LANCE_ARMADO) * (this.pendingThrow.timer / GRENADES.solta)
+      : this.afterThrow > 0 ? 2 - this.afterThrow / GRENADES.recover : 0;
+    this.corpo.update(dt, player, this.meuTime, lance, this.level.paraCorpo);
     // Morto, a camera recua pra mostrar a queda; no competitivo ela vai depois pro
     // olho do aliado que voce assiste.
     const assistido = this.mode === 'comp' ? this.comp.playerSpectating : null;

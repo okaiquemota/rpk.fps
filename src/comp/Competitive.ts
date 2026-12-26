@@ -1952,9 +1952,10 @@ export class Competitive implements BotWorld {
     }
   }
 
+  botArremessa(bot: Bot): void { if (bot === this.spectating) this.host.lanceNaTela(); }
+
   botThrow(bot: Bot, kind: WeaponId, origin: THREE.Vector3, velocity: THREE.Vector3): void {
     this.host.grenades.throw(kind, origin, velocity, { id: bot.id, team: bot.team });
-    if (bot === this.spectating) this.host.lanceNaTela();
     if (bot.team === this.you.team) {
       const nome = kind === 'smoke' ? 'Fumaca saindo!' : kind === 'flash' ? 'Flash saindo!' : 'Granada!';
       this.radio(bot, nome);

@@ -351,6 +351,8 @@ export const GRENADES = {
   lobLift: 1.2,
   /** Fracao da velocidade do jogador que a granada herda — correr e lancar vai mais longe. */
   inherit: 0.6,
+  /** Do comeco do gesto ate' a granada sair da mao. Casa com o arremesso do `ViewModel`. */
+  solta: 0.16,
   /** Depois de lancar: tempo ate' a mao sacar a proxima coisa. */
   recover: 0.3,
   gravity: 16,
