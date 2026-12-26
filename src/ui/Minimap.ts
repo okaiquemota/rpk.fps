@@ -112,7 +112,7 @@ export class Minimap {
     // contorno e miolo juntos, dois blocos encostados ganham um risco entre
     // eles, e um muro continuo parece uma fileira de caixas.
     const caixas = this.level.colliders
-      .filter((b) => b.max.y > 0.05 && b.max.y - b.min.y >= 0.4)
+      .filter((b) => b.max.y > 0.05 && b.max.y - b.min.y >= 0.4 && b.min.y < 2.5)
       .sort((a, b) => a.max.y - b.max.y);
     for (const contorno of [true, false]) {
       for (const b of caixas) {

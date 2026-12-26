@@ -251,7 +251,7 @@ export class Player {
       this.velocity.x = damp(this.velocity.x, 0, 6, dt);
       this.velocity.z = damp(this.velocity.z, 0, 6, dt);
       this.velocity.y -= PLAYER.gravity * dt;
-      moveCharacter(this.position, this.velocity, PLAYER.radius, 0.6, this.level.colliders, dt, 0);
+      moveCharacter(this.position, this.velocity, PLAYER.radius, 0.6, this.level.paraCorpo, dt, 0);
       return;
     }
 
@@ -273,7 +273,7 @@ export class Player {
     } else if (this.crouching) {
       // So' levanta se tiver teto livre.
       const probe = this.position.clone();
-      if (canStandAt(probe, PLAYER.radius, PLAYER.heightStand, this.level.colliders)) this.crouching = false;
+      if (canStandAt(probe, PLAYER.radius, PLAYER.heightStand, this.level.paraCorpo)) this.crouching = false;
     }
     const targetHeight = this.crouching ? PLAYER.heightCrouch : PLAYER.heightStand;
     this.currentHeight = damp(this.currentHeight, targetHeight, PLAYER.crouchLerp, dt);
@@ -349,7 +349,7 @@ export class Player {
     const wasGrounded = this.grounded;
     const result = moveCharacter(
       this.position, this.velocity, PLAYER.radius, this.currentHeight,
-      this.level.colliders, dt, PLAYER.stepHeight,
+      this.level.paraCorpo, dt, PLAYER.stepHeight,
     );
     this.grounded = result.grounded;
 

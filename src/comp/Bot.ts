@@ -999,7 +999,7 @@ export class Bot implements Agent {
     this.velocity.y = Math.max(this.velocity.y - PLAYER.gravity * dt, -PLAYER.maxFallSpeed);
 
     const antes = _antes.copy(this.position);
-    moveCharacter(this.position, this.velocity, BOT_RADIUS, this.height, world.level.colliders, dt, PLAYER.stepHeight);
+    moveCharacter(this.position, this.velocity, BOT_RADIUS, this.height, world.level.paraCorpo, dt, PLAYER.stepHeight);
 
     // Passos: so' correndo. Andando e' em silencio, como o jogador.
     const hs = Math.hypot(this.position.x - antes.x, this.position.z - antes.z);

@@ -7,14 +7,24 @@
  * devolve uns 30% da luz, tijolo uns 15%. Com albedo escuro demais a sombra vira
  * noite, por mais luz ambiente que se ponha.
  *
- * As superficies pintadas (`chapa`, `reboco`, `aco`, `casco`) saem quase
- * brancas: a cor da tinta vem do vertice, entao uma textura so' veste o galpao
- * azul, o conteiner vermelho e o guindaste amarelo.
+ * As superficies pintadas (`PINTADAS`) nao trazem a cor da tinta: ela vem do
+ * vertice, entao uma textura so' veste o galpao azul, o conteiner vermelho e o
+ * guindaste amarelo.
  */
 export type NomeDaSuperficie = 'piso' | 'concreto' | 'tijolo' | 'chapa' | 'reboco' | 'madeira' | 'aco' | 'casco';
 
 export const RUIDOS = /* glsl */`
-  struct Superficie { float altura; vec3 cor; float aspereza; float metal; };
+  // Superficie pintada guarda duas coisas separadas: em tinta, quanta tinta ha' ali
+  // (vezes o claro-escuro dela); em cor, o que aparece por baixo (ferro, reboco,
+  // sujeira). O material soma cor + tinta x cor da peca. Assim ferrugem nao e'
+  // multiplicada por azul, e a conta e' linear: vale igual na textura encolhida ao
+  // longe, onde guardar as duas misturadas dava um halo branco em cada mancha.
+  struct Superficie { float altura; vec3 cor; float aspereza; float metal; float tinta; };
+  Superficie pintada(Superficie s, float claro, vec3 baixo, float falta) {
+    s.tinta = claro * (1.0 - falta);
+    s.cor = baixo * falta;
+    return s;
+  }
 
   float sorteio(vec2 p) {
     p = fract(p * vec2(0.1031, 0.1030) + 0.0137);
@@ -86,6 +96,9 @@ export const NORMAL_DO_RELEVO = /* glsl */`
     gl_FragColor = vec4(normalize(vec3(-dx, -dy, 1.0)) * 0.5 + 0.5, 1.0);
   }`;
 
+/** As que levam tinta: nelas o alfa da textura e' a camada de tinta. */
+export const PINTADAS: ReadonlySet<NomeDaSuperficie> = new Set(['chapa', 'reboco', 'aco', 'casco']);
+
 export const RECEITAS: Record<NomeDaSuperficie, { metros: number; dobro?: boolean; codigo: string }> = {
   // Laje do patio: placas de 3 m com junta serrada, brita aparente onde o
   // concreto gastou, rachadura e mancha de oleo.
@@ -119,6 +132,7 @@ export const RECEITAS: Record<NomeDaSuperficie, { metros: number; dobro?: boolea
       s.cor = c;
       s.aspereza = mix(0.86, 0.95, fino) - oleo * 0.38;
       s.metal = 0.0;
+      s.tinta = 0.0;
       return s;
     }` },
 
@@ -155,6 +169,7 @@ export const RECEITAS: Record<NomeDaSuperficie, { metros: number; dobro?: boolea
       s.cor = c;
       s.aspereza = 0.82 + fino * 0.14;
       s.metal = 0.0;
+      s.tinta = 0.0;
       return s;
     }` },
 
@@ -188,6 +203,7 @@ export const RECEITAS: Record<NomeDaSuperficie, { metros: number; dobro?: boolea
       s.cor = c;
       s.aspereza = 0.86 + fino * 0.1;
       s.metal = 0.0;
+      s.tinta = 0.0;
       return s;
     }` },
 
@@ -195,6 +211,13 @@ export const RECEITAS: Record<NomeDaSuperficie, { metros: number; dobro?: boolea
   // arruela, emenda, e ferrugem comendo a tinta de baixo pra cima.
   chapa: {
     metros: 3, codigo: /* glsl */`
+    float corroi(vec2 uv) {
+      vec2 pf = vec2(fract(uv.x * 12.0) - 0.88, (fract(uv.y * 2.0 + 0.95) - 0.0) * 6.0) * 0.25;
+      float par = 1.0 - smoothstep(0.0, 0.06, length(pf));
+      float beira = 1.0 - smoothstep(0.0, 0.03, abs(uv.y - 0.5));
+      float pe = 1.0 - smoothstep(0.0, 0.05, uv.y) + smoothstep(0.97, 1.0, uv.y) * 0.5;
+      return nuvem(uv + 0.17, 13.0, 6) + 0.13 * par + 0.055 * beira + 0.07 * pe;
+    }
     Superficie superficie(vec2 uv) {
       float x = fract(uv.x * 12.0);
       float perfil = smoothstep(0.08, 0.2, x) - smoothstep(0.58, 0.7, x);
@@ -204,24 +227,31 @@ export const RECEITAS: Record<NomeDaSuperficie, { metros: number; dobro?: boolea
       float aba = step(uv.y, 0.5);
       // Parafusos numa fileira por emenda, no fundo da onda.
       vec2 pf = vec2(fract(uv.x * 12.0) - 0.88, (uv.y - 0.525) * 12.0) * 0.25;
-      float par = length(pf);
-      float cabeca = 1.0 - smoothstep(0.009, 0.012, par);
-      float falha = nuvem(uv + 0.17, 9.0, 6);
-      float onde = smoothstep(0.62, 0.72, falha + 0.1 * emenda + 0.12 * (1.0 - smoothstep(0.0, 0.05, par)));
+      float cabeca = 1.0 - smoothstep(0.009, 0.012, length(pf));
+      float falha = corroi(uv);
+      float onde = smoothstep(0.735, 0.76, falha + (fino - 0.5) * 0.06);
+      float volta = smoothstep(0.69, 0.75, falha);
+      // O que escorre: a ferrugem que esta' ACIMA daqui, sumindo com a descida.
+      float pinga = 0.0;
+      for (int i = 1; i <= 7; i++) {
+        float d = float(i) / 7.0;
+        pinga = max(pinga, smoothstep(0.72, 0.76, corroi(uv + vec2(0.0, d * 0.11))) * (1.0 - d));
+      }
+      pinga *= 0.35 + 0.65 * smoothstep(0.4, 0.65, nuvemXY(uv, vec2(90.0, 3.0), 3));
       float escorre = smoothstep(0.6, 0.9, nuvemXY(uv, vec2(48.0, 3.0), 4));
       float risco = smoothstep(0.8, 0.86, nuvemXY(uv + 0.3, vec2(6.0, 160.0), 3));
 
       Superficie s;
       s.altura = perfil * 0.03 + aba * 0.0015 + cabeca * 0.004 - onde * 0.0006 + (g - 0.5) * 0.004;
-      vec3 tinta = vec3(0.86) * (0.84 + fino * 0.14 + g * 0.14);
-      tinta = mix(tinta, tinta * vec3(0.6, 0.5, 0.42), escorre * 0.45);
-      tinta = mix(tinta, vec3(0.62), risco * 0.35);
-      vec3 ferrugem = mix(vec3(0.42, 0.2, 0.1), vec3(0.2, 0.09, 0.05), fino);
-      s.cor = mix(tinta, ferrugem, onde * 0.92);
-      s.cor *= 1.0 - emenda * 0.5;
-      s.aspereza = mix(0.46 + fino * 0.16 + escorre * 0.15, 0.95, onde);
-      s.metal = mix(0.12, 0.0, onde);
-      return s;
+      float claro = 0.86 * (0.84 + fino * 0.14 + g * 0.14) * (1.0 - emenda * 0.5) * (1.0 - escorre * 0.3);
+      vec3 ferrugem = mix(vec3(0.33, 0.135, 0.055), vec3(0.13, 0.055, 0.032), fino);
+      float suja = max(volta * 0.5, pinga * 0.6);
+      // Do mais fraco pro mais forte: risco no fundo cinza, mancha, ferro.
+      vec3 baixo = mix(mix(vec3(0.5), vec3(0.34, 0.15, 0.065), step(0.02, suja)), ferrugem, onde);
+      float falta = max(max(risco * 0.3, suja), onde);
+      s.aspereza = mix(0.46 + fino * 0.16 + max(escorre * 0.15, suja * 0.3), 0.95, onde);
+      s.metal = 0.12 * (1.0 - falta);
+      return pintada(s, claro, baixo, falta);
     }` },
 
   // Reboco pintado: ondulado de desempenadeira, tinta descascando no concreto.
@@ -238,14 +268,12 @@ export const RECEITAS: Record<NomeDaSuperficie, { metros: number; dobro?: boolea
 
       Superficie s;
       s.altura = (g - 0.5) * 0.01 + (fino - 0.5) * 0.0016 - caiu * 0.0032 + beira * 0.0009 - rach * 0.003;
-      vec3 tinta = vec3(0.84) * (0.86 + g * 0.16 + fino * 0.06);
-      tinta = mix(tinta, tinta * vec3(0.62, 0.57, 0.5), escorre * 0.4);
+      float claro = 0.84 * (0.86 + g * 0.16 + fino * 0.06) * (1.0 - escorre * 0.3) * (1.0 - rach * 0.5);
       vec3 massa = vec3(0.42, 0.4, 0.37) * (0.75 + fino * 0.45);
-      s.cor = mix(tinta, massa, caiu);
-      s.cor *= 1.0 - rach * 0.5;
+      vec3 baixo = mix(vec3(0.2, 0.17, 0.13), massa, caiu);
       s.aspereza = mix(0.72, 0.93, caiu);
       s.metal = 0.0;
-      return s;
+      return pintada(s, claro, baixo, max(caiu, escorre * 0.22));
     }` },
 
   // Tabua serrada, oito por volta: veio, no', prego e fresta.
@@ -276,29 +304,38 @@ export const RECEITAS: Record<NomeDaSuperficie, { metros: number; dobro?: boolea
       s.cor = c;
       s.aspereza = 0.78 + veio * 0.14 - prego * 0.3;
       s.metal = prego * 0.6;
+      s.tinta = 0.0;
       return s;
     }` },
 
   // Aco pintado, de uso geral: maquina, porta, tubo, guindaste.
   aco: {
     metros: 2.4, codigo: /* glsl */`
+    float descasca(vec2 uv) { return nuvem(uv + 0.11, 10.0, 7); }
     Superficie superficie(vec2 uv) {
       float g = nuvem(uv, 4.0, 5);
       float fino = nuvem(uv, 72.0, 5);
-      float falha = nuvem(uv + 0.11, 8.0, 7);
-      float caiu = smoothstep(0.69, 0.7, falha);
-      float volta = smoothstep(0.64, 0.7, falha) - caiu;
+      float falha = descasca(uv);
+      float caiu = smoothstep(0.705, 0.715, falha);
+      float volta = smoothstep(0.655, 0.71, falha) * (1.0 - caiu);
+      float pinga = 0.0;
+      for (int i = 1; i <= 7; i++) {
+        float d = float(i) / 7.0;
+        pinga = max(pinga, smoothstep(0.7, 0.715, descasca(uv + vec2(0.0, d * 0.13))) * (1.0 - d));
+      }
+      pinga *= (1.0 - caiu) * (0.3 + 0.7 * smoothstep(0.4, 0.65, nuvemXY(uv, vec2(80.0, 3.0), 3)));
       float risco = smoothstep(0.83, 0.88, nuvemXY(uv + 0.6, vec2(5.0, 190.0), 3)) + smoothstep(0.86, 0.9, nuvemXY(uv + 0.2, vec2(170.0, 7.0), 3));
       float escorre = smoothstep(0.62, 0.92, nuvemXY(uv, vec2(44.0, 2.0), 4));
       Superficie s;
       s.altura = (g - 0.5) * 0.0022 + (fino - 0.5) * 0.0006 - caiu * 0.0009 - risco * 0.0003;
-      vec3 tinta = vec3(0.88) * (0.86 + g * 0.16);
-      tinta = mix(tinta, tinta * vec3(0.66, 0.58, 0.5), escorre * 0.35 + volta * 0.35);
-      tinta = mix(tinta, vec3(0.62, 0.6, 0.58), clamp(risco, 0.0, 1.0) * 0.4);
-      s.cor = mix(tinta, mix(vec3(0.36, 0.17, 0.09), vec3(0.18, 0.09, 0.055), fino), caiu);
-      s.aspereza = mix(0.42 + g * 0.2 + escorre * 0.1, 0.92, caiu);
-      s.metal = 0.1 * (1.0 - caiu);
-      return s;
+      float claro = 0.88 * (0.86 + g * 0.16) * (1.0 - escorre * 0.25);
+      float suja = max(volta * 0.5, pinga * 0.55);
+      vec3 ferro = mix(vec3(0.3, 0.125, 0.055), vec3(0.13, 0.06, 0.035), fino);
+      vec3 baixo = mix(mix(vec3(0.5, 0.49, 0.47), vec3(0.36, 0.16, 0.07), step(0.02, suja)), ferro, caiu);
+      float falta = max(max(clamp(risco, 0.0, 1.0) * 0.4, suja), caiu);
+      s.aspereza = mix(0.42 + g * 0.2 + escorre * 0.1 + suja * 0.3, 0.92, caiu);
+      s.metal = 0.1 * (1.0 - falta);
+      return pintada(s, claro, baixo, falta);
     }` },
 
   // Costado de navio: chapas de 4 x 2 m com cordao de solda, amassado de leve
@@ -316,18 +353,18 @@ export const RECEITAS: Record<NomeDaSuperficie, { metros: number; dobro?: boolea
       float dh = min(fract(uv.y * 4.0), 1.0 - fract(uv.y * 4.0)) * 2.0;
       float solda = 1.0 - smoothstep(0.012, 0.022, min(dv, dh) + (fino - 0.5) * 0.008);
       float caverna = 0.5 + 0.5 * cos(uv.x * 10.0 * 6.2831853);
-      float falha = nuvem(uv + 0.37, 9.0, 6) + solda * 0.09;
-      float caiu = smoothstep(0.67, 0.7, falha);
+      float falha = nuvem(uv + 0.37, 18.0, 6) + solda * 0.09;
+      float caiu = smoothstep(0.725, 0.745, falha);
       float escorre = smoothstep(0.56, 0.86, nuvemXY(uv, vec2(60.0, 3.0), 5));
       float cal = smoothstep(0.6, 0.8, nuvem(uv + 0.8, 3.0, 5));
       Superficie s;
       s.altura = caverna * 0.006 * (0.5 + g) + solda * 0.005 + (fino - 0.5) * 0.0008 - caiu * 0.0012;
-      vec3 tinta = vec3(0.86) * (0.84 + g * 0.14 + tom * 0.09);
-      tinta = mix(tinta, vec3(0.8, 0.78, 0.74), cal * 0.16);
-      tinta = mix(tinta, vec3(0.44, 0.22, 0.11), escorre * 0.5);
-      s.cor = mix(tinta, mix(vec3(0.38, 0.18, 0.09), vec3(0.19, 0.09, 0.05), fino), caiu * 0.9);
+      float claro = 0.86 * (0.84 + g * 0.14 + tom * 0.09);
+      float suja = max(escorre * 0.4, smoothstep(0.66, 0.73, falha) * 0.5);
+      vec3 ferro = mix(vec3(0.31, 0.13, 0.06), vec3(0.14, 0.06, 0.035), fino);
+      vec3 baixo = mix(mix(vec3(0.62, 0.6, 0.56), vec3(0.33, 0.145, 0.065), step(0.02, suja)), ferro, caiu);
       s.aspereza = mix(0.52 + g * 0.18, 0.93, max(caiu, escorre * 0.6));
       s.metal = 0.05;
-      return s;
+      return pintada(s, claro, baixo, max(max(cal * 0.12, suja), caiu));
     }` },
 };

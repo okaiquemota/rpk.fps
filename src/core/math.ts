@@ -22,10 +22,14 @@ export const pick = <T>(arr: readonly T[]): T =>
 export const gaussian = (): number => (Math.random() + Math.random() - 1);
 
 /** Caixa alinhada aos eixos. Tudo no jogo colide como AABB — simples e previsivel. */
+/** Do que a caixa e' feita: decide o buraco, a faisca e o som de bala e de passo. */
+export type Casca = 'concreto' | 'metal' | 'madeira' | 'tijolo' | 'reboco';
+
 export class AABB {
   constructor(
     public min = new THREE.Vector3(),
     public max = new THREE.Vector3(),
+    public casca: Casca = 'concreto',
   ) {}
 
   static fromCenterSize(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number): AABB {

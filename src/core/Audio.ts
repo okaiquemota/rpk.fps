@@ -639,6 +639,13 @@ export class AudioManager {
     this.burst(0.14, 0.2, 'bandpass', 1100, 0.6, { delay: 0.06 }); // braco
   }
 
+  /** Algo pesado caindo na agua: tapa surdo e o chiado da espuma. */
+  splash(at: SoundPos): void {
+    this.burst(0.09, 0.5, 'lowpass', 900, 0.8, { at, drive: 1.6, reverb: 0.25 });
+    this.burst(0.5, 0.22, 'highpass', 1800, 0.6, { at, delay: 0.05, reverb: 0.35 });
+    this.blip(420, 130, 0.16, 0.16, 'sine', { at, delay: 0.06, reverb: 0.2 });
+  }
+
   /** Granada quicando: um toque metalico seco. */
   grenadeBounce(at: SoundPos): void {
     this.blip(randRange(1300, 1700), randRange(700, 900), 0.06, 0.14, 'triangle', { at, reverb: 0.2 });

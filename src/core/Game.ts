@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { PLAYER, WORLD, FIREFIGHT, WAVES, TACTICAL, GRENADES, MELEE, QUALIDADES } from '../config';
+import { PLAYER, FIREFIGHT, WAVES, TACTICAL, GRENADES, MELEE, QUALIDADES } from '../config';
 import { AABB, clamp, damp, randRange } from './math';
 import { Input } from './Input';
 import { AudioManager, SHOT_SOUND } from './Audio';
-import { Level, SUN_DIR } from '../world/Level';
-import { setMaxAnisotropy } from '../world/textures';
+import { Level } from '../world/Level';
+import { luzDoLugar, SUN_DIR } from '../world/luz';
 import { PickupManager, type PickupKind } from '../world/Pickups';
 import { Player } from '../player/Player';
 import { ViewModel } from '../weapons/ViewModel';
@@ -22,7 +22,7 @@ import { HUD } from '../ui/HUD';
 import { warmupWeaponIcons } from '../ui/weaponIcons';
 import { WorldMarkers } from '../ui/WorldMarkers';
 import { PerfMeter } from '../ui/PerfMeter';
-import { createRenderer } from './gpu';
+import { createRenderer, detectRenderer } from './gpu';
 import { Pos } from './Pos';
 import { Fluidez } from './Fluidez';
 import { Minimap } from '../ui/Minimap';
@@ -205,31 +205,25 @@ export class Game {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.autoClear = false;
 
-    // Casa com a bruma do horizonte do ceu (Level.buildSky); destoando, a
-    // parede do fundo recorta do ceu como adesivo.
-    this.scene.fog = new THREE.Fog(0xaf9f83, WORLD.fogNear, WORLD.fogFar);
-
     // ---------- mundo ----------
-    // A anisotropia precisa estar definida ANTES do Level: as texturas nascem
-    // no construtor dele. Sem ela o chao esticando ate' o muro vira borrao, e
-    // e' a maior superficie que o jogador olha o tempo todo.
-    setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
-    this.level = new Level();
+    this.level = new Level(this.renderer, !detectRenderer().software);
+    this.scene.fog = this.level.nevoa;
 
     // Sem environment map, todo material metalico renderiza praticamente preto.
     // O mapa sai do PROPRIO ceu do jogo, nao de um `RoomEnvironment`: aquele e'
-    // uma sala fechada, entao cada chapa e cada contentor do patio refletia um
-    // interior que nao existe aqui — cinza de estudio no lugar de azul em cima
-    // e chao quente embaixo. Refletindo o ceu certo, o metal passa a dizer que
-    // horas sao e onde o sol esta'.
+    // uma sala fechada, e cada chapa do patio refletia um interior que nao
+    // existe aqui. Refletindo o ceu certo, o metal passa a dizer que horas sao.
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const cenaCeu = new THREE.Scene();
-    cenaCeu.add(this.level.sky);
+    const { ceu } = this.level;
+    ceu.semDisco(true);
+    cenaCeu.add(ceu.esfera);
     this.envMap = pmrem.fromScene(cenaCeu, 0, 1, 400).texture;
     pmrem.dispose();
-    this.level.group.add(this.level.sky);   // devolve o ceu pra cena de verdade
+    ceu.semDisco(false);
+    ceu.group.add(ceu.esfera);   // devolve o ceu pra cena de verdade
     this.scene.environment = this.envMap;
-    this.scene.environmentIntensity = 0.4;
+    this.scene.environmentIntensity = 1;
     this.viewScene.environment = this.envMap;
     this.viewScene.environmentIntensity = 0.45;
     // As capsulas ejetadas precisam saber onde e' o chao pra parar em cima da
@@ -295,6 +289,7 @@ export class Game {
         this.audio.explosion(pos);
         this.comp.onGrenadeExplode(pos, owner);
       },
+      onSplash: (pos) => { this.effects.splash(pos); this.audio.splash(pos); },
       onFlash: (pos) => {
         this.effects.flashBurst(pos);
         this.audio.flashPop(pos);
@@ -449,6 +444,13 @@ export class Game {
     this.level.setVisibleForWarmup(true);
     this.comp.warmup(start);
     this.grenades.setVisibleForWarmup(true, new THREE.Vector3(start.x, 1, start.z - 5));
+
+    // Tudo que se mexe no mundo recebe a luz do lugar onde esta'. O que nasce no
+    // meio do jogo pede isso no proprio construtor.
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m instanceof THREE.MeshStandardMaterial) luzDoLugar(m);
+    });
 
     // `compile` resolve os programas dos materiais, mas nao os shaders de sombra
     // nem o envio das geometrias pra GPU. Um frame de verdade resolve os tres.
@@ -1269,6 +1271,7 @@ export class Game {
     // como 50 e o F3 mentiria justamente quando importa.
     const cru = (now - this.lastTime) / 1000;
     this.lastFrameDt = cru;
+    this.level.animar(now / 1000);
     const dt = Math.min(cru, 1 / 20);
     this.lastTime = now;
 

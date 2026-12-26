@@ -1,8 +1,12 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { AABB } from '../core/math';
-import { scaleBoxUVs } from './textures';
+import { AABB, type Casca } from '../core/math';
+import { BEIRA, Estaleiro } from './Estaleiro';
+import { Cozinha, Tracador, type CartaDeLuz } from './luz';
+import type { Materiais } from './Materiais';
 import { NavGrid } from './NavGrid';
+import { sorteador } from './Obra';
+import * as P from './pecas';
+import { TINTA } from './pecas';
 
 /**
  * ESTALEIRO — o mapa do modo competitivo.
@@ -15,10 +19,11 @@ import { NavGrid } from './NavGrid';
  * O mapa e' uma grade ASCII de celulas de 2 m. A MESMA grade vira tres coisas:
  * a geometria desenhada, os colisores e a malha de navegacao dos bots. Desenhar
  * a mao e colidir por outra lista ja' deu divergencia neste projeto; aqui nao
- * tem como.
+ * tem como. Os muros sao vestidos em `Estaleiro.ts`; aqui ficam o jogo (areas,
+ * bases, regioes, navegacao) e as pecas soltas de cobertura.
  *
  * Legenda:
- *   #  muro / galpao (6 m)       H  pilha de contentores (5.2 m)
+ *   #  predio, navio ou agua     H  pilha de contentores (5.2 m)
  *   C  contentor (2.6 m)         c  engradado (1.25 m, cobertura de peito)
  *   b  chapa baixa (0.9 m, da' pra subir pulando)
  *   .  chao    A B  area de bomba    T  base de ataque    D  base de defesa
@@ -70,11 +75,10 @@ export const MAP_CELL = 2;
 const COLS = MAPA[0]!.length;
 const ROWS = MAPA.length;
 
-type BlockKind = '#' | 'H' | 'C' | 'c' | 'b';
+type BlockKind = 'H' | 'C' | 'c' | 'b';
 
 /** Altura e recuo de cada tipo de bloco. O recuo afasta a peca do vizinho. */
 const BLOCOS: Record<BlockKind, { h: number; inset: number }> = {
-  '#': { h: 6, inset: 0 },
   H: { h: 5.2, inset: 0.05 },
   C: { h: 2.6, inset: 0.12 },
   c: { h: 1.25, inset: 0.1 },
@@ -89,15 +93,6 @@ export interface Site {
   center: THREE.Vector3;
   /** Celulas livres dentro da area, pra plantar. As junto de cobertura vem antes. */
   plantSpots: THREE.Vector3[];
-}
-
-/** Os materiais vem do `Level`: mesma textura, mesmo programa de shader. */
-export interface MapMaterials {
-  floor: THREE.Material;
-  wall: THREE.Material;
-  crate: THREE.Material;
-  steel: THREE.Material;
-  rust: THREE.Material;
 }
 
 /**
@@ -134,11 +129,14 @@ export class TacticalMap {
   readonly attackBase = new THREE.Vector3();
   readonly defendBase = new THREE.Vector3();
 
-  private geometries: THREE.BufferGeometry[] = [];
-  private ownMaterials: THREE.Material[] = [];
-  private textures: THREE.Texture[] = [];
+  /** O que so' segura gente: a beira do cais, por onde a bala passa. */
+  readonly barreiras: AABB[] = [];
+  /** A luz que recebe quem anda por aqui. */
+  readonly carta: CartaDeLuz;
 
-  constructor(mats: MapMaterials, private blueContainer: THREE.Material) {
+  private readonly geometrias: THREE.BufferGeometry[];
+
+  constructor(mats: Materiais) {
     const walk = new Uint8Array(COLS * ROWS);
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
@@ -147,8 +145,25 @@ export class TacticalMap {
     }
     this.nav = new NavGrid(walk, COLS, ROWS, MAP_CELL, -this.halfX, -this.halfZ);
 
-    this.buildFloor(mats.floor);
-    this.buildBlocks(mats);
+    // Laje grossa ate' a beira do cais; dali em diante e' agua.
+    this.colliders.push(new AABB(
+      new THREE.Vector3(-this.halfX, -4, -this.halfZ),
+      new THREE.Vector3(this.halfX, 0, BEIRA + 0.3),
+    ));
+    this.barreiras.push(new AABB(
+      new THREE.Vector3(-this.halfX, -4, BEIRA - 0.05),
+      new THREE.Vector3(this.halfX, 40, BEIRA + 3),
+    ));
+
+    const obra = mats.obra();
+    const estaleiro = new Estaleiro(obra, mats.sinais, MAPA);
+    this.colliders.push(...estaleiro.colisores);
+    this.buildBlocks(obra, mats, estaleiro);
+    const cozinha = new Cozinha(
+      new Tracador(estaleiro.corpos, this.halfX, this.halfZ), estaleiro.lampadas, new THREE.Color(0.29, 0.275, 0.25),
+    );
+    this.geometrias = mats.montar(obra, cozinha, this.group);
+    this.carta = cozinha.carta();
 
     this.sites = {
       A: this.buildSite('A'),
@@ -161,7 +176,6 @@ export class TacticalMap {
     for (const p of this.defendSpawns) this.defendBase.add(p);
     this.defendBase.divideScalar(this.defendSpawns.length);
 
-    this.buildSigns();
     this.group.visible = false;
   }
 
@@ -204,38 +218,21 @@ export class TacticalMap {
   // construcao
   // ------------------------------------------------------------------
 
-  private buildFloor(mat: THREE.Material): void {
-    const w = COLS * MAP_CELL;
-    const d = ROWS * MAP_CELL;
-    const geo = new THREE.PlaneGeometry(w, d);
-    geo.rotateX(-Math.PI / 2);
-    // O material do chao e' o mesmo da arena, onde a textura repete 22 vezes
-    // em 62 m. Escalar a UV pelo tamanho mantem a laje do mesmo tamanho em
-    // metros, sem precisar de uma segunda textura so' pra repetir diferente.
-    const uv = geo.getAttribute('uv');
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (w / 62), uv.getY(i) * (d / 62));
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.receiveShadow = true;
-    this.group.add(mesh);
-    this.geometries.push(geo);
-    this.colliders.push(new AABB(
-      new THREE.Vector3(-this.halfX, -4, -this.halfZ),
-      new THREE.Vector3(this.halfX, 0, this.halfZ),
-    ));
-  }
-
   /**
-   * Junta celulas iguais em retangulos (guloso: estica na linha, depois desce)
-   * e funde a geometria por material. Sao ~70 caixas no mapa; desenhadas uma a
-   * uma seriam 70 chamadas de desenho, fundidas sao cinco.
+   * As coberturas: celulas iguais viram um retangulo (guloso: estica na linha,
+   * depois desce), e o retangulo vira a peca de verdade que tem aquele tamanho. A
+   * peca enche a caixa do colisor ate' a borda.
    */
-  private buildBlocks(mats: MapMaterials): void {
+  private buildBlocks(obra: ReturnType<Materiais['obra']>, mats: Materiais, planta: Estaleiro): void {
     const used = new Uint8Array(COLS * ROWS);
-    const porMaterial = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    const matDe: Record<BlockKind, THREE.Material> = {
-      '#': mats.wall, H: this.blueContainer, C: mats.rust, c: mats.crate, b: mats.steel,
+    const sorteio = sorteador(1953);
+    const tintas = [0xb23a2c, 0x2c6496, 0xd87b2a, 0x3c7d55, 0xd9d2c0, 0x3a4d63];
+    let vez = 0;
+    const por = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, cor: [number, number, number], casca: Casca): void => {
+      const caixa = new AABB(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1), casca);
+      this.colliders.push(caixa);
+      planta.corpos.push({ min: caixa.min, max: caixa.max, cor: { r: cor[0], g: cor[1], b: cor[2] } });
     };
-    const unidade: Record<BlockKind, number> = { '#': 4.5, H: 2.6, C: 2.6, c: 1.6, b: 2.6 };
 
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
@@ -252,53 +249,35 @@ export class TacticalMap {
         }
         for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) used[(r + j) * COLS + c + i] = 1;
 
-        const spec = BLOCOS[k];
-        const x0 = -this.halfX + c * MAP_CELL + spec.inset;
-        const x1 = -this.halfX + (c + w) * MAP_CELL - spec.inset;
-        const z0 = -this.halfZ + r * MAP_CELL + spec.inset;
-        const z1 = -this.halfZ + (r + h) * MAP_CELL - spec.inset;
-        const bw = x1 - x0, bd = z1 - z0;
-        // Contentores empilhados de alturas um pouco diferentes: a fileira de
-        // pilhas toda no mesmo nivel parecia um muro pintado de azul.
-        const bh = k === 'H' ? spec.h + ((c + r) % 3) * 0.35 : spec.h;
-        this.addBox(porMaterial, matDe[k], unidade[k], x0, z0, bw, bh, bd);
-
-        // Engradado comprido ganha um menor por cima numa ponta: quebra a
-        // linha reta e da' um canto alto pra se esconder de pe'.
-        if (k === 'c' && w * h >= 2 && (c + r) % 2 === 0) {
-          const s = 1.3;
-          this.addBox(porMaterial, mats.crate, 1.6, x0 + 0.15, z0 + 0.15, s, 1.0, s, spec.h);
+        const { h: alto, inset } = BLOCOS[k];
+        const x0 = -this.halfX + c * MAP_CELL + inset, x1 = -this.halfX + (c + w) * MAP_CELL - inset;
+        const z0 = -this.halfZ + r * MAP_CELL + inset, z1 = -this.halfZ + (r + h) * MAP_CELL - inset;
+        if (k === 'H' || k === 'C') {
+          // Bloco largo sao dois contentores lado a lado; pilha, dois andares, cada
+          // um da sua cor.
+          const lado = h > 1 ? 2 : 1, andares = k === 'H' ? 2 : 1;
+          for (let a = 0; a < andares; a++) for (let i = 0; i < lado; i++) {
+            const lz = (z1 - z0) / lado, cor = tintas[vez++ % tintas.length]!;
+            P.conteiner(obra, mats.sinais, x0, (a * alto) / andares, z0 + i * lz + (i ? 0.02 : 0), x1,
+              ((a + 1) * alto) / andares, z0 + (i + 1) * lz - (i < lado - 1 ? 0.02 : 0), cor, sorteio);
+          }
+          por(x0, 0, z0, x1, alto, z1, [0.2, 0.14, 0.12], 'metal');
+        } else if (k === 'c') {
+          P.engradado(obra, x0, 0, z0, x1, alto, z1, TINTA.madeira);
+          por(x0, 0, z0, x1, alto, z1, [0.34, 0.24, 0.14], 'madeira');
+          // Engradado comprido ganha um menor por cima numa ponta: quebra a
+          // linha reta e da' um canto alto pra se esconder de pe'.
+          if (w * h >= 2 && (c + r) % 2 === 0) {
+            const s = 1.3;
+            P.engradado(obra, x0 + 0.15, alto, z0 + 0.15, x0 + 0.15 + s, alto + 1, z0 + 0.15 + s, 0xe9d9c2);
+            por(x0 + 0.15, alto, z0 + 0.15, x0 + 0.15 + s, alto + 1, z0 + 0.15 + s, [0.34, 0.24, 0.14], 'madeira');
+          }
+        } else {
+          P.pilhaDeChapas(obra, x0, z0, x1, z1, alto, sorteio);
+          por(x0, 0, z0, x1, alto, z1, [0.26, 0.2, 0.17], 'metal');
         }
       }
     }
-
-    for (const [mat, geos] of porMaterial) {
-      const merged = mergeGeometries(geos, false);
-      for (const g of geos) g.dispose();
-      if (!merged) continue;
-      const mesh = new THREE.Mesh(merged, mat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.group.add(mesh);
-      this.geometries.push(merged);
-    }
-  }
-
-  private addBox(
-    lista: Map<THREE.Material, THREE.BufferGeometry[]>,
-    mat: THREE.Material, unidade: number,
-    x0: number, z0: number, w: number, h: number, d: number, y0 = 0,
-  ): void {
-    const geo = new THREE.BoxGeometry(w, h, d);
-    scaleBoxUVs(geo, w, h, d, unidade);
-    geo.translate(x0 + w / 2, y0 + h / 2, z0 + d / 2);
-    const arr = lista.get(mat) ?? [];
-    arr.push(geo);
-    lista.set(mat, arr);
-    this.colliders.push(new AABB(
-      new THREE.Vector3(x0, y0, z0),
-      new THREE.Vector3(x0 + w, y0 + h, z0 + d),
-    ));
   }
 
   private buildSite(name: SiteName): Site {
@@ -326,7 +305,6 @@ export class TacticalMap {
     livres.sort((a, b) => b.perto - a.perto || Math.random() - 0.5);
     const center = new THREE.Vector3((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
 
-    this.paintSite(name, minX, maxX, minZ, maxZ);
     return { name, minX, maxX, minZ, maxZ, center, plantSpots: livres.map((l) => l.p) };
   }
 
@@ -360,125 +338,6 @@ export class TacticalMap {
     return out;
   }
 
-  // ------------------------------------------------------------------
-  // marcacoes
-  // ------------------------------------------------------------------
-
-  /** Faixa zebrada em volta da area e a letra grande pintada no chao. */
-  private paintSite(name: SiteName, minX: number, maxX: number, minZ: number, maxZ: number): void {
-    const w = maxX - minX, d = maxZ - minZ;
-    const S = 512;
-    const canvas = document.createElement('canvas');
-    canvas.width = S; canvas.height = Math.round(S * (d / w));
-    const ctx = canvas.getContext('2d')!;
-    const H = canvas.height;
-    ctx.clearRect(0, 0, S, H);
-
-    // Faixa zebrada, como a de area de carga no chao de galpao.
-    const faixa = 14;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, S, H);
-    ctx.rect(faixa, faixa, S - faixa * 2, H - faixa * 2);
-    ctx.clip('evenodd');
-    ctx.fillStyle = 'rgba(214, 170, 52, 0.85)';
-    ctx.fillRect(0, 0, S, H);
-    ctx.fillStyle = 'rgba(24, 22, 20, 0.8)';
-    for (let i = -H; i < S + H; i += 34) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0); ctx.lineTo(i + 17, 0); ctx.lineTo(i + 17 + H, H); ctx.lineTo(i + H, H);
-      ctx.closePath(); ctx.fill();
-    }
-    ctx.restore();
-
-    // A letra: tinta gasta, nao vetor limpo. O gasto vem de apagar pingos.
-    ctx.font = `900 ${Math.round(H * 0.62)}px Impact, "Arial Black", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(214, 170, 52, 0.62)';
-    ctx.fillText(name, S / 2, H / 2 + H * 0.03);
-    ctx.globalCompositeOperation = 'destination-out';
-    for (let i = 0; i < 900; i++) {
-      ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.5})`;
-      ctx.fillRect(Math.random() * S, Math.random() * H, 1 + Math.random() * 5, 1 + Math.random() * 3);
-    }
-    ctx.globalCompositeOperation = 'source-over';
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex, transparent: true, depthWrite: false, roughness: 0.9, metalness: 0,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    });
-    const geo = new THREE.PlaneGeometry(w, d);
-    geo.rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set((minX + maxX) / 2, 0.012, (minZ + maxZ) / 2);
-    mesh.receiveShadow = true;
-    this.group.add(mesh);
-    this.geometries.push(geo);
-    this.ownMaterials.push(mat);
-    this.textures.push(tex);
-  }
-
-  /** Placas nas paredes apontando as areas — leitura de mapa sem abrir o radar. */
-  private buildSigns(): void {
-    // [texto, seta (-1 esquerda, 1 direita), x, z] — todas na face sul de um
-    // muro, viradas pra +Z, ou seja, pra quem vem do cais.
-    const placas: [string, number, number, number][] = [
-      ['A', -1, -10, -9.98],
-      ['B', 1, 11, 0.02],
-      ['A', -1, -24, 26.02],
-      ['B', 1, 20, 22.02],
-    ];
-    const mats = new Map<string, THREE.Material>();
-    const geo = new THREE.PlaneGeometry(2.4, 1.2);
-    this.geometries.push(geo);
-
-    for (const [letra, seta, x, z] of placas) {
-      const chave = `${letra}${seta}`;
-      let mat = mats.get(chave);
-      if (!mat) {
-        const c = document.createElement('canvas');
-        c.width = 256; c.height = 128;
-        const ctx = c.getContext('2d')!;
-        ctx.fillStyle = '#1d4f86';
-        ctx.fillRect(0, 0, 256, 128);
-        ctx.strokeStyle = '#e8e4d8';
-        ctx.lineWidth = 6;
-        ctx.strokeRect(8, 8, 240, 112);
-        ctx.fillStyle = '#f1ede2';
-        ctx.font = '900 84px Impact, "Arial Black", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const xl = seta < 0 ? 158 : 98;
-        ctx.fillText(letra, xl, 68);
-        // Seta desenhada, nao caractere: fonte sem o glifo vira quadradinho.
-        const xs = seta < 0 ? 66 : 190;
-        ctx.beginPath();
-        ctx.moveTo(xs + seta * 36, 64);
-        ctx.lineTo(xs - seta * 6, 30);
-        ctx.lineTo(xs - seta * 6, 50);
-        ctx.lineTo(xs - seta * 34, 50);
-        ctx.lineTo(xs - seta * 34, 78);
-        ctx.lineTo(xs - seta * 6, 78);
-        ctx.lineTo(xs - seta * 6, 98);
-        ctx.closePath();
-        ctx.fill();
-        const tex = new THREE.CanvasTexture(c);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        this.textures.push(tex);
-        mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0.1 });
-        mats.set(chave, mat);
-        this.ownMaterials.push(mat);
-      }
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(x, 2.7, z);
-      this.group.add(mesh);
-    }
-  }
-
   /** Celula livre mais proxima de um ponto (pra quem caiu em cima de caixa). */
   nearestFree(p: THREE.Vector3, out = new THREE.Vector3()): THREE.Vector3 {
     const cell = this.nav.cellOf(p.x, p.z);
@@ -498,8 +357,7 @@ export class TacticalMap {
   }
 
   dispose(): void {
-    for (const g of this.geometries) g.dispose();
-    for (const m of this.ownMaterials) m.dispose();
-    for (const t of this.textures) t.dispose();
+    for (const g of this.geometrias) g.dispose();
+    this.carta.dispose();
   }
 }

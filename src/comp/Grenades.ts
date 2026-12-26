@@ -4,6 +4,7 @@ import { AABB, randRange } from '../core/math';
 import type { WeaponId } from '../weapons/WeaponDefs';
 import type { NuvemNaTela } from '../core/Pos';
 import type { Team } from './types';
+import { MAR } from '../world/ceu';
 
 /** Quem jogou: pra dar o abate (HE) e pra saber de que lado veio. */
 export interface GrenadeOwner {
@@ -18,6 +19,8 @@ export interface GrenadeEvents {
   onSmoke(pos: THREE.Vector3): void;
   /** A fumaca tambem se ouve: o chiado de quando ela abre. */
   onSmokeEnd?(pos: THREE.Vector3): void;
+  /** Caiu no mar: afunda e nao estoura. */
+  onSplash?(pos: THREE.Vector3): void;
 }
 
 type GrenadeKind = 'he' | 'flash' | 'smoke';
@@ -180,6 +183,12 @@ export class GrenadeSystem {
       if (!g.active) continue;
       g.age += dt;
       for (let i = 0; i < passos; i++) this.integrate(g, h);
+      if (g.pos.y < MAR) {
+        g.active = false;
+        g.mesh.visible = false;
+        this.events.onSplash?.(g.pos.setY(MAR));
+        continue;
+      }
       g.mesh.position.copy(g.pos);
       g.mesh.rotation.x += g.vel.length() * dt * 2.5;
       g.mesh.rotation.z += g.vel.x * dt;
