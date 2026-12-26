@@ -115,10 +115,12 @@
 .conteiner.on { filter: none; transform: translateX(3.6em); z-index: 3; box-shadow: 0 0.9em 2.2em rgba(5, 12, 18, 0.6); }
 .conteiner:focus-visible { outline-offset: 2px; z-index: 4; }
 
-.m-modo { position: absolute; right: 4.2em; bottom: 7em; width: 27em; display: grid; gap: 1.05em; }
-.m-modo p { font-size: 1.28em; line-height: 1.42; font-weight: 520; text-shadow: 0 0 0.6em rgba(6, 13, 18, 0.7); }
-.m-modo .marca-pessoal { font-size: 1.15em; font-weight: 700; color: var(--boia); }
-.opcoes { display: flex; align-items: center; background: var(--casco-vidro); }
+/* Uma chapa so': o que e' o modo, a dificuldade e o botao. Solto por cima da cena,
+   o texto disputava com as pernas de quem esta' nela. */
+.m-modo { position: absolute; right: 4.2em; bottom: 7em; width: 29em; display: grid; background: rgba(11, 23, 32, 0.84); }
+.m-modo p { padding: 1em 1.15em 1.05em; font-size: 1.28em; line-height: 1.42; font-weight: 540; }
+.m-modo .marca-pessoal { padding-top: 0; margin-top: -0.35em; font-size: 1.15em; font-weight: 700; color: var(--boia); }
+.opcoes { display: flex; align-items: center; background: rgba(243, 239, 230, 0.07); }
 .opcoes span { padding: 0 1em; font-size: 1.15em; font-weight: 650; color: var(--cal-fraca); }
 .opcoes button { flex: 1; padding: 0.72em 0; font-size: 1.15em; }
 .opcoes button:hover { background: rgba(243, 239, 230, 0.12); }

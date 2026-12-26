@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WORLD } from '../config';
 import { AABB } from '../core/math';
+import { PLANTA_DO_CAMPO, vestirCampo } from './Campo';
 import { COR, Pedreiro } from './fachadas';
 import { Cozinha, Tracador, type CartaDeLuz, type Corpo, type Lampada } from './luz';
 import type { Materiais } from './Materiais';
@@ -68,9 +69,12 @@ export class Arena {
   /** Chao e paredes externas: valem em qualquer modo. */
   readonly casca: AABB[] = [];
   readonly blocos: AABB[] = [];
+  /** O que tem corpo no campo de tiro. */
+  readonly campo: AABB[];
   readonly carta: CartaDeLuz;
   readonly cartaVazia: CartaDeLuz;
   private readonly obstaculos = new THREE.Group();
+  private readonly alvos = new THREE.Group();
   private readonly geometrias: THREE.BufferGeometry[] = [];
 
   constructor(mats: Materiais) {
@@ -148,27 +152,43 @@ export class Arena {
       pintar(0xe6e0d2, l * 17, 0, 5, 5, 'disco');
       pintar(0xe6e0d2, 0, l * 16.5, 1.7, 1.7, 'seta');
     }
+
+    // ---- campo de tiro ----
+    const tiro = mats.obra();
+    this.campo = vestirCampo(tiro, s, (cor, x, z, w, d, nome) => {
+      tiro.sinal(cor, [x - w / 2, 0.004, z + d / 2], [1, 0, 0], [0, 0, -1], w, d, s.de(nome), 2);
+    }, r);
+    const { z: zp, larg, alto } = PLANTA_DO_CAMPO.parede;
+    const doCampo: Corpo[] = [];
+    corpo(doCampo, new AABB(new THREE.Vector3(-larg / 2, 0, zp - 0.4), new THREE.Vector3(larg / 2, alto, zp)), 0xf3eee2);
+    for (const b of this.campo) if (b.max.y < 1.2) corpo(doCampo, b, 0xb8a88e);
+
     for (let i = 0; i < 46; i++) pintar(0xffffff, (r() - 0.5) * 56, (r() - 0.5) * 56, 1 + r() * 2.4, 1 + r() * 2, i % 3 ? 'umido' : 'oleo');
 
     // ---- luz ----
     const chao = new THREE.Color(0.3, 0.285, 0.26);
     const cheia = new Cozinha(new Tracador([...paredes, ...soltos], m + 2, m + 2), lampadas, chao);
-    const vazia = new Cozinha(new Tracador(paredes, m + 2, m + 2), lampadas, chao);
-    this.geometrias.push(...mats.montar(casca, cheia, this.group, vazia), ...mats.montar(obra, cheia, this.obstaculos));
-    this.group.add(this.obstaculos);
+    const vazia = new Cozinha(new Tracador([...paredes, ...doCampo], m + 2, m + 2), lampadas, chao);
+    this.geometrias.push(...mats.montar(casca, cheia, this.group, vazia), ...mats.montar(obra, cheia, this.obstaculos),
+      ...mats.montar(tiro, vazia, this.alvos));
+    this.group.add(this.obstaculos, this.alvos);
     this.carta = cheia.carta();
     this.cartaVazia = vazia.carta();
     for (const g of this.geometrias) if (g.userData.luz2) g.userData.luz1 = g.getAttribute('luz');
   }
 
-  /** Com ou sem os obstaculos do meio. */
+  /** Com os obstaculos das ondas ou, no lugar deles, o campo de tiro. */
   mostrarObstaculos(sim: boolean): void {
     this.obstaculos.visible = sim;
+    this.alvos.visible = !sim;
     for (const g of this.geometrias) {
       const luz = g.userData[sim ? 'luz1' : 'luz2'] as THREE.BufferAttribute | undefined;
       if (luz) g.setAttribute('luz', luz);
     }
   }
+
+  /** So' pro aquecimento: obstaculos e campo de tiro ao mesmo tempo. */
+  mostrarTudo(): void { this.obstaculos.visible = this.alvos.visible = true; }
 
   dispose(): void {
     for (const g of this.geometrias) g.dispose();

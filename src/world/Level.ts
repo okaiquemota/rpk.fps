@@ -4,7 +4,7 @@ import { WORLD } from '../config';
 import { Arena } from './Arena';
 import { BRUMA, Ceu } from './ceu';
 import { Forno } from './forno';
-import { SOL, SUN_DIR, usarCarta } from './luz';
+import { SOL, SUN_DIR, usarCarta, type CartaDeLuz } from './luz';
 import { Materiais } from './Materiais';
 import { TacticalMap } from './TacticalMap';
 
@@ -94,7 +94,7 @@ export class Level {
   useRangeLayout(extra: readonly AABB[]): void {
     this.mostrar(true);
     this.arena.mostrarObstaculos(false);
-    this.colliders = this.paraCorpo = [...this.arena.casca, ...extra];
+    this.colliders = this.paraCorpo = [...this.arena.casca, ...this.arena.campo, ...extra];
     usarCarta(this.arena.cartaVazia);
   }
 
@@ -162,10 +162,15 @@ export class Level {
     s.normalBias = (s.radius + 0.6) * texel * 0.95;
   }
 
-  /** So' pro aquecimento: arena e estaleiro ao mesmo tempo na tela. */
+  /** So' pro aquecimento: arena, campo de tiro e estaleiro ao mesmo tempo na tela. */
   setVisibleForWarmup(on: boolean): void {
-    if (on) this.arena.group.visible = this.tactical.group.visible = this.ceu.longe.visible = true;
+    if (!on) return;
+    this.arena.group.visible = this.tactical.group.visible = this.ceu.longe.visible = true;
+    this.arena.mostrarTudo();
   }
+
+  /** As tres cartas de luz. So' uma esta' em uso, e as outras tem que subir no aquecimento. */
+  get cartas(): readonly CartaDeLuz[] { return [this.arena.carta, this.arena.cartaVazia, this.tactical.carta]; }
 
   private computeSpawnPoints(): void {
     // Anel externo: inimigos entram pelas bordas, longe do centro.
