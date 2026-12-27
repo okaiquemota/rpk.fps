@@ -4,15 +4,16 @@ import { gltfLoader } from '../core/gltf';
 import type { EnemyKind } from '../enemies/EnemyTypes';
 import type { AABB } from '../core/math';
 import { Boneco, type Golpe } from './Boneco';
+import type { Silhueta } from './silhueta';
 import type { Team } from './types';
 
 /**
  * Corpo de modelo pros bots do competitivo: os personagens do "Ultimate
  * Modular Men/Women Pack", de Quaternius (CC0), os mesmos do volei3d.
  *
- * E' uma PELE, como no volei: o `Bot` continua dizendo onde o corpo esta', pra
- * onde olha e onde estao as caixas de acerto. Nada de regra sabe que existe
- * modelo — e, sem os arquivos, o bot volta pro corpo de caixas.
+ * E' uma PELE, como no volei: o `Bot` continua dizendo onde o corpo esta' e pra
+ * onde olha. So' uma regra sabe que ele existe: a bala acerta o corpo que se ve'
+ * (`contorno`). Sem os arquivos, o bot volta pro corpo de caixas.
  *
  * Os arquivos sao OPCIONAIS, achados por `import.meta.glob` (como os sons de
  * tiro): pasta vazia devolve `{}` e o build passa. Import estatico quebraria a
@@ -650,6 +651,7 @@ export class BotBody {
   private readonly maos: { L: Mao; R: Mao };
   private readonly boneco: Boneco;
   private readonly malhaInv = new THREE.Matrix4();
+  private readonly presos: Record<'queixo' | 'testa' | 'biqueiraL' | 'biqueiraR', THREE.Vector3>;
   private caido = false;
   private fase = 0;
   private pesos = new Map<Clipe, number>();
@@ -688,6 +690,13 @@ export class BotBody {
     // esta' em pe', olhando pra -Z.
     const em = (b: THREE.Object3D, v: THREE.Vector3): THREE.Vector3 => v.applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()).invert());
     const { peL, peR, head, pulsoL, pulsoR } = this.ossos;
+    // O miolo da cabeca e a ponta do pe', no espaco do osso: dali eles seguem qualquer pose.
+    const preso = (b: THREE.Object3D, x: number, y: number, z: number): THREE.Vector3 =>
+      b.worldToLocal(b.getWorldPosition(new THREE.Vector3()).add(_a.set(x, y, z)));
+    this.presos = {
+      queixo: preso(head, 0, 0.085, -0.015), testa: preso(head, 0, 0.145, -0.005),
+      biqueiraL: preso(peL, 0, 0.03, -0.18), biqueiraR: preso(peR, 0, 0.03, -0.18),
+    };
     this.boneco = new Boneco(this.ossos, em(head, new THREE.Vector3(0, 1, 0)),
       { L: em(peL, new THREE.Vector3(0, 0, -1)), R: em(peR, new THREE.Vector3(0, 0, -1)) },
       { L: pulsoL.quaternion.clone(), R: pulsoR.quaternion.clone() });
@@ -916,6 +925,33 @@ export class BotBody {
   soltarMaos(): void {
     this.maos.L.fechar('solta');
     this.maos.R.fechar('solta');
+  }
+
+  /**
+   * O que a bala acerta, osso por osso, na pose deste quadro. Os raios sao os da pele
+   * (medidos nos 15 personagens, 90% dos vertices) e um so' pra todos: roupa mais larga nao
+   * e' alvo maior.
+   */
+  contorno(s: Silhueta): void {
+    const { ossos: o, presos, escala: k } = this;
+    const em = (b: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 => out.setFromMatrixPosition(b.matrixWorld);
+    s.por(_a.copy(presos.queixo).applyMatrix4(o.head.matrixWorld), _b.copy(presos.testa).applyMatrix4(o.head.matrixWorld), 0.125 * k, 'head');
+    em(o.neck, _b);
+    s.por(em(o.torso, _a), _alvo.copy(_b).lerp(_a, 0.3), 0.155 * k, 'chest');
+    s.por(em(o.chest, _a), _b, 0.075 * k, 'chest');
+    s.por(em(o.body, _a), em(o.torso, _b), 0.15 * k, 'stomach');
+    for (const [coxa, canela, pe, biqueira, braco, ante, pulso] of [
+      [o.coxaL, o.canelaL, o.peL, presos.biqueiraL, o.bracoL, o.anteL, o.pulsoL],
+      [o.coxaR, o.canelaR, o.peR, presos.biqueiraR, o.bracoR, o.anteR, o.pulsoR],
+    ] as const) {
+      s.por(em(coxa, _a), em(canela, _b), 0.1 * k, 'legs');
+      s.por(_b, em(pe, _a), 0.075 * k, 'legs');
+      s.por(_a, _b.copy(biqueira).applyMatrix4(pe.matrixWorld), 0.055 * k, 'legs');
+      s.por(em(braco, _a), em(ante, _b), 0.07 * k, 'braco');
+      em(pulso, _a);
+      // A mao segue a linha do antebraco.
+      s.por(_b, _alvo.copy(_a).sub(_b).multiplyScalar(1.35).add(_b), 0.055 * k, 'braco');
+    }
   }
 
   /** Ponto do peito no espaco do bot: e' dali que a arma sai. */

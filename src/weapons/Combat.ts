@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COMBAT, TACTICAL } from '../config';
+import { COMBAT, MELEE, TACTICAL } from '../config';
 import { AABB, gaussian, rayAABB } from '../core/math';
 import type { Enemy } from '../enemies/Enemy';
 import type { EnemyManager } from '../enemies/EnemyManager';
@@ -7,7 +7,7 @@ import type { Effects } from '../fx/Effects';
 import type { Level } from '../world/Level';
 import type { Player } from '../player/Player';
 import type { Weapon } from './Weapon';
-import { hitGroupAt, type Agent, type HitGroup, type Team } from '../comp/types';
+import type { Agent, HitGroup, Team } from '../comp/types';
 import { golpeDeTiro } from '../comp/Boneco';
 
 /** Um pellet que acertou alguem no competitivo. Quem aplica o dano e' o modo. */
@@ -118,6 +118,7 @@ export class CombatSystem {
     _up.crossVectors(_right, forward).normalize();
 
     const targets = this.enemies.targetables();
+    const folga = weapon.isMelee ? MELEE.folga : 0;
 
     for (let i = 0; i < weapon.def.pellets; i++) {
       _dir.copy(forward);
@@ -132,7 +133,7 @@ export class CombatSystem {
       let hitEnemy: Enemy | null = null;
       let hitTarget: ShootableTarget | null = null;
       let hitAgent: Agent | null = null;
-      let hitHead = false;
+      let group: HitGroup = 'chest';
 
       // --- geometria do nivel ---
       closest = this.level.tocar(origin, _dir, closest, _normal);
@@ -140,25 +141,15 @@ export class CombatSystem {
 
       // --- inimigos (podem estar na frente da parede) ---
       for (const enemy of targets) {
-        const t = rayAABB(origin, _dir, enemy.aabb, closest);
-        if (t >= 0 && t < closest) {
-          closest = t;
-          hitEnemy = enemy;
-          hitTarget = null;
-        }
+        const t = enemy.silhueta.toca(origin, _dir, closest, folga);
+        if (t >= 0) { closest = t; hitEnemy = enemy; group = enemy.silhueta.grupo; }
       }
 
-      // --- competitivo: cabeca e corpo sao caixas separadas ---
+      // --- competitivo ---
       for (const a of this.agents) {
         if (!a.alive || a.team === this.shooterTeam) continue;
-        const th = rayAABB(origin, _dir, a.head, closest);
-        if (th >= 0 && th < closest) {
-          closest = th; hitAgent = a; hitHead = true; hitEnemy = null; hitTarget = null;
-        }
-        const tb = rayAABB(origin, _dir, a.body, closest);
-        if (tb >= 0 && tb < closest) {
-          closest = tb; hitAgent = a; hitHead = false; hitEnemy = null; hitTarget = null;
-        }
+        const t = a.silhueta.toca(origin, _dir, closest, folga);
+        if (t >= 0) { closest = t; hitAgent = a; hitEnemy = null; group = a.silhueta.grupo; }
       }
 
       // --- alvos de treino ---
@@ -176,14 +167,13 @@ export class CombatSystem {
       _point.copy(origin).addScaledVector(_dir, closest);
 
       if (hitAgent) {
-        const group = hitGroupAt(_point.y, hitAgent.position.y, hitAgent.height, hitHead);
         report.agentHits.push({ agent: hitAgent, group, point: _point.clone(), distance: closest });
         this.effects.blood(_point, _dir, group === 'head' || weapon.def.pellets > 1);
         report.pelletsHit++;
         report.anyHit = true;
         if (group === 'head') report.headshots++;
       } else if (hitEnemy) {
-        const headshot = _point.y >= hitEnemy.headMinY;
+        const headshot = group === 'head';
         const damage = weapon.def.damage * scale
           * weapon.damageAt(closest)
           * player.stats.damageMult

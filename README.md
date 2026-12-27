@@ -49,15 +49,16 @@ e jogar offline com duplo clique; é um extra, não o deploy.
 |---|---|
 | `W` `A` `S` `D` | Mover |
 | `Shift` | Correr (só pra frente) · no competitivo: andar em silêncio |
-| `Espaço` | Pular |
+| `Espaço` | Pular · no competitivo, depois de cair: acelera o resto da rodada |
 | `Ctrl` / `C` | Agachar |
 | Botão esquerdo | Atirar · faca: golpe rápido · granada: lançar longe |
 | Botão direito | Mirar · faca: golpe forte · granada: lançar curto, por baixo |
-| `R` | Recarregar |
+| `R` | Recarregar (com o pente vazio ela recarrega sozinha) |
 | `1` a `4` / scroll | No competitivo: principal, pistola, faca e granadas |
 | `1` a `7` / scroll | Nos outros modos: uma tecla por arma |
 | `Q` | Voltar pra arma anterior |
 | Setas | Olhar (alternativa ao mouse) |
+| `Enter` | No competitivo: começa a rodada, ou vai pra próxima, sem esperar |
 | `B` | Loja (competitivo, no começo da rodada) |
 | `E` | Armar / desarmar a carga, pegar arma do chão (competitivo) |
 | `G` | Largar a carga ou a arma na mão (competitivo) · trocar de granada (campo de tiro) |
@@ -71,7 +72,9 @@ O menu inteiro também funciona no teclado: setas escolhem o modo, `Enter` joga.
 
 ### Ajustes
 
-- **Jogo:** sensibilidade e campo de visão.
+- **Jogo:** sensibilidade na mesma conta dos outros jogos de tiro tático (dá pra digitar o
+  seu número), sensibilidade ao mirar, botão direito que segura ou alterna, mouse sem a
+  aceleração do sistema e campo de visão.
 - **Mira:** cor, tamanho, espessura, vão, ponto e se ela abre quando o tiro vai sair
   torto, com prévia ao lado.
 - **Imagem:** qualidade (baixa, média, alta), resolução, e uma chave que segura os
@@ -130,13 +133,15 @@ conta.
 Rodadas curtas, morte de verdade e dinheiro contado. Ganha quem fizer **7
 rodadas**; depois da sexta, os lados trocam.
 
-- **Rodada.** 9 s congelado pra comprar, 1:55 de rodada. O ataque vence
+- **Rodada.** 9 s congelado pra comprar (`Enter` começa antes), 1:55 de rodada. O ataque vence
   eliminando a defesa ou fazendo a carga explodir (40 s depois de armada); a
   defesa vence eliminando o ataque antes de armarem, desarmando, ou deixando o
   relógio zerar.
 - **Morreu?** A câmera sai da sua cabeça, mostra quem atirou e o quanto de vida
   sobrou nele, e depois você assiste o resto pelos olhos de um aliado, com a arma
-  que ele tem na mão (clique troca de quem).
+  que ele tem na mão (clique troca de quem). `Espaço` acelera o resto da rodada
+  quatro vezes, e `Enter` pula o intervalo. Se o time inteiro cair com a carga
+  armada, a câmera vai pra ela.
 - **Carga.** Um atacante nasce com ela. Armar leva 3.2 s parado dentro da
   área; desarmar, 10 s (5 s com kit). Largou ou morreu com ela, qualquer
   atacante pode pegar. O radar marca as áreas, e a carga quando cai ou é armada.
@@ -154,12 +159,14 @@ rodadas**; depois da sexta, os lados trocam.
   bots e a sua: dentro da nuvem os vultos somem a menos de dois metros, dos dois
   lados. Botão esquerdo lança longe, direito lança curto; correr e lançar vai
   mais longe.
-- **Onde o tiro pega.** Cabeça ×4, peito ×1, barriga ×1.25, pernas ×0.75.
+- **Onde o tiro pega.** No corpo que você vê, na pose em que ele está, e não numa
+  caixa em volta dele. Cabeça ×4, peito ×1, barriga ×1.25, pernas ×0.75.
   Colete corta parte do dano no tronco; o capacete protege a cabeça. Cada arma
   fura colete numa medida própria.
 - **Precisão tática.** Diferente dos outros modos, aqui o movimento custa
-  precisão: parado é exato, andando abre, correndo e pulando quase não acerta.
-  Agachado fecha mais. `Shift` vira andar em silêncio — os bots ouvem passos.
+  precisão: parado e mirando, o primeiro tiro vai exatamente onde a mira está;
+  segurando o gatilho ela abre, andando abre mais, correndo e pulando quase não
+  acerta. Agachado fecha. `Shift` vira andar em silêncio — os bots ouvem passos.
 - **Faca.** Golpe rápido ou forte; pelas costas, o forte mata.
 - **Movimento.** Aceleração e atrito no estilo dos táticos clássicos: o atrito
   age sempre no chão, então apertar a tecla oposta (contra-strafe) para em
@@ -169,8 +176,9 @@ rodadas**; depois da sexta, os lados trocam.
 
 ### Os bots
 
-Três níveis (fácil, normal, difícil), que mudam tempo de reação, erro de mira, quanto
-eles hesitam e a chance de virar o rosto pro clarão. O resto é igual pra todos:
+Três níveis (fácil, normal, difícil), que mudam o tempo de reação, o erro de mira, o
+controle do recuo, quanto eles andam de lado no meio do tiroteio e a chance de virar o
+rosto pro clarão. O resto é igual pra todos:
 
 - **Jogam em time.** O ataque espera escondido, joga a fumaça, entra quando ela já
   está no ar e solta o clarão por cima. A defesa segura ângulos conferidos: de cada
@@ -182,7 +190,8 @@ eles hesitam e a chance de virar o rosto pro clarão. O resto é igual pra todos
 - **Compram com o dinheiro que têm**, dividem o time entre as rotas, buscam a carga
   caída, rotacionam quando ela é armada e avisam no rádio.
 - **Atiram com as mesmas regras que você:** a mesma dispersão, o mesmo recuo e o
-  mesmo dano por região do corpo.
+  mesmo dano por região do corpo. Dão rajadas curtas, andam de lado entre uma e outra,
+  perdem a mira quando levam tiro e puxam a pistola se o pente acaba com você perto.
 
 ## Como a sobrevivência funciona
 
@@ -247,6 +256,7 @@ src/
     arremesso.ts        o ensaio da granada antes de jogar
     Grenades.ts         voo, explosão, cegueira e fumaça
     BotBodies.ts  Figura.ts  Boneco.ts      o corpo: vestir, animar, cair
+    silhueta.ts         onde a bala pega nele, osso por osso
   fx/                   impactos, fogo, fumaça, cápsulas, marcas, detonação
   som/                  a fábrica de sons, a mesa, a música e o ambiente
   modes/ShootingRange.ts
@@ -259,8 +269,11 @@ Cada arquivo abre com um comentário que explica o papel dele e o que já deu er
 
 **O jogo**
 
-- **Tudo colide como AABB.** Sem engine de física. `moveCharacter` resolve um
-  eixo por vez, o que dá deslizamento em parede e subida de degrau de graça.
+- **O cenário colide como AABB.** Sem engine de física. `moveCharacter` resolve um
+  eixo por vez, o que dá deslizamento em parede e subida de degrau de graça. Gente é
+  a exceção: a bala testa uma cápsula por osso, no lugar em que o corpo está desenhado.
+- **A arma atira na cadência da ficha em qualquer taxa de quadros.** O tiro quase nunca
+  cai no instante de um quadro, então o atraso é descontado do seguinte.
 - **O mapa do competitivo é uma grade de texto.** Cada caractere é uma célula
   de 2 m (`#` muro, `H` pilha de contêineres, `c` engradado, `A`/`B` áreas…), e
   dela saem os colisores e a navegação dos bots. O navio, o armazém e o guindaste

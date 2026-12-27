@@ -70,6 +70,10 @@ export const nomeDoItem = (item: BuyItem): string =>
 /** Cabeca e ombros, pro retrato de cada jogador no topo. */
 const RETRATO = '<svg viewBox="0 0 24 26" aria-hidden="true"><path fill="currentColor" d="M12 3.500c3.300 0 5.300 2.300 5.300 5.400 0 1.300-.2 2.300-.7 3.300l.9.3-.3 1.900-2 .5c-.4.700-.9 1.300-1.400 1.700v1.300c4.500 1 7.700 3.200 7.700 6.600V26H2.500v-1.500c0-3.400 3.200-5.600 7.700-6.600v-1.300c-.5-.4-1-1-1.400-1.700l-2-.5-.3-1.900.9-.3c-.5-1-.7-2-.7-3.300 0-3.100 2-5.400 5.300-5.400Z"/></svg>';
 
+/** Tecla, e o que ela faz agora. */
+export type Dica = [string, string];
+const dicas = (lista: Dica[]): string => lista.map(([tecla, faz]) => `<span><kbd>${pt(tecla)}</kbd> ${pt(faz)}</span>`).join('');
+
 /**
  * HUD do modo competitivo. Fica por cima do HUD normal (vida, municao, mira,
  * feed e radar continuam sendo dele) e soma o que so' existe em rodada: placar
@@ -253,12 +257,13 @@ export class CompHUD {
     while (this.extrato.childElementCount > 4) this.extrato.firstElementChild?.remove();
   }
 
-  setBuyHint(segundos: number | null): void {
-    const chave = segundos === null ? '' : String(segundos);
-    if (chave === this.last.dicaLoja) return;
-    this.last.dicaLoja = chave;
-    this.dicaLoja.classList.toggle('hidden', segundos === null);
-    if (segundos !== null) this.dicaLoja.innerHTML = `<kbd>B</kbd> Abrir a loja <span class="h-num">${segundos} s</span>`;
+  /** A linha do pe' da tela enquanto voce esta' vivo. */
+  setDicas(lista: Dica[]): void {
+    const html = dicas(lista);
+    if (html === this.last.dicaLoja) return;
+    this.last.dicaLoja = html;
+    this.dicaLoja.classList.toggle('hidden', html === '');
+    this.dicaLoja.innerHTML = html;
   }
 
   radio(name: string, text: string, team: Team): void {
@@ -324,8 +329,8 @@ export class CompHUD {
     this.progBarra.style.transform = `scaleX(${clamp(frac, 0, 1)})`;
   }
 
-  setSpectate(name: string | null, team: Team): void {
-    const chave = name === null ? '' : `${name}|${team}`;
+  setSpectate(name: string | null, team: Team, lista: Dica[] = []): void {
+    const chave = name === null ? '' : `${name}|${team}|${lista.join()}`;
     if (chave === this.last.assist) return;
     this.last.assist = chave;
     this.assistindo.classList.toggle('hidden', name === null);
@@ -333,7 +338,7 @@ export class CompHUD {
     this.assistindo.dataset.time = team;
     this.assistindo.innerHTML = ICONE.olho;
     el('b', '', this.assistindo, name);
-    el('span', '', this.assistindo, 'clique para trocar');
+    this.assistindo.insertAdjacentHTML('beforeend', dicas(lista));
   }
 
   showDeath(f: FichaDaMorte): void {

@@ -35,10 +35,10 @@ const ACENTOS: Record<string, string> = {
 
   visao: 'vis\u00e3o', resolucao: 'resolu\u00e7\u00e3o', camera: 'c\u00e2mera', video: 'v\u00eddeo', audio: '\u00e1udio',
   musica: 'm\u00fasica', grafico: 'gr\u00e1fico', graficos: 'gr\u00e1ficos', botao: 'bot\u00e3o', botoes: 'bot\u00f5es',
-  opcao: 'op\u00e7\u00e3o', opcoes: 'op\u00e7\u00f5es', numeros: 'n\u00fameros', padrao: 'padr\u00e3o', espaco: 'espa\u00e7o',
+  opcao: 'op\u00e7\u00e3o', opcoes: 'op\u00e7\u00f5es', numero: 'n\u00famero', numeros: 'n\u00fameros', padrao: 'padr\u00e3o', espaco: 'espa\u00e7o',
   creditos: 'cr\u00e9ditos', pagina: 'p\u00e1gina', tracos: 'tra\u00e7os', triangulos: 'tri\u00e2ngulos',
   ancora: '\u00e2ncora', distancia: 'dist\u00e2ncia', protecao: 'prote\u00e7\u00e3o', perfuracao: 'perfura\u00e7\u00e3o',
-  comeco: 'come\u00e7o', comeca: 'come\u00e7a', recomecar: 'recome\u00e7ar', pe: 'p\u00e9', agua: '\u00e1gua',
+  comeco: 'come\u00e7o', comeca: 'come\u00e7a', comecar: 'come\u00e7ar', recomecar: 'recome\u00e7ar', tatico: 't\u00e1tico', pe: 'p\u00e9', agua: '\u00e1gua',
   aceleracao: 'acelera\u00e7\u00e3o', automatico: 'autom\u00e1tico', automatica: 'autom\u00e1tica',
   conclusao: 'conclus\u00e3o', duracao: 'dura\u00e7\u00e3o', usara: 'usar\u00e1', codigo: 'c\u00f3digo',
 };

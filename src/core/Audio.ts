@@ -15,6 +15,8 @@ export type SoundPos = Lugar;
 export interface Momento {
   /** Quanto o tempo do jogo anda: abaixo de 1 e' camera lenta. */
   escala: number;
+  /** O jogo esta' correndo acelerado (ver `Game.acelerar`). */
+  pressa: boolean;
   /** 0 a ceu aberto, 1 dentro do galpao. */
   fechado: number;
   /** Vida de quem esta' na tela, de 0 a 1. Zero: caido. */
@@ -49,6 +51,7 @@ export class AudioManager {
   private daMusica = 0.6;
   private deFone = true;
   private onde: 'menu' | 'partida' | 'pausa' = 'menu';
+  private pressa = false;
   /** Ouvido estourado, de 0 a 1, e em quantos segundos passa. */
   private surdo = 0;
   private cura = 1;
@@ -127,9 +130,12 @@ export class AudioManager {
     if (!mesa || !musica) return;
     if (onde === 'menu') { mesa.silenciar(); this.surdo = 0; musica.intensidade = 0; musica.tocar('menu', 1.1); }
     if (onde === 'pausa') musica.pausar(); else if (onde === 'partida') musica.retomar();
-    mesa.nivel('mundo', onde === 'pausa' ? 0 : 1, 0.05);
+    mesa.nivel('mundo', this.nivelDoMundo, 0.05);
     mesa.nivel('musica', onde === 'pausa' ? 0.4 : 1, 0.15);
   }
+
+  /** Com o jogo acelerado ha' quatro vezes mais tiros por segundo: cada um vale menos. */
+  private get nivelDoMundo(): number { return this.onde === 'pausa' ? 0 : this.pressa ? 0.35 : 1; }
 
   /** Partida nova: cala o que sobrou da outra, inclusive a musica. */
   comecar(): void {
@@ -149,6 +155,7 @@ export class AudioManager {
     mesa.lugar(m.fechado);
     const jogando = this.onde === 'partida';
     mesa.lentidao = jogando ? m.escala : 1;
+    if (this.pressa !== m.pressa) { this.pressa = m.pressa; mesa.nivel('mundo', this.nivelDoMundo, 0.2); }
 
     this.surdo = Math.max(0, this.surdo - dt / this.cura);
     const morto = jogando && m.vida <= 0;

@@ -1,7 +1,7 @@
 import type * as THREE from 'three';
 import { HITGROUPS } from '../config';
-import type { AABB } from '../core/math';
 import type { WeaponDef } from '../weapons/WeaponDefs';
+import type { Silhueta } from './silhueta';
 
 /** Ataque arma a carga; defesa impede. Os lados trocam no meio da partida. */
 export type Team = 'atk' | 'def';
@@ -23,24 +23,14 @@ export interface Agent {
   /** Pes. */
   readonly position: THREE.Vector3;
   readonly velocity: THREE.Vector3;
-  /** Altura do corpo agora — agachado e' mais baixo, e a caixa acompanha. */
+  /** Altura do corpo agora: agachado e' mais baixo. */
   readonly height: number;
-  readonly head: AABB;
-  readonly body: AABB;
+  /** Onde a bala pega, e onde ele tem cabeca e peito pra quem mira. */
+  readonly silhueta: Silhueta;
   eye(out: THREE.Vector3): THREE.Vector3;
 }
 
 export type HitGroup = 'head' | 'chest' | 'stomach' | 'legs';
-
-/** Regiao do corpo pela altura do impacto. */
-export function hitGroupAt(y: number, feetY: number, height: number, head: boolean): HitGroup {
-  if (head) return 'head';
-  const f = (y - feetY) / Math.max(height, 0.01);
-  if (f >= HITGROUPS.headFrom) return 'head';
-  if (f >= HITGROUPS.chestFrom) return 'chest';
-  if (f >= HITGROUPS.stomachFrom) return 'stomach';
-  return 'legs';
-}
 
 export interface TacticalDamage {
   health: number;

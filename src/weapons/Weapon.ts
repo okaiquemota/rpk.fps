@@ -1,6 +1,9 @@
-import { clamp } from '../core/math';
+import { GATILHO } from '../config';
 import type { Stats } from '../player/Stats';
 import type { WeaponDef } from './WeaponDefs';
+
+/** Ate' quanto atraso de quadro (s) ainda conta como tiro emendado no outro. */
+const ATRASO = 0.06;
 
 export type FireResult = 'fired' | 'empty' | 'cooldown' | 'reloading' | 'locked';
 
@@ -42,8 +45,10 @@ export class Weapon {
   private cooldown = 0;
   private reloadTimer = 0;
   reloading = false;
-  /** Dispersao acumulada pelos tiros recentes (soma-se a` dispersao base). */
+  /** Dispersao que os tiros recentes deixaram (soma-se a` dispersao base). */
   bloom = 0;
+  /** O que o tiro de agora vai somar ao `bloom`, depois de sair. */
+  private abre = 0;
   /** Posicao do tiro dentro da rajada — e' ela que anda no padrao de recuo. */
   private burstIndex = 0;
   private timeSinceShot = 99;
@@ -80,15 +85,33 @@ export class Weapon {
   get reloadProgress(): number {
     return this.reloading ? 1 - this.reloadTimer / this.reloadTime : 1;
   }
+  /** Quanto falta (s) pra ela poder atirar de novo. */
+  get espera(): number { return Math.max(0, this.cooldown, this.reloading ? this.reloadTimer : 0); }
 
-  update(dt: number): 'reload-finished' | null {
-    if (this.cooldown > 0) this.cooldown -= dt;
+  /** Pente vazio e a mao ja' livre: hora de recarregar sem ninguem pedir. */
+  get pedeRecarga(): boolean {
+    return this.isMagEmpty && this.canReload && this.cooldown <= 0 && this.timeSinceShot > GATILHO.recarga;
+  }
+
+  /**
+   * O que anda ate' com a arma guardada: cadencia, dispersao e o pe' da rajada.
+   *
+   * So' a arma da mao fazia isso, e a sniper que voce guardava voltava com o mesmo 1,4 s
+   * de espera de quando saiu.
+   */
+  descansar(dt: number): void {
+    // Fica ate' um quadro no negativo: e' o troco que o proximo tiro desconta.
+    this.cooldown = Math.max(this.cooldown - dt, -dt);
 
     // Parar de atirar reinicia a rajada: o proximo tiro volta ao pe' do padrao.
     this.timeSinceShot += dt;
     if (this.timeSinceShot > this.def.burstReset) this.burstIndex = 0;
-    this.bloom = Math.max(0, this.bloom - this.def.spreadRecovery * dt * 6);
+    this.bloom = Math.min(this.bloom + this.abre, this.def.spreadMax) * Math.exp(-this.def.spreadRecovery * dt);
+    this.abre = 0;
+  }
 
+  update(dt: number): 'reload-finished' | null {
+    this.descansar(dt);
     if (this.reloading) {
       this.reloadTimer -= dt;
       if (this.reloadTimer <= 0) {
@@ -111,8 +134,15 @@ export class Weapon {
     if (this.ammoInMag <= 0) return 'empty';
 
     this.ammoInMag--;
-    this.cooldown = this.shotInterval;
-    this.bloom = clamp(this.bloom + this.def.spreadPerShot, 0, this.def.spreadMax);
+    // O quadro quase nunca cai no instante do tiro. Descontando o atraso do tiro seguinte, a
+    // cadencia e' a da ficha em qualquer taxa de quadros; sem isso o fuzil de 720 por minuto
+    // dava 640 a 75 fps e 700 a 144.
+    const atrasou = this.timeSinceShot < this.shotInterval + ATRASO ? Math.min(0, this.cooldown) : 0;
+    this.cooldown = atrasou + this.shotInterval;
+    // A bala sai com a dispersao de ANTES dela. Somando aqui, o tiro carregava o proprio
+    // coice: parado, com a mira no meio da cabeca a 20 m, o fuzil errava 39% dos primeiros
+    // tiros e a luneta 68%.
+    this.abre = this.def.spreadPerShot;
     this.timeSinceShot = 0;
     this.burstIndex++;
     return 'fired';
@@ -227,7 +257,7 @@ export class Weapon {
     this.cooldown = 0;
     this.reloadTimer = 0;
     this.reloading = false;
-    this.bloom = 0;
+    this.bloom = this.abre = 0;
     this.burstIndex = 0;
     this.timeSinceShot = 99;
   }

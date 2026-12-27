@@ -31,6 +31,8 @@ const CONTROLES: { titulo: string; linhas: [string[], string][] }[] = [
       [['E'], 'Segurar pra armar ou desarmar a carga. Pegar arma do chao'],
       [['G'], 'Largar a carga ou a arma da mao'],
       [['Tab'], 'Ver o placar'],
+      [['Enter'], 'Comecar a rodada, ou ir pra proxima, sem esperar'],
+      [['Espaco'], 'Quando voce cai, acelerar o resto da rodada'],
     ],
   },
   {
@@ -42,6 +44,9 @@ const CONTROLES: { titulo: string; linhas: [string[], string][] }[] = [
     ],
   },
 ];
+
+/** De quanto a quanto o campo de visao vai. */
+export const FOV: [number, number] = [80, 135];
 
 type Aba = 'jogo' | 'mira' | 'imagem' | 'som';
 const ABAS: [Aba, string][] = [['jogo', 'Jogo'], ['mira', 'Mira'], ['imagem', 'Imagem'], ['som', 'Som']];
@@ -118,7 +123,7 @@ export class Folhas {
   private mudar(parte: Partial<Settings>): void { this.aoMudar({ ...this.ler(), ...parte }); }
 
   private regua(pai: HTMLElement, nome: string, nota: string, min: number, max: number, passo: number,
-    valor: number, mostrar: (v: number) => string, mudar: (v: number) => void): void {
+    valor: number, mostrar: (v: number) => string, mudar: (v: number) => void, digitavel = false): void {
     const l = el('label', 'ajuste', pai);
     const t = el('span', '', l);
     el('b', '', t, nome);
@@ -126,13 +131,37 @@ export class Folhas {
     const i = el('input', '', l);
     i.type = 'range';
     i.min = String(min); i.max = String(max); i.step = String(passo); i.value = String(valor);
-    const o = el('output', 'h-num', l, mostrar(valor));
     const pintar = (): void => i.style.setProperty('--v', String((Number(i.value) - min) / (max - min)));
     pintar();
+    if (!digitavel) {
+      const o = el('output', 'h-num', l, mostrar(valor));
+      i.addEventListener('input', () => {
+        pintar();
+        o.textContent = mostrar(Number(i.value));
+        mudar(Number(i.value));
+      });
+      return;
+    }
+    // O numero exato, pra quem traz o dele de outro jogo: a regua nao para em 1,27.
+    const o = el('input', 'h-num', l);
+    o.type = 'text';
+    o.inputMode = 'decimal';
+    o.value = mostrar(valor);
+    o.setAttribute('aria-label', pt(nome));
     i.addEventListener('input', () => {
       pintar();
-      o.textContent = mostrar(Number(i.value));
+      o.value = mostrar(Number(i.value));
       mudar(Number(i.value));
+    });
+    o.addEventListener('focus', () => o.select());
+    o.addEventListener('keydown', (e) => { if (e.key === 'Enter') o.blur(); });
+    o.addEventListener('change', () => {
+      const v = parseFloat(o.value.replace(',', '.'));
+      if (Number.isFinite(v)) valor = Math.round(Math.min(max, Math.max(min, v)) * 1000) / 1000;
+      o.value = mostrar(valor);
+      i.value = String(valor);
+      pintar();
+      mudar(valor);
     });
   }
 
@@ -167,8 +196,14 @@ export class Folhas {
 
   private jogo(p: HTMLElement): void {
     const s = this.ler();
-    this.regua(p, 'Sensibilidade do mouse', '', 0.1, 4, 0.05, s.sensitivity, (v) => v.toFixed(2).replace('.', ','), (v) => this.mudar({ sensitivity: v }));
-    this.regua(p, 'Campo de visao', 'Maior mostra mais dos lados e deixa o alvo menor.', 60, 110, 1, s.fov, (v) => `${v}\u00b0`, (v) => this.mudar({ fov: v }));
+    const virgula = (v: number): string => (Math.round(v * 100) === v * 100 ? v.toFixed(2) : String(v)).replace('.', ',');
+    this.regua(p, 'Sensibilidade do mouse', 'Na mesma conta dos outros jogos de tiro tatico: digite o numero que voce usa la\'.',
+      0.1, 8, 0.05, s.sensitivity, virgula, (v) => this.mudar({ sensitivity: v }), true);
+    this.regua(p, 'Sensibilidade ao mirar', 'Em 1, a mira anda o mesmo tanto na tela com ou sem luneta.',
+      0.3, 2, 0.05, s.sensMira, virgula, (v) => this.mudar({ sensMira: v }), true);
+    this.escolha(p, 'Botao direito', [['segura', 'Segurar'], ['alterna', 'Alternar']], s.miraAlterna ? 'alterna' : 'segura', (v) => this.mudar({ miraAlterna: v === 'alterna' }));
+    this.chave(p, 'Mouse sem aceleracao', 'O mesmo gesto gira sempre o mesmo tanto. Alguns navegadores nao deixam.', s.mouseCru, (v) => this.mudar({ mouseCru: v }));
+    this.regua(p, 'Campo de visao', 'Maior mostra mais dos lados e deixa o alvo menor.', ...FOV, 1, s.fov, (v) => `${v}\u00b0`, (v) => this.mudar({ fov: v }));
     this.chave(p, 'Girar com o mouse na borda', 'So\' vale quando o navegador nao deixa capturar o mouse.', s.edgeTurn, (v) => this.mudar({ edgeTurn: v }));
   }
 

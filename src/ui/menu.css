@@ -202,7 +202,9 @@
 .ajuste { display: grid; grid-template-columns: 1fr 13em 4.2em; align-items: center; gap: 1.4em; padding: 1em 0; border-bottom: 1px solid rgba(243, 239, 230, 0.1); }
 .ajuste b { display: block; font-size: 1.2em; font-weight: 650; }
 .ajuste small { display: block; margin-top: 0.2em; font-size: 1.04em; line-height: 1.35; color: var(--cal-fraca); }
-.ajuste output { font-size: 1.35em; text-align: right; text-shadow: none; }
+.ajuste output, .ajuste input[type='text'] { font-size: 1.35em; text-align: right; text-shadow: none; }
+.ajuste input[type='text'] { width: 100%; padding: 0.15em 0.3em; border: 0; background: rgba(243, 239, 230, 0.1); color: inherit; }
+.ajuste input[type='text']:focus { background: rgba(243, 239, 230, 0.24); }
 .ajuste.chave { grid-template-columns: 1fr 3.6em; cursor: pointer; }
 .ajuste input[type='range'] { appearance: none; width: 100%; height: 1.7em; background: none; cursor: pointer; }
 .ajuste input[type='range']::-webkit-slider-runnable-track { height: 0.42em; background: linear-gradient(90deg, var(--cal) calc(var(--v) * 100%), rgba(243, 239, 230, 0.2) 0); }

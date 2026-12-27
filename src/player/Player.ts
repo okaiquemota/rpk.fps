@@ -1,12 +1,25 @@
 import * as THREE from 'three';
 import { CAMERA, PLAYER, TACTICAL } from '../config';
-import { clamp, damp } from '../core/math';
+import { clamp, damp, fovEmPe } from '../core/math';
 import type { Input } from '../core/Input';
 import type { Level } from '../world/Level';
 import { canStandAt, moveCharacter } from '../world/Physics';
 import { Weapon, type SpreadContext } from '../weapons/Weapon';
 import { BASE_STATS, type Stats, type Upgrade } from './Stats';
 import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs';
+
+/**
+ * O que levar tiro faz com quem leva, jogador ou bot: a mira pula (radianos) e a perna freia.
+ * Uma conta so' pros dois. Por um bom tempo so' o jogador sentia, e acertar primeiro nao
+ * valia nada contra um bot: ele seguia andando e mirando como se nada fosse.
+ */
+export function trancoDaMira(dano: number, comColete: boolean): number {
+  return Math.min(dano * TACTICAL.aimPunch * (comColete ? TACTICAL.aimPunchColete : 1), TACTICAL.aimPunchMax);
+}
+/** O freio solta aos poucos: um degrau de volta aos 100% dava um tranco a cada bala. */
+export function freioDoTiro(resta: number): number {
+  return 1 - (1 - TACTICAL.tagSlow) * (resta / TACTICAL.tagTime);
+}
 
 export interface PlayerEvents {
   onFootstep(): void;
@@ -25,8 +38,15 @@ export class Player {
 
   yaw = 0;
   pitch = 0;
-  sensitivity = 1;
-  baseFov: number = CAMERA.fov;
+  /** Em graus por ponto do mouse, dividido por `CAMERA.grauPorPonto`. */
+  sensitivity: number = CAMERA.sensibilidade;
+  /** Por cima da de cima, com a arma no olho: 1 mantem o mesmo passo na tela em qualquer zoom. */
+  sensNaMira = 1;
+  /** Vertical, em graus. */
+  baseFov = fovEmPe(CAMERA.fov);
+  /** Quanto o campo de visao encolheu agora pela mirada, e quanto abriu pela corrida (graus). */
+  private zoom = 1;
+  private abreCorrendo = 0;
 
   health: number = PLAYER.maxHealth;
   armor = 0;
@@ -78,7 +98,7 @@ export class Player {
 
   constructor(private level: Level, private events: PlayerEvents) {
     this.camera = new THREE.PerspectiveCamera(
-      CAMERA.fov, window.innerWidth / window.innerHeight, CAMERA.near, CAMERA.far,
+      this.baseFov, window.innerWidth / window.innerHeight, CAMERA.near, CAMERA.far,
     );
     for (const id of WEAPON_ORDER) {
       this.weapons.set(id, new Weapon(WEAPON_DEFS[id], id === 'pistol', this.stats));
@@ -97,10 +117,7 @@ export class Player {
     if (this.tactical) {
       const scoped = this.weapon.def.scoped && this.adsAmount > 0.5 ? 0.55 : 1;
       const gait = this.crouching ? TACTICAL.crouchMult : this.walking ? TACTICAL.walkMult : 1;
-      // O freio de tomar tiro solta aos poucos: degrau de 45% pra 100% num
-      // quadro dava o tranco de voltar a andar a cada bala.
-      const tag = 1 - (1 - TACTICAL.tagSlow) * (this.tagTimer / TACTICAL.tagTime);
-      return TACTICAL.speedRun * this.weapon.def.moveMult * gait * scoped * tag;
+      return TACTICAL.speedRun * this.weapon.def.moveMult * gait * scoped * freioDoTiro(this.tagTimer);
     }
     const base = this.crouching ? PLAYER.speedCrouch
       : this.sprinting ? PLAYER.speedSprint
@@ -201,13 +218,24 @@ export class Player {
   edgeTurnY = 0;
   edgeTurnEnabled = true;
 
+  /** Quanto a mira gira por ponto do mouse agora, sobre o que gira sem zoom. */
+  private get passoDaMira(): number {
+    const meio = Math.PI / 360;
+    // O mesmo tanto de mouse anda o mesmo tanto de TELA. Era um 0.65 fixo: serve pro ferro do
+    // fuzil, mas na luneta (4x) cada ponto do mouse pulava 7 cm num alvo a 50 m.
+    const daLente = Math.tan(this.baseFov * this.zoom * meio) / Math.tan(this.baseFov * meio);
+    return daLente * (1 + (this.sensNaMira - 1) * this.adsAmount);
+  }
+
   updateLook(input: Input, dt: number): void {
-    const scale = 0.0022 * this.sensitivity * (1 - this.adsAmount * 0.35);
+    const passo = this.passoDaMira;
+    const scale = CAMERA.grauPorPonto * (Math.PI / 180) * this.sensitivity * passo;
     this.yaw -= input.mouseDX * scale;
     this.pitch -= input.mouseDY * scale;
 
     // Setas viram mira completa quando o mouse nao pode ser capturado.
-    const arrow = 2.1 * this.sensitivity * (1 - this.adsAmount * 0.35) * dt;
+    const semMouse = clamp(this.sensitivity / CAMERA.sensibilidade, 0.4, 2.5) * passo;
+    const arrow = 2.1 * semMouse * dt;
     if (input.isDown('ArrowLeft')) this.yaw += arrow;
     if (input.isDown('ArrowRight')) this.yaw -= arrow;
     if (input.isDown('ArrowUp')) this.pitch += arrow;
@@ -225,7 +253,7 @@ export class Player {
     if (this.edgeTurnEnabled && input.fallback && input.pointerInside && pointerActive) {
       this.edgeTurnX = edgeRamp(input.pointerNX);
       this.edgeTurnY = edgeRamp(input.pointerNY);
-      const speed = EDGE_TURN_SPEED * this.sensitivity * (1 - this.adsAmount * 0.4) * dt;
+      const speed = EDGE_TURN_SPEED * semMouse * dt;
       this.yaw -= this.edgeTurnX * speed;
       this.pitch -= this.edgeTurnY * speed * 0.65;
     }
@@ -344,7 +372,10 @@ export class Player {
     }
 
     // ---- gravidade + colisao ----
-    this.velocity.y = Math.max(this.velocity.y - PLAYER.gravity * dt, -PLAYER.maxFallSpeed);
+    // Metade do puxao antes de andar e metade depois: a altura do pulo e' a mesma em qualquer
+    // taxa de quadros (inteiro antes, ia de 88 cm a 30 fps ate' 98 a 240).
+    const puxao = PLAYER.gravity * dt * 0.5;
+    this.velocity.y = Math.max(this.velocity.y - puxao, -PLAYER.maxFallSpeed);
     this.lastFallSpeed = this.velocity.y;
 
     const wasGrounded = this.grounded;
@@ -353,6 +384,7 @@ export class Player {
       this.level.paraCorpo, dt, PLAYER.stepHeight,
     );
     this.grounded = result.grounded;
+    if (!this.grounded) this.velocity.y -= puxao;
 
     if (!wasGrounded && this.grounded) {
       const force = Math.abs(this.lastFallSpeed);
@@ -412,12 +444,15 @@ export class Player {
     const strafe = this.velocity.x * -Math.sin(this.yaw + Math.PI / 2) + this.velocity.z * -Math.cos(this.yaw + Math.PI / 2);
     this.camera.rotation.z = damp(this.camera.rotation.z, clamp(strafe * 0.001, -0.008, 0.008), 15, dt);
 
-    // FOV: mirar fecha, correr abre um pouco.
-    const def = this.weapon.def;
-    const sprintBoost = this.sprinting ? 4 : 0;
-    const targetFov = this.baseFov * lerpZoom(def.adsZoom, this.adsAmount) + sprintBoost;
-    if (Math.abs(this.camera.fov - targetFov) > 0.01) {
-      this.camera.fov = damp(this.camera.fov, targetFov, 12, dt);
+    // FOV: mirar fecha, correr abre um pouco. O zoom nasce e termina com a mirada; o amortecedor
+    // e' curto, so' pra trocar de arma com a mira feita nao piscar. Com o antigo, por cima do
+    // `adsAmount`, a imagem ainda fechava 0,15 s depois de a arma chegar no olho.
+    const a = this.adsAmount;
+    this.zoom = damp(this.zoom, 1 + (this.weapon.def.adsZoom - 1) * a * a * (3 - 2 * a), 45, dt);
+    this.abreCorrendo = damp(this.abreCorrendo, this.sprinting ? 4 : 0, 12, dt);
+    const fov = this.baseFov * this.zoom + this.abreCorrendo;
+    if (Math.abs(this.camera.fov - fov) > 0.01) {
+      this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
   }
@@ -495,12 +530,13 @@ export class Player {
    */
   takeTacticalHit(health: number, armorLost: number, from: THREE.Vector3): void {
     if (!this.alive) return;
+    const comColete = this.armor > 0;
     this.armor = Math.max(0, this.armor - armorLost);
     if (this.armor <= 0) this.helmet = false;
     this.health -= health;
     this.timeSinceDamage = 0;
     this.tagTimer = TACTICAL.tagTime;
-    const punch = Math.min(health * TACTICAL.aimPunch, 0.06);
+    const punch = trancoDaMira(health, comColete);
     this.recoilPitchTarget += punch;
     this.recoilYawTarget += (Math.random() - 0.5) * punch;
 
@@ -541,8 +577,6 @@ export class Player {
     this.camera.updateProjectionMatrix();
   }
 }
-
-const lerpZoom = (zoom: number, t: number): number => 1 + (zoom - 1) * t;
 
 /** Radianos por segundo no extremo da tela. */
 const EDGE_TURN_SPEED = 3.4;

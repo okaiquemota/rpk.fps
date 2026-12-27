@@ -365,9 +365,15 @@ export class HUD {
     this.crosshair.style.display = on ? 'none' : '';
   }
 
-  /** `spread` em radianos vira abertura da mira em pixels. */
-  setCrosshairSpread(spread: number, ads: number): void {
-    const px = this.mira.dinamica ? Math.round(clamp(spread * 620, 0, 34) * 2) / 2 : 0;
+  /**
+   * Abre a mira ate' onde os tiros vao, de verdade: `spread` em radianos, medido na tela pelo
+   * campo de visao (vertical, graus) de agora. Cinco em cada seis balas caem dentro dela; o
+   * resto passa um pouco, porque o limite exato deixaria a mira enorme por causa de poucas.
+   */
+  setCrosshairSpread(spread: number, ads: number, fov: number): void {
+    const tela = window.innerHeight;
+    const abre = Math.tan(spread * 0.6) / Math.tan(fov * Math.PI / 360) * tela * 0.5;
+    const px = this.mira.dinamica ? Math.round(clamp(abre, 0, tela * 0.05) * 2) / 2 : 0;
     if (px !== this.last.spread) {
       this.last.spread = px;
       this.crosshair.style.setProperty('--spread', `${px}px`);

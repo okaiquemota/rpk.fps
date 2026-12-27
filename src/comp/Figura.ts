@@ -127,7 +127,7 @@ const DESCANSO = { arma: [0.1, -0.2, -0.24], giro: [-0.5, 1.02] } as const;
 /** O centro da mochila da carga fica isto abaixo do peito (a geometria nasce em y=1.2). */
 const PACK_ALTURA = 1.32;
 
-/** Quanto o corpo encolhe agachado: as caixas de acerto do `Bot` usam o mesmo numero. */
+/** Quanto o corpo encolhe agachado: o olho do `Bot` desce pela mesma conta. */
 export const CROUCH_SCALE = 0.72;
 
 const _peito = new THREE.Vector3();

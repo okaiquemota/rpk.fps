@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { luzDoLugar } from '../world/luz';
-import { AABB, clamp, damp, randRange } from '../core/math';
-import { COMBAT, TOMBO } from '../config';
+import { clamp, damp, randRange } from '../core/math';
+import { TOMBO } from '../config';
 import type { Golpe } from '../comp/Boneco';
+import { corpoSemOssos, Silhueta } from '../comp/silhueta';
 import type { Level } from '../world/Level';
 import { moveCharacter } from '../world/Physics';
 import { ENEMY_DEFS, type EnemyDef, type EnemyKind } from './EnemyTypes';
@@ -77,7 +78,11 @@ export class Enemy {
   readonly group = new THREE.Group();
   readonly position = new THREE.Vector3();
   readonly velocity = new THREE.Vector3();
-  readonly aabb = new AABB();
+  /** O que a bala acerta: o corpo que se ve', com ou sem modelo. */
+  readonly silhueta = new Silhueta((s) => {
+    if (this.corpo) this.corpo.corpo.contorno(s);
+    else corpoSemOssos(s, this.position, this.group.rotation.y, this.def.height, this.def.radius / 0.36);
+  });
 
   health: number;
   maxHealth: number;
@@ -140,8 +145,7 @@ export class Enemy {
 
     // Proporcoes em fracao da altura, empilhadas sem buraco entre as partes:
     //   pernas 0 -> 0.42 | torso 0.42 -> 0.80 | cabeca 0.80 -> 0.97
-    // O topo do torso precisa encostar na cabeca, senao o boneco fica "quebrado"
-    // e a hitbox de headshot (COMBAT.headHeightFraction) deixa de bater com o visual.
+    // O topo do torso precisa encostar na cabeca, senao o boneco fica "quebrado".
     const legH = H * 0.42;
     const bodyH = H * 0.38;
     const headH = H * 0.17;
@@ -233,14 +237,11 @@ export class Enemy {
 
   private syncTransform(): void {
     this.group.position.copy(this.position);
-    this.aabb.setFromFootprint(
-      this.position.x, this.position.y, this.position.z, this.def.radius, this.def.height,
-    );
+    this.silhueta.mexeu(this.position, this.def.height);
   }
 
   get isAlive(): boolean { return this.state !== 'dying' && this.state !== 'dead'; }
   get isTargetable(): boolean { return this.isAlive && this.state !== 'spawning'; }
-  get headMinY(): number { return this.position.y + this.def.height * COMBAT.headHeightFraction; }
 
   center(out = new THREE.Vector3()): THREE.Vector3 {
     return out.set(this.position.x, this.position.y + this.def.height * 0.55, this.position.z);

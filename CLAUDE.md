@@ -47,7 +47,7 @@ Leia o do arquivo antes de mexer; aqui fica so' o caminho.
 | `src/player/` | `Player`, `Stats` (melhorias), `CorpoDoJogador` (a sombra dele em vida, o corpo na morte), `CameraDaMorte` |
 | `src/weapons/` | regras: `WeaponDefs`, `Weapon`, `Combat`. Na mao: `ViewModel`, `WeaponModels`, `vestidas`, `acabamento`, `empunhaduras`, `gestos`, `mao`, `bracos`, `WeaponAnimator`, `armaDeCaixas`. No mundo: `armasDeFora`, `pegadas` |
 | `src/enemies/` | `EnemyTypes`, `Enemy`, `EnemyManager`, `EnemyBodies`, `Projectile` |
-| `src/comp/` | `Competitive` (a partida), `Bot`, `plano` (rotas, postos, esconderijos), `arremesso`, `Grenades`, `BotBodies`, `Figura` (o combatente visto de fora), `Boneco` (a queda), `Carga` |
+| `src/comp/` | `Competitive` (a partida), `Bot`, `plano` (rotas, postos, esconderijos), `arremesso`, `Grenades`, `BotBodies`, `Figura` (o combatente visto de fora), `silhueta` (onde a bala pega nele), `Boneco` (a queda), `Carga` |
 | `src/fx/` | `Effects` e uma familia por arquivo (tabela no topo dele) |
 | `src/som/` | `catalogo` (a mesa), `tiros`, `batidas`, `vozes`, `porto`, `banda`, `dsp`, `Fundicao` + `forja`, `Mesa`, `Musica`, `Ambiente` |
 | `src/ui/` | `HUD`, `CompHUD`, `Placar`, `Screens` + `Ajustes`, `Perfil`, `mira`, `icones`, `weaponIcons`, `texto`, `fonte`, `Minimap`, `Compass`, `WorldMarkers`, `PerfMeter`; `hud.css`, `menu.css` |
@@ -77,6 +77,9 @@ Leia o do arquivo antes de mexer; aqui fica so' o caminho.
   o `index.html` so' tem os lugares. Setter compara antes de escrever: roda todo quadro.
 - **Melhoria entre ondas:** uma entrada em `UPGRADES` (`Stats.ts`) mexendo num campo de
   `Stats`; quem consome ja' esta' ligado. Temperos de onda: `MODIFIERS`.
+- **Ajuste novo:** o campo em `Settings` (`Screens.ts`) e a linha em `Ajustes.ts`. Mudou o SENTIDO
+  de um valor que ja' fica salvo? Suba `VERSAO` e converta em `atualizar`, senao quem ja' joga
+  acorda com outra mira.
 - **Som novo:** uma ficha em `CATALOGO` e um metodo em `AudioManager` (`core/Audio.ts`).
 - **Superficie nova:** uma receita em `receitas.ts`. **Peca de cenario:** `pecas.ts`.
 - **Modo novo:** `GameMode` (`Game.ts`), arranjo no `Level`, entrada em `MODOS`
@@ -393,7 +396,14 @@ Regras que custaram uma partida de teste cada:
 - **A carga nao fica presa com o jogador AFK.** Quem largou com `G` nao repega por 2 s, e os
   bots vao buscar. O lobo solitario nunca e' o portador.
 - **Morte e' espectador**, pelos olhos e com a arma do aliado. `revive` seria voltar no meio da
-  rodada; `respawn` apagaria a partida.
+  rodada; `respawn` apagaria a partida. Caiu o ultimo, a camera fica no corpo DELE e depois na
+  carga armada (`Game.filmarQueda`), num lugar de onde se ve' os dois (`CameraDaMorte.ve`).
+- **Metade da partida era espera** (48% do tempo: quem morre espera 23 s em media, mais 5 de
+  intervalo e 9 de compra). Enter comeca a rodada ou vai pra proxima; Espaco, depois de cair,
+  corre o resto a `COMP.pressa` vezes. Sao varios passos CURTOS por quadro (`Game.acelerar`): um
+  comprido mudaria a fisica e a pontaria dos bots.
+- **Quem fecha a loja e' `Competitive.closeBuy`**, nunca so' a tela dela: rodada que acabava com a
+  loja aberta deixava o mouse solto na seguinte.
 - **A loja solta o mouse** (`pointerFree`), senao sair do pointer lock parecia Esc e pausava.
 - **Nascer olhando pro CAMINHO**, nao pro objetivo (`lookAlongPath`).
 - Arma de inimigo nao aparece no placar.
@@ -413,6 +423,11 @@ Regras que custaram uma partida de teste cada:
   voo da granada, espalhadas pelos quadros do gesto. E a pontaria nem era o problema: as
   explosivas iam pra morto e pra area vazia, a 25-56 m de qualquer um. ONDE e QUANDO decidem.
 - **Clarao da' pra desviar** (`BotSkill.desvia`), e o do aliado e' avisado no radio.
+- **Rajada curta em qualquer distancia**, e entre uma e outra `esquiva` e' a chance de andar de
+  lado. Ele freia (`FREADA`) antes de a arma poder atirar: atirando andando, nenhum tiro acerta.
+  Pistola e submetralhadora andam sempre.
+- **Levar tiro atrapalha a mira dele tambem** (`onHurt`), e o colete segura parte. Pente vazio com
+  o inimigo perto e' hora da pistola.
 - **Ouvir manda.** Tiro 50 m, passo 17, armar e desarmar 24 (`BOTS.hear*`). Sem isso um
   defensor desarmou do lado de um atacante parado, e foi o que originou esta parte toda.
 
@@ -436,7 +451,9 @@ Medido em 83 rodadas so' de bots (nivel normal), 10 amostras por segundo:
 - parado de cara pra parede: 2.7% do tempo antes do palmo pra fora, 0.4% depois;
 - levou tiro de lado ou de costas: 71 de 72 viraram em 1 s;
 - parado colado num aliado (menos de 1.5 m): 1.3% do tempo;
-- o ataque ganha 54 a 57% das rodadas (+-6, em mais de 200) e planta em pouco mais da metade.
+- o ataque ganha 52% das rodadas (+-6, em 306) e planta em pouco mais da metade;
+- duelo de fuzil a 10 m, do instante em que ele te ve' ate' te matar: 1.5 s no facil, 1.0 no
+  normal, 0.7 no dificil. A 20 m: 2.0, 1.4 e 1.0.
 
 ### O corpo
 
@@ -444,6 +461,10 @@ Medido em 83 rodadas so' de bots (nivel normal), 10 amostras por segundo:
 PELE: quem manda em posicao, mira e caixa de acerto continua sendo o `Bot`. Tudo ou nada: faltando
 um arquivo, todos voltam pro corpo de caixas.
 
+- **A bala acerta o corpo DESENHADO** (`silhueta.ts`): uma capsula por osso, lida so' quando um tiro
+  passa perto. Eram duas caixas em volta dos pes: correndo de lado ou agachado, ate' nove decimos
+  do rosto que se via ficavam fora delas. Hoje sobra fora 1 a 5% da cabeca de frente e ate' 17% de
+  lado (cabelo). Bala contra parede segue sendo caixa.
 - **Cada personagem chega em quatro pecas e sai uma malha.** Cada vertice vai pra posicao de
   repouso JA' deformada, porque as pecas usam bind poses diferentes.
 - O three limpa o nome do osso (`UpperArm.L` vira `UpperArmL`), e o modelo olha pra +Z.
@@ -470,9 +491,34 @@ sao FRACAO da velocidade alvo por segundo, por isso arma pesada muda a velocidad
 resposta. Contra-strafe para em 50 ms, contra ~200 ms soltando: a diferenca e' a tecnica. No ar
 so' se acrescenta ate' `airWishSpeed`: freia e curva, nao arranca.
 
+- Queda em meio passo: o pulo da' 0.99 m em qualquer taxa de quadros (ia de 0.88 a 0.98).
+- Agachado o corpo tem 1.3 m, como os bots. Com 1.05 o olho ficava atras ate' do bloco mais baixo.
 - Mouse capturado, Ctrl+tecla e' do jogo (agachar e' Ctrl). Ctrl+W, so' em tela cheia
   (`TECLAS_PRESAS`); fora dela, o `beforeunload` pergunta.
 - `WEAPON_DEFS.moveMult` pesa a arma; o bot usa a mesma conta.
+
+## Mouse e campo de visao
+
+- **Sensibilidade na unidade que os taticos dividem** (`CAMERA.grauPorPonto`, 0.022 grau por ponto):
+  quem joga digita o numero que ja' usa. A conta antiga valia 5.73 vezes esta.
+- **O campo de visao e' o DEITADO em 16:9**; `fovEmPe` converte pro vertical do three (106 sao 73.5).
+- Mirando, o mesmo gesto anda o mesmo tanto na TELA em qualquer arma, vezes a "sensibilidade ao mirar".
+- O mouse e' pedido CRU, sem a aceleracao do sistema. Quem nao sabe recusa, e ai' vale o comum. O
+  evento `pointerlockerror` chega DEPOIS do `catch`, com o segundo pedido ja' feito: por isso o prazo.
+- Roda de alta resolucao pica um clique em varios eventos: `Input.onWheel` junta antes de trocar de arma.
+
+## O tiro
+
+O que a mira promete, a bala cumpre. Parado e mirando na cabeca, o primeiro tiro de pistola, fuzil,
+Desert Eagle e luneta acerta sempre, de 10 a 45 m. Antes, a 45 m, o fuzil acertava 55% e a luneta 4%.
+
+- **A bala sai com a dispersao de ANTES dela.** O `bloom` cresce depois do tiro; somando antes, cada
+  tiro carregava o proprio coice.
+- **A cadencia e' a da ficha em qualquer fps**: o atraso do quadro e' descontado do tiro seguinte.
+  Sem isso o fuzil de 720 por minuto dava de 640 a 707.
+- **Clique um tico adiantado fica guardado** (`GATILHO.guarda`) e sai na hora; troca de arma o apaga.
+  Sem ele, clicando no ritmo da mao, a pistola engolia de 20 a 50% dos tiros.
+- Pente vazio recarrega sozinho, e arma guardada segue descansando (`Weapon.descansar`).
 
 ## Recuo
 
@@ -486,12 +532,12 @@ cheio, em graus):
 
 | arma      | sobe | abre | razao V/H |
 |-----------|------|------|-----------|
-| pistola   | 2.2  | 3.3  | 0.67      |
-| deagle    | 3.2  | 2.5  | 1.30      |
-| smg       | 4.0  | 6.3  | 0.63      |
+| pistola   | 2.2  | 3.3  | 0.66      |
+| deagle    | 3.2  | 2.9  | 1.10      |
+| smg       | 4.0  | 6.0  | 0.67      |
 | fuzil     | 5.5  | 8.3  | 0.67      |
-| escopeta  | 2.0  | 0.4  | 4.71      |
-| sniper    | 3.3  | 0.2  | 15.8      |
+| escopeta  | 2.0  | 0.3  | 6.0       |
+| sniper    | 3.3  | 0.3  | 11        |
 
 A razao e' o que faz o padrao ser aprendivel: nas automaticas ela mora perto de 0.65. Mexa em
 `recoilPitch` e `recoilYaw` juntos; `recoilRecovery` mexe nos dois de uma vez. Meca na pagina, e
@@ -535,6 +581,9 @@ aquecimento cobrir os materiais.
 - Em GLSL: `smoothstep(a, b)` com `a > b` e' indefinido, e `fwidth` zero pede `max(.., 1e-5)`.
 - `PCFSoftShadowMap` nao existe mais no r185: cai em `PCFShadowMap` e enche o console.
 - Pointer lock nao funciona em navegador headless.
+- **Tecla que aperta botao do menu chega tambem no jogo**: os dois ouvem a janela, e o menu primeiro.
+  Enter pra jogar pulava a fase de compra. Quem trata a tecla para a propagacao dela, e entrar em
+  `playing` limpa o `Input`.
 
 ## Como testar
 

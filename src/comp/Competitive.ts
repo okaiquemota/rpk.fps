@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BOTS, COMP, ECONOMY, GRENADES, MELEE, MORTE, TOMBO, type BotLevel, type LENTA } from '../config';
-import { AABB, clamp, pick, randRange, rayAABB } from '../core/math';
+import { clamp, pick, randRange } from '../core/math';
 import type { AudioManager } from '../core/Audio';
 import type { Effects } from '../fx/Effects';
 import { Solta } from '../fx/largadas';
@@ -17,8 +17,9 @@ import { armaDeFora } from '../weapons/armasDeFora';
 import { angleDiff, Bot, pontoDeAparicao, type BotSkill, type BotWorld } from './Bot';
 import type { GrenadeKind, GrenadeOwner, GrenadeSystem } from './Grenades';
 import { HOLDS, REGIAO_SITE, RETOMADA, ROTAS, ROTAS_DO_SITE, Terreno, UTIL_DEFESA, type Cell, type Lance } from './plano';
+import { corpoSemOssos, Silhueta } from './silhueta';
 import { otherTeam, tacticalDamage, type Agent, type HitGroup, type Team } from './types';
-import { precoNaLoja, type BuyItem, type BuyState, type CompHUD, type Destaque, type Vivo } from '../ui/CompHUD';
+import { precoNaLoja, type BuyItem, type BuyState, type CompHUD, type Destaque, type Dica, type Vivo } from '../ui/CompHUD';
 import type { HUD } from '../ui/HUD';
 import type { RadarDot } from '../ui/Minimap';
 import type { ComoAcabou, DadosDoPlacar, RodadaJogada, ScoreRow } from '../ui/Placar';
@@ -54,11 +55,10 @@ interface Fighter {
   diedThisRound: boolean;
 }
 
-/** O jogador visto pelos bots e pelo CombatSystem: so' caixas e posicao. */
+/** O jogador visto pelos bots. A cabeca dele fica no olho da camera: quem ve' e' visto. */
 class PlayerAgent implements Agent {
   readonly id = 0;
-  readonly head = new AABB();
-  readonly body = new AABB();
+  readonly silhueta = new Silhueta((s) => corpoSemOssos(s, this.p.position, this.p.yaw, this.p.bodyHeight));
   team: Team = 'atk';
   inMatch = false;
   constructor(private p: Player, public name: string) {}
@@ -69,14 +69,7 @@ class PlayerAgent implements Agent {
   eye(out: THREE.Vector3): THREE.Vector3 {
     return out.set(this.p.position.x, this.p.position.y + this.p.eyeHeight, this.p.position.z);
   }
-  sync(): void {
-    const p = this.p.position;
-    const h = this.p.bodyHeight;
-    this.head.min.set(p.x - 0.15, p.y + h - 0.3, p.z - 0.15);
-    this.head.max.set(p.x + 0.15, p.y + h + 0.02, p.z + 0.15);
-    this.body.min.set(p.x - 0.28, p.y, p.z - 0.28);
-    this.body.max.set(p.x + 0.28, p.y + h - 0.3, p.z + 0.28);
-  }
+  sync(): void { this.silhueta.mexeu(this.p.position, this.p.bodyHeight); }
 }
 
 type Phase = 'idle' | 'freeze' | 'live' | 'planted' | 'end' | 'over';
@@ -114,6 +107,10 @@ export interface CompKeys {
   digito: number;
   /** R com a loja aberta: leva a sugestao inteira. */
   rapida: boolean;
+  /** Enter: chega de esperar a compra, ou o intervalo. */
+  pronto: boolean;
+  /** Espaco, fora da rodada: acelera ate' o fim dela. */
+  acelera: boolean;
 }
 
 /** Tudo que o competitivo precisa do Game. */
@@ -233,6 +230,10 @@ export class Competitive implements BotWorld {
   // ---- jogador ----
   private spectating: Bot | null = null;
   private deadTimer = 0;
+  /** Time caido inteiro: o ultimo que voce assistia, ha' quanto tempo, e se a camera ja' foi pra carga. */
+  private ultimo: Bot | null = null;
+  private desdeUltimo = 0;
+  private naCarga = false;
   private flashAmount = 0;
   private useHeld = 0;
   private buyTimeLeft = 0;
@@ -272,6 +273,13 @@ export class Competitive implements BotWorld {
   get elenco(): readonly Bot[] { return this.bots; }
   get playerTeam(): Team { return this.you.team; }
   get playerSpectating(): Bot | null { return this.spectating; }
+  /** Sem mais ninguem de pe' pra assistir, a tela fica no corpo do ultimo ou na carga armada. */
+  get corpoNaTela(): Bot | null { return this.naCarga ? null : this.ultimo; }
+  get cargaNaTela(): THREE.Vector3 | null { return this.naCarga ? this.bombPos : null; }
+  /** Onde esta' o que a tela mostra: o centro do radar e o nome da regiao. */
+  get lugarNaTela(): THREE.Vector3 {
+    return this.spectating?.position ?? this.cargaNaTela ?? this.ultimo?.position ?? this.host.player.position;
+  }
   get buyOpenAllowed(): boolean { return this.canBuyNow(this.you); }
   /** Numeros do jogador pra tela final e pra carreira. */
   get playerStats(): Omit<Fighter, 'bot' | 'dmgFrom'> { return this.you; }
@@ -318,7 +326,7 @@ export class Competitive implements BotWorld {
     this.host.ui.show(false);
     this.host.ui.closeBuy();
     this.host.player.frozen = false;
-    this.spectating = null;
+    this.largarPlateia();
   }
 
   private makeFighter(id: number, name: string, team: Team, bot: Bot | null): Fighter {
@@ -374,7 +382,7 @@ export class Competitive implements BotWorld {
     this.defuseProgress = 0;
     this.plantProgress = 0;
     this.planter = null;
-    this.spectating = null;
+    this.largarPlateia();
     this.armouRodada = null;
     this.desarmouRodada = null;
     this.host.ui.setSpectate(null, this.you.team);
@@ -486,7 +494,9 @@ export class Competitive implements BotWorld {
     this.phase = 'end';
     this.phaseTime = COMP.roundEndDelay;
     const loser = otherTeam(winner);
-    this.host.ui.closeBuy();
+    // Pelo `closeBuy` daqui, que prende o mouse de volta: rodada que acabava com a loja aberta
+    // deixava o cursor solto na seguinte.
+    this.closeBuy();
     this.host.player.frozen = false;
     this.planter = null;
     this.defuser = null;
@@ -591,6 +601,11 @@ export class Competitive implements BotWorld {
     // ---- fases ----
     this.phaseTime -= dt;
     this.buyTimeLeft -= dt;
+    if (keys.pronto && this.podePular) {
+      this.phaseTime = 0;
+      this.buyTimeLeft = Math.min(this.buyTimeLeft, COMP.buyTime);
+      this.closeBuy();
+    }
     if (this.phase === 'freeze' && this.phaseTime <= 0) {
       this.phase = 'live';
       this.phaseTime = COMP.roundTime;
@@ -624,7 +639,7 @@ export class Competitive implements BotWorld {
 
     // ---- jogador ----
     this.updatePlayerActions(dt, keys);
-    this.updateSpectate(dt, keys.click);
+    this.updateSpectate(dt, keys.click, keys.acelera);
 
     // ---- carga caida/plantada: pisca ----
     if (this.bombState === 'planted') {
@@ -1087,9 +1102,9 @@ export class Competitive implements BotWorld {
       const b = victim.bot;
       antes = b.health;
       b.health -= health;
+      b.onHurt(from, this.time, health, b.armor > 0);
       b.armor = Math.max(0, b.armor - armorLost);
       if (b.armor <= 0) b.helmet = false;
-      b.onHurt(from, this.time);
       morreu = b.health <= 0;
     } else {
       const p = this.host.player;
@@ -1920,19 +1935,16 @@ export class Competitive implements BotWorld {
     let closest = this.level.tocar(origin, dir, max, _n);
     const parede = this.level.tocada;
     let hit: Agent | null = null;
-    let head = false;
+    let group: HitGroup = 'chest';
     for (const a of this.enemiesOf(bot.team)) {
       if (!a.alive) continue;
-      const th = rayAABB(origin, dir, a.head, closest);
-      if (th >= 0 && th < closest) { closest = th; hit = a; head = true; }
-      const tb = rayAABB(origin, dir, a.body, closest);
-      if (tb >= 0 && tb < closest) { closest = tb; hit = a; head = false; }
+      const t = a.silhueta.toca(origin, dir, closest, weapon.isMelee ? MELEE.folga : 0);
+      if (t >= 0) { closest = t; hit = a; group = a.silhueta.grupo; }
     }
     const ponto = _b.copy(origin).addScaledVector(dir, closest);
     if (hit) {
       const victim = this.fighterOf(hit)!;
       const attacker = this.fighters.find((f) => f.bot === bot) ?? null;
-      const group = head ? 'head' : groupFromY(ponto.y, hit);
       this.host.effects.blood(ponto, dir, group === 'head');
       if (victim === this.you) this.host.audio.hitFlesh(group === 'head');
       this.applyWeapon(attacker, victim, def, group, closest, 1, bot.eye(_d), ponto);
@@ -2094,25 +2106,58 @@ export class Competitive implements BotWorld {
   // espectador
   // ==================================================================
 
-  private updateSpectate(dt: number, click: boolean): void {
-    const p = this.host.player;
+  /** Espaco liga e desliga, e o que ficou vale pras proximas mortes da partida. */
+  private acelera = false;
+  /** O resto da rodada esta' correndo acelerado agora? Quem multiplica o tempo e' o `Game`. */
+  get apressado(): boolean {
+    return this.acelera && this.valendo && !this.host.player.alive && this.deadTimer >= MORTE.assiste;
+  }
+  private get valendo(): boolean { return this.phase === 'live' || this.phase === 'planted'; }
+  /** Enter corta a espera: a da compra na hora, a do intervalo depois de dar pra ler quem venceu. */
+  private get podePular(): boolean {
+    return this.phase === 'freeze' || (this.phase === 'end' && this.phaseTime < COMP.roundEndDelay - 0.8);
+  }
+  private get dicaDoEnter(): Dica[] {
+    if (!this.podePular) return [];
+    const acabou = this.us >= COMP.roundsToWin || this.them >= COMP.roundsToWin;
+    return [['Enter', this.phase === 'freeze' ? 'Comecar agora' : acabou ? 'Ver o resultado' : 'Proxima rodada']];
+  }
+
+  private largarPlateia(): void {
+    this.spectating = null;
+    this.ultimo = null;
+    this.naCarga = false;
+  }
+
+  private updateSpectate(dt: number, click: boolean, acelera: boolean): void {
+    const { player: p, ui } = this.host;
     if (p.alive || this.phase === 'freeze') {
-      if (this.spectating) { this.spectating = null; this.host.ui.setSpectate(null, this.you.team); }
+      if (this.spectating) ui.setSpectate(null, this.you.team);
+      this.largarPlateia();
       return;
     }
     this.deadTimer += dt;
+    if (acelera && this.valendo) {
+      // Antes da hora, a pressa tambem pula a camera da morte.
+      this.acelera = this.deadTimer < MORTE.assiste || !this.acelera;
+      this.deadTimer = Math.max(this.deadTimer, MORTE.assiste);
+    }
     if (this.deadTimer < (click ? MORTE.pula : MORTE.assiste) && !this.spectating) return;
     const vivos = this.bots.filter((b) => b.alive && b.team === this.you.team);
     if (vivos.length === 0) {
-      if (this.spectating) { this.spectating = null; this.host.ui.setSpectate(null, this.you.team); }
-      return;
-    }
-    if (!this.spectating || !this.spectating.alive || click) {
+      if (this.spectating) { this.ultimo = this.spectating; this.desdeUltimo = 0; }
+      this.spectating = null;
+      this.desdeUltimo += dt;
+      if (this.phase === 'planted' && (!this.ultimo || this.desdeUltimo > MORTE.assiste)) this.naCarga = true;
+    } else if (!this.spectating || !this.spectating.alive || click) {
       const i = this.spectating ? vivos.indexOf(this.spectating) : -1;
       this.spectating = vivos[(i + 1) % vivos.length]!;
-      this.host.ui.setSpectate(this.spectating.name, this.you.team);
-      this.host.ui.hideDeath();
+      ui.hideDeath();
     }
+    const dicas: Dica[] = [];
+    if (vivos.length > 1) dicas.push(['Clique', 'troca']);
+    if (this.valendo) dicas.push(['Espaco', this.acelera ? `volta ao normal (${COMP.pressa}x)` : 'acelera']);
+    ui.setSpectate(this.spectating?.name ?? 'Seu time caiu', this.you.team, [...dicas, ...this.dicaDoEnter]);
   }
 
   // ==================================================================
@@ -2122,7 +2167,7 @@ export class Competitive implements BotWorld {
   private updateHud(): void {
     const ui = this.host.ui;
     const p = this.host.player;
-    const visto = this.spectating?.position ?? p.position;
+    const visto = this.lugarNaTela;
     if (this.phase !== 'planted') {
       const t = Math.max(0, Math.ceil(this.phaseTime));
       this.relogio = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
@@ -2139,11 +2184,13 @@ export class Competitive implements BotWorld {
       vivos(this.you.team), vivos(otherTeam(this.you.team)));
     ui.setMoney(this.you.money);
     this.host.hud.setRegiao(this.map.regionAt(visto.x, visto.z));
-    ui.setBuyHint(this.buyTimeLeft > 0 && !ui.buyOpen && this.canBuyNow(this.you) ? Math.ceil(this.buyTimeLeft) : null);
+    ui.setDicas(!p.alive ? [] : this.buyTimeLeft > 0 && !ui.buyOpen && this.canBuyNow(this.you)
+      ? [['B', `Abrir a loja <span class="h-num">${Math.ceil(this.buyTimeLeft)} s</span>`], ...this.dicaDoEnter] : this.dicaDoEnter);
     // Progresso de quem esta' armando/desarmando, visivel pro jogador so' se
-    // for ele (ou o bot que ele assiste).
+    // for ele, o bot que ele assiste, ou a carga que ele vigia sem mais ninguem de pe'.
     const meu = this.planter === this.you || this.defuser === this.you;
-    const assistido = this.spectating && (this.planter?.bot === this.spectating || this.defuser?.bot === this.spectating);
+    const assistido = this.naCarga
+      || (this.spectating && (this.planter?.bot === this.spectating || this.defuser?.bot === this.spectating));
     if (!meu && assistido) {
       if (this.planter) ui.setProgress('Armando a carga', this.plantProgress / COMP.plantTime, COMP.plantTime);
       else if (this.defuser) {
@@ -2249,11 +2296,4 @@ function falloffOf(def: WeaponDef, distance: number): number {
   if (distance >= def.falloffEnd) return def.falloffMin;
   const t = (distance - def.falloffStart) / (def.falloffEnd - def.falloffStart);
   return 1 + (def.falloffMin - 1) * t;
-}
-
-function groupFromY(y: number, a: Agent): HitGroup {
-  const f = (y - a.position.y) / Math.max(a.height, 0.01);
-  if (f >= 0.6) return 'chest';
-  if (f >= 0.45) return 'stomach';
-  return 'legs';
 }

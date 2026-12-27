@@ -59,7 +59,11 @@ export interface WeaponDef {
   spreadHip: number;
   spreadAds: number;
   spreadMoving: number;
-  /** Quanto cada tiro abre a mira e quao rapido ela fecha. */
+  /**
+   * Quanto cada tiro abre a mira pros SEGUINTES (o proprio sai com a de antes dele), e quao
+   * rapido ela fecha: fracao por segundo, como as outras voltas do jogo. No fuzil, segurar
+   * o gatilho estabiliza em 0.012; na Desert Eagle, 0.6 s de espera devolvem o tiro limpo.
+   */
   spreadPerShot: number;
   spreadMax: number;
   spreadRecovery: number;
@@ -109,7 +113,7 @@ export const WEAPON_DEFS = {
     damage: 26, pellets: 1, rpm: 380, automatic: false,
     magSize: 14, reserveMax: -1, startReserve: -1, reloadTime: 1.15,
     spreadHip: 0.014, spreadAds: 0.003, spreadMoving: 0.02,
-    spreadPerShot: 0.012, spreadMax: 0.095, spreadRecovery: 0.09,
+    spreadPerShot: 0.018, spreadMax: 0.095, spreadRecovery: 7,
     recoilPitch: 0.037, recoilYaw: 0.034, recoilRamp: 1.6, recoilSway: 0.9, recoilRecovery: 6.5, burstReset: 0.35,
     kickback: 0.08,
     range: 90, falloffStart: 28, falloffEnd: 70, falloffMin: 0.5,
@@ -123,8 +127,8 @@ export const WEAPON_DEFS = {
     damage: 21, pellets: 1, rpm: 720, automatic: true,
     magSize: 30, reserveMax: 240, startReserve: 120, reloadTime: 1.75,
     spreadHip: 0.022, spreadAds: 0.004, spreadMoving: 0.03,
-    spreadPerShot: 0.0105, spreadMax: 0.14, spreadRecovery: 0.075,
-    recoilPitch: 0.04, recoilYaw: 0.044, recoilRamp: 4.0, recoilSway: 0.44, recoilRecovery: 4.6, burstReset: 0.3,
+    spreadPerShot: 0.0075, spreadMax: 0.14, spreadRecovery: 6,
+    recoilPitch: 0.0365, recoilYaw: 0.041, recoilRamp: 4.0, recoilSway: 0.44, recoilRecovery: 4.6, burstReset: 0.3,
     kickback: 0.06,
     range: 140, falloffStart: 45, falloffEnd: 110, falloffMin: 0.6,
     adsZoom: 0.62, adsTime: 0.16, scoped: false, unlockWave: 2,
@@ -137,7 +141,7 @@ export const WEAPON_DEFS = {
     damage: 58, pellets: 1, rpm: 190, automatic: false,
     magSize: 7, reserveMax: 56, startReserve: 28, reloadTime: 1.5,
     spreadHip: 0.02, spreadAds: 0.004, spreadMoving: 0.035,
-    spreadPerShot: 0.038, spreadMax: 0.13, spreadRecovery: 0.11,
+    spreadPerShot: 0.062, spreadMax: 0.13, spreadRecovery: 5,
     recoilPitch: 0.078, recoilYaw: 0.051, recoilRamp: 1.2, recoilSway: 1.3, recoilRecovery: 5.4, burstReset: 0.4,
     kickback: 0.16,
     range: 100, falloffStart: 30, falloffEnd: 75, falloffMin: 0.6,
@@ -151,8 +155,8 @@ export const WEAPON_DEFS = {
     damage: 15, pellets: 1, rpm: 950, automatic: true,
     magSize: 35, reserveMax: 280, startReserve: 140, reloadTime: 1.5,
     spreadHip: 0.026, spreadAds: 0.011, spreadMoving: 0.022,
-    spreadPerShot: 0.0095, spreadMax: 0.15, spreadRecovery: 0.08,
-    recoilPitch: 0.023, recoilYaw: 0.037, recoilRamp: 5.5, recoilSway: 0.62, recoilRecovery: 5.0, burstReset: 0.3,
+    spreadPerShot: 0.0055, spreadMax: 0.15, spreadRecovery: 7,
+    recoilPitch: 0.022, recoilYaw: 0.037, recoilRamp: 5.5, recoilSway: 0.62, recoilRecovery: 5.0, burstReset: 0.3,
     kickback: 0.045,
     range: 70, falloffStart: 18, falloffEnd: 55, falloffMin: 0.45,
     adsZoom: 0.75, adsTime: 0.12, scoped: false, unlockWave: 3,
@@ -166,8 +170,8 @@ export const WEAPON_DEFS = {
     magSize: 5, reserveMax: 40, startReserve: 20, reloadTime: 2.8,
     // Sem mirar ela e' quase inutil de proposito: e' a troca por um tiro que
     // mata qualquer coisa de qualquer distancia.
-    spreadHip: 0.11, spreadAds: 0.0005, spreadMoving: 0.13,
-    spreadPerShot: 0.06, spreadMax: 0.22, spreadRecovery: 0.2,
+    spreadHip: 0.15, spreadAds: 0.0005, spreadMoving: 0.13,
+    spreadPerShot: 0.06, spreadMax: 0.22, spreadRecovery: 4,
     recoilPitch: 0.099, recoilYaw: 0.034, recoilRamp: 1.0, recoilSway: 2.1, recoilRecovery: 3.2, burstReset: 0.8,
     kickback: 0.26,
     range: 220, falloffStart: 200, falloffEnd: 220, falloffMin: 0.95,
@@ -180,8 +184,8 @@ export const WEAPON_DEFS = {
     kind: 'gun', compSlot: 1, price: 1050, compDamage: 26, armorPen: 0.5, killReward: 900, moveMult: 0.88,
     damage: 14, pellets: 9, rpm: 78, automatic: false,
     magSize: 6, reserveMax: 60, startReserve: 24, reloadTime: 2.2,
-    spreadHip: 0.075, spreadAds: 0.045, spreadMoving: 0.09,
-    spreadPerShot: 0.013, spreadMax: 0.12, spreadRecovery: 0.12,
+    spreadHip: 0.088, spreadAds: 0.051, spreadMoving: 0.09,
+    spreadPerShot: 0.02, spreadMax: 0.12, spreadRecovery: 5,
     recoilPitch: 0.063, recoilYaw: 0.051, recoilRamp: 1.0, recoilSway: 1.6, recoilRecovery: 4.0, burstReset: 0.5,
     kickback: 0.21,
     range: 45, falloffStart: 8, falloffEnd: 26, falloffMin: 0.22,

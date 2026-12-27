@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { PLAYER, FIREFIGHT, WAVES, TACTICAL, GRENADES, LENTA, MELEE, MORTE, QUALIDADES } from '../config';
-import { AABB, clamp, damp, randRange } from './math';
+import { COMP, PLAYER, FIREFIGHT, GATILHO, WAVES, TACTICAL, GRENADES, LENTA, MELEE, MORTE, QUALIDADES } from '../config';
+import { AABB, clamp, damp, fovEmPe, randRange } from './math';
 import { Input } from './Input';
 import { AudioManager } from './Audio';
 import { Level } from '../world/Level';
@@ -74,6 +74,9 @@ const _sol = new THREE.Vector3();
 const _giro = new THREE.Quaternion();
 const _throwAt = new THREE.Vector3();
 const _throwVel = new THREE.Vector3();
+const _olhava = new THREE.Vector2();
+/** Radianos que a mira girou na medida em que o `ViewModel` espera o arrasto da arma. */
+const ARRASTO = 1 / 0.0022;
 /** A que distancia do olho o clarao e o tracer nascem, em metros. */
 const MUZZLE_WORLD_DISTANCE = 0.85;
 /** Uma linha explicando cada tempero de onda, na hora que ele aparece. */
@@ -111,6 +114,8 @@ export class Game {
   /** Vivo, so' a sombra dele; morto, o corpo que cai e a camera que mostra a queda. */
   private corpo: CorpoDoJogador;
   private camMorte = new CameraDaMorte();
+  /** O corpo do ultimo aliado, ou a carga, que ela esta' mostrando no lugar do seu. */
+  private filmando: Bot | THREE.Vector3 | null = null;
   /** Assistindo: a recarga do aliado, e pra onde ele olhava no quadro anterior. */
   private recarregava = false;
   private olhava = new THREE.Vector2();
@@ -152,6 +157,8 @@ export class Game {
   private _state: GameState = 'menu';
   private get state(): GameState { return this._state; }
   private set state(s: GameState) {
+    // A tecla que apertou "Jogar" ou "Continuar" e' do menu: o Enter dali pulava a compra.
+    if (s === 'playing' && this._state !== s) this.input.endFrame();
     this._state = s;
     // Fora da partida o teclado e' da pagina: Tab anda pelos botoes, espaco
     // aperta. Jogando, as mesmas teclas sao placar e pulo.
@@ -169,7 +176,12 @@ export class Game {
   private pos: Pos;
   private fluidez = new Fluidez();
   private autoResolution = true;
-  private accumulatedLook = { dx: 0, dy: 0 };
+  private arrasta = new THREE.Vector2();
+  /** Quanto o clique guardado ainda vale (s). */
+  private gatilho = 0;
+  /** Mirando, quando o botao direito alterna em vez de segurar. */
+  private mirando = false;
+  private miraAlterna = false;
 
   private score = 0;
   private kills = 0;
@@ -271,6 +283,9 @@ export class Game {
       onWeaponSwitch: (id) => {
         this.audio.weaponSwitch(id);
         this.viewModel.setWeapon(id);
+        // O clique e a mirada eram da outra arma.
+        this.gatilho = 0;
+        this.mirando = false;
       },
     });
 
@@ -562,10 +577,12 @@ export class Game {
 
   private applySettings(s: Settings): void {
     this.player.sensitivity = s.sensitivity;
+    this.player.sensNaMira = s.sensMira;
     this.player.edgeTurnEnabled = s.edgeTurn;
-    this.player.baseFov = s.fov;
-    this.player.camera.fov = s.fov;
+    this.player.baseFov = this.player.camera.fov = fovEmPe(s.fov);
     this.player.camera.updateProjectionMatrix();
+    this.input.mouseCru = s.mouseCru;
+    this.miraAlterna = s.miraAlterna;
     this.audio.volume = s.volume;
     this.audio.volumeDaMusica = s.musica;
     this.audio.fone = s.fone;
@@ -1117,7 +1134,8 @@ export class Game {
     const weapon = player.weapon;
 
     // --- mirar ---
-    player.updateAds(dt, this.input.isMouseDown(2));
+    if (this.miraAlterna && this.input.wasMousePressed(2)) this.mirando = !this.mirando;
+    player.updateAds(dt, this.miraAlterna ? this.mirando : this.input.isMouseDown(2));
 
     // Congelado (tempo de compra, armando a carga): nada de atirar.
     if (player.frozen) return;
@@ -1144,24 +1162,18 @@ export class Game {
       return;
     }
 
-    // --- recarregar ---
-    if (this.input.wasPressed('KeyR') && weapon.startReload()) {
+    // --- recarregar: no R, no clique com o pente vazio, ou sozinha quando ele acaba ---
+    const clicou = this.input.wasMousePressed(0);
+    if (clicou && weapon.isMagEmpty && !weapon.reloading) this.audio.dryFire();
+    if ((this.input.wasPressed('KeyR') || weapon.pedeRecarga || (clicou && weapon.isMagEmpty)) && weapon.startReload()) {
       this.viewModel.onReloadStart(weapon.reloadTime, weapon.isMagEmpty);
     }
 
     // --- atirar ---
-    const wantsFire = weapon.def.automatic
-      ? this.input.isMouseDown(0)
-      : this.input.wasMousePressed(0);
-
-    if (wantsFire) {
-      const result = weapon.tryFire();
-      if (result === 'fired') {
-        this.fireShot();
-      } else if (result === 'empty' && this.input.wasMousePressed(0)) {
-        this.audio.dryFire();
-        if (weapon.startReload()) this.viewModel.onReloadStart(weapon.reloadTime, weapon.isMagEmpty);
-      }
+    this.gatilho = clicou ? GATILHO.guarda : this.gatilho - dt;
+    if ((this.gatilho > 0 || (weapon.def.automatic && this.input.isMouseDown(0))) && weapon.tryFire() === 'fired') {
+      this.gatilho = 0;
+      this.fireShot();
     }
   }
 
@@ -1365,7 +1377,7 @@ export class Game {
       }
     } else if (this.state === 'playing' || this.state === 'dead') {
       dt *= this.ritmo.passo(cru);
-      this.update(dt);
+      if (this.apressado) this.acelerar(dt); else this.update(dt);
     } else if (this.state === 'menu') {
       this.vitrine.update(dt);
     }
@@ -1373,6 +1385,22 @@ export class Game {
     this.render();
     this.input.endFrame();
   };
+
+  private get apressado(): boolean { return this.mode === 'comp' && this.state === 'playing' && this.comp.apressado; }
+
+  /**
+   * Fora da rodada, com pressa: varios passos curtos no mesmo quadro, porque um comprido mudaria
+   * a fisica e a pontaria dos bots. Numa maquina fraca ele acelera o que der.
+   */
+  private acelerar(dt: number): void {
+    const passos = Math.ceil(dt * COMP.pressa * 60);
+    const limite = performance.now() + 12;
+    for (let i = 0; i < passos && (i === 0 || this.apressado) && performance.now() < limite; i++) {
+      this.update(dt * COMP.pressa / passos);
+      // As teclas deste quadro ja' foram lidas: sem isto, cada uma valeria varias vezes.
+      this.input.endFrame();
+    }
+  }
 
   /** O que o som precisa a cada quadro: onde esta' o ouvido, que lugar e' esse, e como voce esta'. */
   private soar(dt: number): void {
@@ -1390,7 +1418,7 @@ export class Game {
       audio.tensao(vivos === 0 ? 0.05 : 0.2 + Math.min(vivos, 10) * 0.035 + Math.min(perto, 5) * 0.09 + (1 - clamp(vida, 0, 1)) * 0.3);
     }
     audio.quadro(dt, {
-      escala: this.ritmo.escala, fechado: this.level.fechado(p.x, p.z), vida: player.alive || de ? vida : 0, estaleiro: this.level.isTactical,
+      escala: this.ritmo.escala, pressa: this.apressado, fechado: this.level.fechado(p.x, p.z), vida: player.alive || de ? vida : 0, estaleiro: this.level.isTactical,
     });
   }
 
@@ -1406,9 +1434,7 @@ export class Game {
       if (this.input.wasPressed('KeyF')) this.toggleFullscreen();
       if (this.input.wasPressed('F3')) this.perf.toggle();
 
-      this.accumulatedLook.dx = this.input.mouseDX;
-      this.accumulatedLook.dy = this.input.mouseDY;
-
+      _olhava.set(player.yaw, player.pitch);
       // No competitivo morto continua 'playing' (assistindo); a loja aberta
       // tambem segura a mira e o gatilho.
       if (player.alive && !this.compHud.buyOpen) {
@@ -1416,10 +1442,16 @@ export class Game {
         this.handleCombatInput(dt);
       } else {
         player.updateAds(dt, false);
+        this.gatilho = 0;
+        this.mirando = false;
       }
+      // O arrasto da arma sai do ANGULO que a mira girou, e nao dos pontos do mouse: com
+      // eles, baixar a sensibilidade deixava a arma mais mole no mesmo giro.
+      this.arrasta.set(angleDiff(player.yaw, _olhava.x), _olhava.y - player.pitch).multiplyScalar(ARRASTO);
       player.updateMovement(this.input, dt);
       this.updateThrow(dt);
 
+      for (const w of player.weapons.values()) if (w !== player.weapon) w.descansar(dt);
       player.weapon.update(dt);
 
       // combo esfria se voce parar de matar
@@ -1438,6 +1470,8 @@ export class Game {
           click: this.input.wasMousePressed(0),
           digito,
           rapida: this.input.wasPressed('KeyR'),
+          pronto: this.input.wasPressed('Enter') || this.input.wasPressed('NumpadEnter'),
+          acelera: this.input.wasPressed('Space'),
         });
         // A partida pode ter acabado dentro do update.
         if (this.state !== 'playing') return;
@@ -1499,7 +1533,8 @@ export class Game {
 
     _playerBox.setFromFootprint(
       player.position.x, player.position.y, player.position.z,
-      PLAYER.radius, player.alive ? PLAYER.heightStand : 0.5,
+      // Agachado atras do caixote, a bala que passa por cima dele passa por cima de voce.
+      PLAYER.radius, player.alive ? player.bodyHeight : 0.5,
     );
     for (const hit of this.projectiles.update(dt, this.level.colliders, _playerBox)) {
       if (hit.hitPlayer) player.takeDamage(hit.damage, hit.position);
@@ -1521,19 +1556,11 @@ export class Game {
       const baque = this.corpo.onde(_corpo);
       if (baque > 3) this.audio.corpoNoChao(_corpo, clamp(baque / 8, 0.35, 1));
     }
-    if (this.camMorte.ativa) {
-      if (player.alive || assistido) {
-        this.camMorte.parar();
-        player.camera.fov = player.baseFov;
-        player.camera.updateProjectionMatrix();
-      } else this.camMorte.update(dt, player.camera, _corpo, this.effects.shakeOffset, this.level);
-    }
-    if (assistido) assistido.verPelosOlhos(player.camera);
+    this.filmarQueda(dt, assistido);
     this.compHud.prenderMorte(this.camMorte.algozNaTela(player.camera));
     this.markers.update(dt, player.camera);
     if (this.mode === 'comp') {
-      const centro = assistido ? assistido.position : player.position;
-      this.minimap.update(centro, assistido ? assistido.yaw : player.yaw, [], [], this.comp.radarDots());
+      this.minimap.update(this.comp.lugarNaTela, assistido ? assistido.yaw : player.yaw, [], [], this.comp.radarDots());
     } else {
       this.minimap.update(player.position, player.yaw, this.enemies.enemies, this.pickups.positions);
     }
@@ -1549,6 +1576,36 @@ export class Game {
     this.updateHud(dt);
   }
 
+  /**
+   * Quem caiu: a camera recua pra mostrar a queda e, no competitivo, passa pro olho do aliado
+   * assistido. Quando cai o ultimo, ela fica no corpo DELE e depois na carga armada: voltar
+   * pro olho de quem ja' tinha morrido era uma cena parada, como se ele estivesse de pe'.
+   */
+  private filmarQueda(dt: number, assistido: Bot | null): void {
+    const { player, camMorte } = this;
+    const { camera } = player;
+    if (player.alive || assistido) {
+      this.filmando = null;
+      if (camMorte.ativa) {
+        camMorte.parar();
+        camera.fov = player.baseFov;
+        camera.updateProjectionMatrix();
+      }
+      assistido?.verPelosOlhos(camera);
+      return;
+    }
+    const corpo = this.mode === 'comp' ? this.comp.corpoNaTela : null;
+    const carga = this.mode === 'comp' ? this.comp.cargaNaTela : null;
+    const alvo = corpo ?? carga;
+    if (alvo && alvo !== this.filmando) {
+      corpo?.verPelosOlhos(camera);
+      camMorte.comecar(camera, corpo ? corpo.position : carga!, null, null, this.level, !corpo);
+    }
+    this.filmando = alvo;
+    if (corpo) corpo.ondeCaiu(_corpo); else if (carga) _corpo.copy(carga);
+    camMorte.update(dt, camera, _corpo, this.effects.shakeOffset, this.level);
+  }
+
   /** A arma na tela: a sua, ou a do aliado que voce assiste, com os gestos dele. */
   private moverArma(dt: number, de: Bot | null, scoped: boolean): void {
     const { player, viewModel } = this;
@@ -1556,12 +1613,10 @@ export class Game {
     viewModel.setWeapon(w.def.id);
     if (de && w.reloading && !this.recarregava) viewModel.onReloadStart(w.reloadTime, w.isMagEmpty);
     this.recarregava = w.reloading;
-    let { dx, dy } = this.accumulatedLook;
+    let { x: dx, y: dy } = this.arrasta;
     if (de) {
-      // O giro dele, convertido no que o mouse teria andado: a arma arrasta igual.
-      const pixels = 1 / 0.0022;
-      dx = clamp(angleDiff(de.yaw, this.olhava.x) * pixels, -60, 60);
-      dy = clamp((this.olhava.y - de.pitch) * pixels, -60, 60);
+      dx = clamp(angleDiff(de.yaw, this.olhava.x) * ARRASTO, -60, 60);
+      dy = clamp((this.olhava.y - de.pitch) * ARRASTO, -60, 60);
       this.olhava.set(de.yaw, de.pitch);
     }
     viewModel.update(dt, {
@@ -1613,7 +1668,9 @@ export class Game {
     const vivo = player.alive || !!assistido;
     this.hud.root.classList.toggle('caido', !vivo);
     this.pos.perigo = damp(this.pos.perigo, vivo ? clamp(1 - vida / 0.35, 0, 1) : 0, 6, dt);
-    this.pos.apagado = damp(this.pos.apagado, vivo ? 0 : 1, 3, dt);
+    // Vigiando a carga a cor volta: e' ela que ainda pode ganhar a rodada.
+    const vigia = this.mode === 'comp' && !!this.comp.cargaNaTela;
+    this.pos.apagado = damp(this.pos.apagado, vivo || vigia ? 0 : 1, 3, dt);
 
     // So' o topo da tela muda entre os modos (quem escolhe e' o CSS, por
     // `data-modo`). Mira, giro de borda e lista de armas valem em todos.
@@ -1633,7 +1690,7 @@ export class Game {
 
     this.hud.setEdgeTurn(player.edgeTurnX, player.edgeTurnY);
     const { weapon: naTela, spreadContext, weapons } = assistido ?? player;
-    this.hud.setCrosshairSpread(naTela.currentSpread(spreadContext, TACTICAL.spread), assistido ? 0 : player.adsAmount);
+    this.hud.setCrosshairSpread(naTela.currentSpread(spreadContext, TACTICAL.spread), assistido ? 0 : player.adsAmount, player.camera.fov);
     this.hud.setWeaponSlots(this.armasNaMao(weapons), naTela.def.id);
   }
 

@@ -6,7 +6,11 @@
 export const PLAYER = {
   radius: 0.34,
   heightStand: 1.75,
-  heightCrouch: 1.05,
+  /**
+   * Era 1.05: o olho ia a 91 cm, atras da borda ate' do bloco mais baixo do estaleiro (90), e
+   * agachar em qualquer cobertura era olhar pra ela. Os bots sempre agacharam nesta altura.
+   */
+  heightCrouch: 1.3,
   eyeOffset: 0.14, // quanto o olho fica abaixo do topo da capsula
   crouchLerp: 12, // velocidade da transicao de agachar
 
@@ -52,11 +56,21 @@ export const PLAYER = {
 } as const;
 
 export const CAMERA = {
-  fov: 85,
+  /**
+   * Campo de visao DEITADO numa tela 16:9, que e' como os jogos de tiro mostram (`fovEmPe`
+   * converte pro vertical do three). Era 85 em pe', ou 117 deitado: o alvo aparecia um
+   * quinto menor do que em qualquer outro do genero, no mesmo monitor.
+   */
+  fov: 106,
+  /**
+   * Quantos graus a mira gira por ponto do mouse com sensibilidade 1. E' a conta que os jogos
+   * de tiro tatico dividem, entao o numero que a pessoa usa la' serve aqui. A antiga valia
+   * 5.73 desta: a volta inteira cabia em 9 cm de mesa.
+   */
+  grauPorPonto: 0.022,
+  sensibilidade: 2.5,
   near: 0.05,
   far: 300,
-  adsFovScale: 0.72, // fov quando mira
-  adsTime: 0.14,
   pitchLimit: Math.PI / 2 - 0.02,
   bobFrequency: 10,
   /**
@@ -142,7 +156,7 @@ export const FLUIDEZ = {
 
 export const COMBAT = {
   headshotMultiplier: 2.4,
-  headHeightFraction: 0.78, // acima disso do corpo do inimigo conta como cabeca
+  headHeightFraction: 0.78, // acima disso do alvo de treino conta como cabeca
   maxRange: 220,
   hitmarkerTime: 0.26,
 } as const;
@@ -203,6 +217,8 @@ export const MORTE = {
   /** Metros atras e acima do corpo. */
   recuo: 2.6,
   altura: 1.6,
+  /** Com o time todo caido, a camera vai pra carga armada, estas vezes mais longe. */
+  naCarga: 1.8,
   /** Segundos de JOGO ate' chegar la' (a camera lenta estica isto). */
   sai: 0.6,
   fov: 58,
@@ -285,10 +301,27 @@ export const TACTICAL = {
   /** Multiplicadores da dispersao — ver `Weapon.currentSpread`. */
   spread: { stand: 0.32, move: 3.4, crouch: 0.72, air: 3.2 },
   /** Freio por tomar tiro: fracao da velocidade no impacto, que volta a 100% ao longo de `tagTime`. */
-  tagSlow: 0.45,
-  tagTime: 0.45,
-  /** Quanto a mira pula por ponto de dano levado (radianos). */
-  aimPunch: 0.0016,
+  tagSlow: 0.6,
+  tagTime: 0.4,
+  /**
+   * Quanto a mira pula por ponto de dano levado (radianos), o que o colete deixa passar
+   * disso, e o teto. Era 2,5 graus por tiro de fuzil, com ou sem colete: quem levava o
+   * primeiro nao respondia mais, e o colete nao comprava firmeza nenhuma.
+   */
+  aimPunch: 0.0014,
+  aimPunchColete: 0.45,
+  aimPunchMax: 0.035,
+} as const;
+
+/** O dedo no gatilho, em qualquer modo e com qualquer arma. */
+export const GATILHO = {
+  /**
+   * Clique dado um tico antes de a arma poder atirar fica guardado por isto (s) e sai na
+   * hora. Sem ele, clicando no ritmo da mao, a pistola engolia metade dos tiros.
+   */
+  guarda: 0.16,
+  /** Pente vazio: quanto depois do ultimo tiro a recarga comeca sozinha. */
+  recarga: 0.22,
 } as const;
 
 /** Golpes de faca. */
@@ -298,6 +331,8 @@ export const MELEE = {
   heavyCooldown: 1.0,
   /** Pelas costas: dano multiplicado. */
   backstabMult: 3,
+  /** O golpe varre: quanto (m) ele pega em volta da linha da mira. */
+  folga: 0.14,
 } as const;
 
 /** Rodadas, tempos e placar. */
@@ -323,6 +358,8 @@ export const COMP = {
   defuseRange: 1.6,
   /** Pausa mostrando quem venceu, antes da proxima rodada. */
   roundEndDelay: 5,
+  /** Fora da rodada, Espaco acelera o jogo isto aqui. Medido: quem morria esperava 20 s em media, e ate' 43. */
+  pressa: 4,
   /** Raio da explosao da bomba; dentro dele a morte e' certa no centro. */
   bombRadius: 22,
   bombDamage: 500,
@@ -397,10 +434,6 @@ export const HITGROUPS = {
   chest: 1,
   stomach: 1.25,
   legs: 0.75,
-  /** Fracoes da altura do corpo onde cada regiao comeca (de baixo pra cima). */
-  stomachFrom: 0.45,
-  chestFrom: 0.6,
-  headFrom: 0.8,
 } as const;
 
 /**
@@ -442,10 +475,17 @@ export const BOTS = {
   memory: 3.2,
   /** Quanto sobra da cegueira pra quem virou o rosto a tempo (`desvia` e' a chance, por nivel). */
   flashDesviado: 0.3,
+  /**
+   * `reaction` (s) ate' o primeiro tiro; `aimError` de quanto a mira comeca torta (rad), e
+   * encolhe a `settle` por segundo ate' `aimFloor`; `turn` rad/s; `head`, `desvia` e `esquiva`
+   * sao chances: de mirar na cabeca, de virar do clarao e de andar de lado entre as rajadas;
+   * `spray` e' quanto do recuo a mao segura. Medido a 10 m com o fuzil, do instante em que
+   * te ve ate' o 1o acerto e ate' matar: facil 0.9 e 1.5 s, normal 0.6 e 1.0, dificil 0.4 e 0.7.
+   */
   levels: {
-    facil: { reaction: 0.6, aimError: 0.12, aimFloor: 0.024, settle: 2.0, turn: 4.5, head: 0.12, spray: 0.3, desvia: 0.15 },
-    normal: { reaction: 0.38, aimError: 0.08, aimFloor: 0.013, settle: 3.0, turn: 7.5, head: 0.32, spray: 0.55, desvia: 0.4 },
-    dificil: { reaction: 0.24, aimError: 0.055, aimFloor: 0.007, settle: 4.3, turn: 11, head: 0.55, spray: 0.8, desvia: 0.65 },
+    facil: { reaction: 0.74, aimError: 0.15, aimFloor: 0.027, settle: 2.0, turn: 4.5, head: 0.12, spray: 0.3, desvia: 0.15, esquiva: 0.2 },
+    normal: { reaction: 0.44, aimError: 0.095, aimFloor: 0.015, settle: 3.0, turn: 7.5, head: 0.32, spray: 0.55, desvia: 0.4, esquiva: 0.6 },
+    dificil: { reaction: 0.26, aimError: 0.06, aimFloor: 0.007, settle: 4.3, turn: 11, head: 0.55, spray: 0.8, desvia: 0.65, esquiva: 0.9 },
   },
 } as const;
 

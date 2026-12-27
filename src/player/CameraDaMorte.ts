@@ -14,6 +14,7 @@ const CIMA = new THREE.Vector3(0, 1, 0);
 const FOLGA = 0.3;
 
 const _peito = new THREE.Vector3();
+const _chao = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _p2 = new THREE.Vector3();
@@ -43,27 +44,38 @@ export class CameraDaMorte {
   private lado = 1;
   private recuo = 1;
   private altura = 1;
+  /** Vezes o recuo de `MORTE`. */
+  private longe = 1;
   private algoz: Algoz | null = null;
 
-  comecar(camera: THREE.PerspectiveCamera, pes: THREE.Vector3, de: THREE.Vector3 | null, algoz: Algoz | null, level: Level): void {
+  /**
+   * `daCarga`: e' a carga armada que ela mostra. Corta direto pra la' em vez de voar pelo mapa,
+   * e fica mais longe, senao a explosao e' uma tela branca.
+   */
+  comecar(
+    camera: THREE.PerspectiveCamera, pes: THREE.Vector3, de: THREE.Vector3 | null, algoz: Algoz | null, level: Level, daCarga = false,
+  ): void {
     this.ativa = true;
-    this.t = 0;
+    this.t = daCarga ? MORTE.sai : 0;
+    this.longe = daCarga ? MORTE.naCarga : 1;
     this.olho.copy(camera.position);
     this.giro.copy(camera.quaternion);
     this.fov = camera.fov;
     this.algoz = algoz;
-    this.foco.copy(pes).setY(pes.y + 0.9);
+    this.foco.copy(pes).setY(pes.y + (daCarga ? 0 : 0.9));
 
     // De quem atirou pra ca'. Sem culpado, as costas de quem caiu.
     const origem = algoz?.position ?? de;
     if (origem) _d.subVectors(pes, origem); else camera.getWorldDirection(_d).negate();
     const rumo = Math.hypot(_d.x, _d.z) > 0.3 ? Math.atan2(_d.x, _d.z) : camera.rotation.y;
     _peito.copy(pes).setY(pes.y + 0.5);
+    _chao.copy(pes).setY(pes.y + 0.12);
     this.altura = this.teto(_peito, level);
     let melhor = -Infinity;
     for (const g of GIROS) {
       const livre = this.espaco(_peito, rumo + g, level);
       let nota = Math.min(livre, 1) * 1.4 - Math.abs(g) * 0.4;
+      if (this.ve(rumo + g, livre, level)) nota += 1.6;
       if (algoz) {
         _p.copy(algoz.position).setY(algoz.position.y + algoz.height * 0.85);
         if (level.hasLineOfSight(this.ponto(_peito, rumo + g, livre, _olho), _p)) nota += 1.1;
@@ -101,16 +113,28 @@ export class CameraDaMorte {
    */
   private espaco(de: THREE.Vector3, azimute: number, level: Level): number {
     _p2.copy(de).setY(de.y + this.altura);
+    const recuo = MORTE.recuo * this.longe;
     let livre = Infinity;
     for (const abre of [-0.24, 0, 0.24]) {
       _d.set(Math.sin(azimute + abre), 0, Math.cos(azimute + abre));
-      livre = Math.min(livre, level.tocar(_p2, _d, MORTE.recuo + FOLGA));
+      livre = Math.min(livre, level.tocar(_p2, _d, recuo + FOLGA));
     }
-    return Math.max(0.05, (livre - FOLGA) / MORTE.recuo);
+    return Math.max(0.05, (livre - FOLGA) / recuo);
+  }
+
+  /** De la' da' pra ver o que esta' no chao (`_chao`), ou tem um engradado no meio? */
+  private ve(azimute: number, k: number, level: Level): boolean {
+    return level.hasLineOfSight(this.ponto(_peito, azimute, k, _olho), _chao);
+  }
+
+  private nota(azimute: number, level: Level): number {
+    const livre = this.espaco(_peito, azimute, level);
+    return Math.min(livre, 1) + (this.ve(azimute, livre, level) ? 1 : 0);
   }
 
   private ponto(de: THREE.Vector3, azimute: number, k: number, out: THREE.Vector3): THREE.Vector3 {
-    return out.set(de.x + Math.sin(azimute) * MORTE.recuo * k, de.y + this.altura, de.z + Math.cos(azimute) * MORTE.recuo * k);
+    const recuo = MORTE.recuo * this.longe * k;
+    return out.set(de.x + Math.sin(azimute) * recuo, de.y + this.altura, de.z + Math.cos(azimute) * recuo);
   }
 
   /** Depois do `updateCamera` do jogador. `corpo`: o meio do corpo caido, agora. */
@@ -125,10 +149,12 @@ export class CameraDaMorte {
     // recuo se ajusta ao que ha' ali.
     _peito.copy(this.foco).setY(Math.max(this.foco.y, 0.2) + 0.3);
     this.altura = lerp(this.altura, this.teto(_peito, level), 1 - Math.exp(-5 * dt));
+    _chao.copy(this.foco).setY(this.foco.y + 0.12);
     const livre = this.espaco(_peito, this.azimute, level);
-    if (livre < 0.8) {
-      const a = this.espaco(_peito, this.azimute + 0.5, level), b = this.espaco(_peito, this.azimute - 0.5, level);
-      if (Math.max(a, b) > livre + 0.05) this.azimute += (a > b ? 1 : -1) * 1.8 * dt;
+    if (livre < 0.8 || !this.ve(this.azimute, livre, level)) {
+      const nota = this.nota(this.azimute, level);
+      const a = this.nota(this.azimute + 0.5, level), b = this.nota(this.azimute - 0.5, level);
+      if (Math.max(a, b) > nota + 0.05) this.azimute += (a > b ? 1 : -1) * 1.8 * dt;
     }
     this.recuo = lerp(this.recuo, livre, 1 - Math.exp(-(livre < this.recuo ? 14 : 3) * dt));
     this.ponto(_peito, this.azimute, this.recuo, _p);

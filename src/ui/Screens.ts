@@ -1,9 +1,10 @@
-import { COMP, FIREFIGHT, STORAGE_KEY, type BotLevel, type Qualidade } from '../config';
+import { CAMERA, COMP, FIREFIGHT, STORAGE_KEY, type BotLevel, type Qualidade } from '../config';
 import { detectRenderer, qualidadeSugerida } from '../core/gpu';
+import { clamp, fovDeitado } from '../core/math';
 import type { GameMode } from '../core/Game';
 import type { Team } from '../comp/types';
 import type { Upgrade } from '../player/Stats';
-import { Folhas } from './Ajustes';
+import { Folhas, FOV } from './Ajustes';
 import { MARCA } from './icones';
 import { MIRA_PADRAO, type MiraConfig } from './mira';
 import { nivelDe, nomeValido, PERFIL_VAZIO, type GanhoDeXp, type Perfil } from './Perfil';
@@ -11,7 +12,15 @@ import { ICONE_DO_TIME, montarPlacar, type DadosDoPlacar } from './Placar';
 import { el, pt } from './texto';
 
 export interface Settings {
+  /** Na unidade de `CAMERA.grauPorPonto`. */
   sensitivity: number;
+  /** Por cima dela com a arma no olho (ver `Player.sensNaMira`). */
+  sensMira: number;
+  /** Mouse sem a aceleracao do sistema, onde o navegador sabe entregar. */
+  mouseCru: boolean;
+  /** Botao direito liga e desliga a mirada, em vez de segurar. */
+  miraAlterna: boolean;
+  /** Deitado, em 16:9. */
   fov: number;
   volume: number;
   /** A musica, por cima do volume geral. */
@@ -38,7 +47,11 @@ export interface Settings {
   damageNumbers: boolean;
 }
 
+/** Sobe quando o SENTIDO de um valor salvo muda (ver `atualizar`). */
+const VERSAO = 2;
+
 export interface SaveData {
+  versao: number;
   settings: Settings;
   bestWave: number;
   bestScore: number;
@@ -47,11 +60,13 @@ export interface SaveData {
 }
 
 const DEFAULTS: SaveData = {
+  versao: VERSAO,
   // Em renderizacao por software o custo e' todo por pixel: metade da resolucao
   // sao 25% dos pixels, e e' a diferenca entre injogavel e jogavel. Quem tem
   // GPU comeca em 100%; quem ja' escolheu um valor mantem o dele.
   settings: {
-    sensitivity: 1, fov: 85, volume: 0.7, musica: 0.6, fone: true, edgeTurn: true,
+    sensitivity: CAMERA.sensibilidade, sensMira: 1, mouseCru: true, miraAlterna: false, fov: CAMERA.fov,
+    volume: 0.7, musica: 0.6, fone: true, edgeTurn: true,
     resolution: detectRenderer().software ? 0.5 : 1,
     quality: qualidadeSugerida(), autoResolution: true,
     botLevel: 'normal', mira: MIRA_PADRAO, damageNumbers: true,
@@ -86,6 +101,18 @@ const MODOS: { id: GameMode; nome: string; resumo: string; tinta: string; texto:
 ];
 
 const NIVEIS: [BotLevel, string][] = [['facil', 'Facil'], ['normal', 'Normal'], ['dificil', 'Dificil']];
+
+/**
+ * Ajustes salvos antes da versao 2: a sensibilidade tinha outra unidade e o campo de visao era
+ * o vertical. Quem tinha escolhido um valor fica com o MESMO giro e a mesma vista; quem nunca
+ * mexeu vai pro padrao novo.
+ */
+function atualizar(s: Partial<Settings>): void {
+  if (s.sensitivity === 1) delete s.sensitivity;
+  else if (s.sensitivity) s.sensitivity = Math.round(s.sensitivity * 0.0022 * (180 / Math.PI) / CAMERA.grauPorPonto * 100) / 100;
+  if (s.fov === 85) delete s.fov;
+  else if (s.fov) s.fov = clamp(Math.round(fovDeitado(s.fov)), ...FOV);
+}
 
 /** Tudo que a tela de fim precisa saber, em qualquer modo. */
 export interface FimDePartida {
@@ -174,7 +201,9 @@ export class Screens {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return structuredClone(DEFAULTS);
       const p = JSON.parse(raw) as Partial<SaveData>;
+      if ((p.versao ?? 1) < 2 && p.settings) atualizar(p.settings);
       return {
+        versao: VERSAO,
         settings: { ...DEFAULTS.settings, ...p.settings, mira: { ...MIRA_PADRAO, ...p.settings?.mira } },
         bestWave: p.bestWave ?? 0,
         bestScore: p.bestScore ?? 0,
@@ -538,6 +567,8 @@ export class Screens {
       this.pilha[j]!.focus({ preventScroll: true });
     } else if (e.key === 'Enter' && (e.target === document.body || this.pilha.includes(e.target as HTMLButtonElement))) {
       e.preventDefault();
+      // Pelo mesmo motivo do Escape: dentro da partida o Enter pula a fase de compra.
+      e.stopImmediatePropagation();
       this.jogar();
     }
   };

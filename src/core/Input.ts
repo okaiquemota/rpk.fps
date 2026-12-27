@@ -20,6 +20,13 @@
 const RETRY_INTERVAL_MS = 800;
 /** Quantas recusas seguidas ate' assumir que a captura nao vai rolar. */
 const FAILURES_BEFORE_FALLBACK = 2;
+/**
+ * De que tamanho (px) um evento da roda e' um clique inteiro dela; quanto os pedacos precisam
+ * somar pra valer um; e em quanto tempo (ms) pedaco solto prescreve.
+ */
+const RODA_CLIQUE = 50;
+const RODA_PICADA = 100;
+const RODA_ESQUECE_MS = 200;
 
 export class Input {
   private keys = new Set<string>();
@@ -28,7 +35,10 @@ export class Input {
 
   mouseDX = 0;
   mouseDY = 0;
+  /** Cliques da roda neste quadro, com sinal. */
   wheelDelta = 0;
+  private roda = 0;
+  private rodaQuando = -Infinity;
 
   private buttons = new Set<number>();
   private buttonsPressed = new Set<number>();
@@ -43,6 +53,16 @@ export class Input {
   fallback = false;
   private failedLockAttempts = 0;
   private lastLockAttempt = -Infinity;
+  /**
+   * Pedir o mouse CRU: o que a mao andou, sem a aceleracao do sistema por cima. Com ela (o
+   * Windows liga de fabrica) o mesmo gesto gira angulos diferentes conforme a pressa, e
+   * nao ha' como decorar uma mirada. Vale a partir da proxima captura.
+   */
+  mouseCru = true;
+  /** O navegador ja' disse que nao sabe entregar o mouse cru. */
+  private semCru = false;
+  /** Ate' quando o evento de erro nao conta: no pedido do mouse cru quem responde e' o `catch`. */
+  private calaErroAte = -Infinity;
   /** Posicao do ponteiro em [-1, 1] a partir do centro da janela. */
   pointerNX = 0;
   pointerNY = 0;
@@ -80,7 +100,11 @@ export class Input {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (e.repeat) return;
+    if (e.repeat) {
+      // Enter segurado no fim da partida apertaria o botao da tela que acabou de abrir.
+      if (e.code.endsWith('Enter')) e.preventDefault();
+      return;
+    }
     if (e.metaKey) return;
     // Ctrl e' AGACHAR. Com o jogo segurando o mouse, Ctrl+A/D/W/S e' andar
     // agachado, nao atalho: descartar a tecla aqui deixava o jogador sem
@@ -93,7 +117,8 @@ export class Input {
       // saida (`beforeunload`) e o bloqueio de teclado da tela cheia, no Game.
       e.preventDefault();
     }
-    if (this.emJogo && (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab')) e.preventDefault();
+    // Enter tambem: com um botao da loja em foco, ele compraria de novo.
+    if (this.emJogo && (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab' || e.code.endsWith('Enter'))) e.preventDefault();
     this.keys.add(e.code);
     this.pressedThisFrame.add(e.code);
   };
@@ -127,9 +152,21 @@ export class Input {
     this.buttons.delete(e.button);
   };
 
+  /**
+   * Junta o que a roda andou ate' dar um clique. Roda de alta resolucao e touchpad mandam o
+   * mesmo clique picado em varios quadros, e cada pedaco trocava de arma de novo.
+   */
   private onWheel = (e: WheelEvent): void => {
     if (!this.active) return;
-    this.wheelDelta += e.deltaY;
+    const agora = performance.now();
+    // Alguns navegadores contam em linhas, e nao em pixels.
+    const andou = e.deltaY * (e.deltaMode === 1 ? 33 : 1);
+    if (agora - this.rodaQuando > RODA_ESQUECE_MS || andou * this.roda < 0) this.roda = 0;
+    this.rodaQuando = agora;
+    this.roda += andou;
+    if (Math.abs(andou) < RODA_CLIQUE && Math.abs(this.roda) < RODA_PICADA) return;
+    this.wheelDelta += Math.sign(this.roda);
+    this.roda = 0;
   };
 
   private onBlur = (): void => {
@@ -155,7 +192,7 @@ export class Input {
   };
 
   private onPointerLockError = (): void => {
-    this.enterFallback();
+    if (performance.now() > this.calaErroAte) this.enterFallback();
   };
 
   private enterFallback(): void {
@@ -182,23 +219,34 @@ export class Input {
       if (this.failedLockAttempts >= FAILURES_BEFORE_FALLBACK) this.enterFallback();
     };
 
+    this.pedir(this.mouseCru && !this.semCru, onFailure);
+  }
+
+  private pedir(cru: boolean, onFailure: () => void): void {
     // requestPointerLock devolve Promise nos navegadores atuais e undefined nos
     // antigos; os dois caminhos precisam tratar a falha.
     let result: unknown;
+    // O evento chega DEPOIS do `catch`, com o segundo pedido ja' feito: por isso um prazo.
+    if (cru) this.calaErroAte = performance.now() + 1000;
     try {
-      result = this.canvas.requestPointerLock();
+      result = cru ? this.canvas.requestPointerLock({ unadjustedMovement: true }) : this.canvas.requestPointerLock();
     } catch {
       onFailure();
       return;
     }
     if (result instanceof Promise) {
-      result.catch(onFailure);
+      result.catch((e: unknown) => {
+        // Nao sabe entregar o mouse cru: serve o comum, ainda dentro do mesmo clique.
+        if (cru && (e as DOMException)?.name === 'NotSupportedError') {
+          this.semCru = true;
+          this.pedir(false, onFailure);
+        } else onFailure();
+      });
     } else {
       // Sem Promise nao ha' erro pra capturar: damos um tempo e checamos.
       window.setTimeout(() => { if (!this.locked) onFailure(); }, 400);
     }
   }
-
 
   releaseLock(): void {
     if (this.locked) document.exitPointerLock();

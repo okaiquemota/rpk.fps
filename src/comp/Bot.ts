@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { BOTS, GRENADES, PLAYER, TACTICAL } from '../config';
-import { AABB, clamp, damp, gaussian, randInt, randRange } from '../core/math';
+import { clamp, damp, gaussian, randInt, randRange } from '../core/math';
 import { moveCharacter } from '../world/Physics';
 import type { Level } from '../world/Level';
 import { Weapon, type SpreadContext } from '../weapons/Weapon';
 import { WEAPON_DEFS, WEAPON_ORDER, type WeaponId } from '../weapons/WeaponDefs';
+import { freioDoTiro, trancoDaMira } from '../player/Player';
 import { BASE_STATS } from '../player/Stats';
+import { corpoSemOssos, Silhueta } from './silhueta';
 import type { Agent, Team } from './types';
 import { Arremesso } from './arremesso';
 import { CROUCH_SCALE, Figura, LANCE_ARMADO } from './Figura';
@@ -24,6 +26,7 @@ export interface BotSkill {
   head: number;
   spray: number;
   desvia: number;
+  esquiva: number;
 }
 
 /** O que o bot precisa do mundo. Quem implementa e' o `Competitive`. */
@@ -51,6 +54,9 @@ export interface BotWorld {
 
 
 // ---------------------------------------------------------------------------
+
+/** Quanto antes do proximo tiro (s) ele para de andar: a freada ate' a arma contar como parada. */
+const FREADA = 0.13;
 
 const _to = new THREE.Vector3();
 const _antes = new THREE.Vector3();
@@ -126,8 +132,10 @@ export type JeitoDePosar = 'mirando' | 'descanso' | 'agachado';
 export class Bot implements Agent {
   readonly position = new THREE.Vector3();
   readonly velocity = new THREE.Vector3();
-  readonly head = new AABB();
-  readonly body = new AABB();
+  readonly silhueta = new Silhueta((s) => {
+    const { corpo } = this.figura;
+    if (corpo) corpo.contorno(s); else corpoSemOssos(s, this.position, this.yaw, this.height);
+  });
 
   team: Team;
   alive = false;
@@ -138,7 +146,7 @@ export class Bot implements Agent {
   yaw = 0;
   pitch = 0;
   crouching = false;
-  /** Quanto o corpo esta' agachado (0..1), suavizado pra animacao e caixa. */
+  /** Quanto o corpo esta' agachado (0..1), suavizado. */
   private crouchT = 0;
   /**
    * Agachado, o olho do bot desce pra baixo da borda de um engradado (1.25 m).
@@ -208,6 +216,8 @@ export class Bot implements Agent {
   private aimHead = false;
   private recPitch = 0;
   private recYaw = 0;
+  /** O que falta do freio por ter levado tiro. */
+  private tagTimer = 0;
   private burstLeft = 0;
   private burstPause = 0;
   private drawTime = 0;
@@ -224,6 +234,10 @@ export class Bot implements Agent {
   private depoisDoLance = 0;
   private strafeDir = 1;
   private strafeTimer = 0;
+  /** Nesta pausa do tiro ele anda de lado. */
+  private danca = false;
+  /** Onde a ultima ordem o deixou: o passo de lado nao pode tirar ele do posto pra sempre. */
+  private posto: THREE.Vector3 | null = null;
 
   private readonly figura: Figura;
   /** O que esta' na cena; o corpo mora no `Figura`. */
@@ -256,6 +270,9 @@ export class Bot implements Agent {
     camera.rotation.order = 'YXZ';
     camera.rotation.set(this.pitch + this.recPitch, this.yaw + this.recYaw, 0);
   }
+
+  /** O meio do corpo caido, que rola e para longe de onde ele morreu. */
+  ondeCaiu(out: THREE.Vector3): void { this.figura.caido(out); }
 
   get height(): number { return BOT_HEIGHT * (1 - (1 - CROUCH_SCALE) * this.crouchT); }
   get weapon(): Weapon { return this.weapons.get(this.current)!; }
@@ -363,8 +380,7 @@ export class Bot implements Agent {
     this.health = 100;
     this.figura.nascer(at, yaw);
     this.clearCombat();
-    this.route = [];
-    this.path = [];
+    this.stop();
     this.holdLook = null;
     this.task = 'none';
     this.blind = 0;
@@ -377,7 +393,7 @@ export class Bot implements Agent {
     this.figura.vestirArma('knife');
     this.equipBest();
     this.drawTime = 0;
-    this.syncBoxes();
+    this.silhueta.mexeu(this.position, this.height);
   }
 
   clearCombat(): void {
@@ -386,12 +402,13 @@ export class Bot implements Agent {
     this.targetVisible = false;
     this.lastKnown = null;
     this.alertPos = null;
-    this.recPitch = this.recYaw = 0;
+    this.recPitch = this.recYaw = this.tagTimer = 0;
   }
 
   /** Ir visitando estes pontos. `look` e' pra onde mirar ao chegar. */
   goTo(points: THREE.Vector3[], walk = false, look: THREE.Vector3 | null = null, time = 0, mirar = false): void {
     this.route = points.map((p) => p.clone());
+    this.posto = points[points.length - 1]?.clone() ?? null;
     this.path = [];
     this.walk = walk;
     this.holdLook = look ? look.clone() : null;
@@ -403,10 +420,18 @@ export class Bot implements Agent {
   stop(): void {
     this.route = [];
     this.path = [];
+    this.posto = null;
   }
 
-  /** Levou tiro sem ver de onde: vira pra la'. */
-  onHurt(from: THREE.Vector3, time: number): void {
+  /**
+   * Levou tiro: a mira pula e o passo trava, pela mesma conta do jogador. Sem isso, acertar
+   * primeiro nao valia nada contra bot. E, se nao via quem foi, vira pra la'.
+   */
+  onHurt(from: THREE.Vector3, time: number, dano: number, comColete: boolean): void {
+    const tranco = trancoDaMira(dano, comColete);
+    this.recPitch += tranco;
+    this.recYaw += (Math.random() - 0.5) * tranco;
+    this.tagTimer = TACTICAL.tagTime;
     if (this.targetVisible) return;
     (this.alertPos ??= new THREE.Vector3()).copy(from);
     this.alertTime = time;
@@ -461,6 +486,8 @@ export class Bot implements Agent {
 
     this.blind = Math.max(0, this.blind - dt);
     this.drawTime = Math.max(0, this.drawTime - dt);
+    this.tagTimer = Math.max(0, this.tagTimer - dt);
+    for (const w of this.weapons.values()) if (w !== this.weapon) w.descansar(dt);
     const reload = this.weapon.update(dt);
     if (reload === 'reload-finished') this.burstLeft = 0;
 
@@ -475,7 +502,7 @@ export class Bot implements Agent {
     this.updateThrow(dt, world);
     this.updateMove(dt, world);
     this.updateAnim(dt);
-    this.syncBoxes();
+    this.silhueta.mexeu(this.position, this.height);
   }
 
   /** Visao, alvo e memoria. Roda poucas vezes por segundo, como um humano. */
@@ -491,22 +518,16 @@ export class Bot implements Agent {
     if (this.blind <= 0.3) {
       for (const e of world.enemiesOf(this.team)) {
         if (!e.alive) continue;
-        e.eye(_aim);
-        _to.subVectors(_aim, _eye);
+        _to.subVectors(e.eye(_aim), _eye);
         const d = _to.length();
         if (d > BOTS.viewRange) continue;
         const hx = _to.x / Math.max(d, 0.001), hz = _to.z / Math.max(d, 0.001);
         const naFrente = fwdX * hx + fwdZ * hz;
         const tracking = e === this.target;
         if (!tracking && naFrente < cosHalf && d > 2.5) continue;
-        // Cabeca ou peito a vista bastam: o pedaco de cabeca saindo da caixa
+        // Cabeca ou peito a vista bastam: o pedaco de cabeca saindo do engradado
         // tambem e' alvo.
-        let visivel = world.canSee(_eye, _aim);
-        if (!visivel) {
-          _aim.set(e.position.x, e.position.y + e.height * 0.62, e.position.z);
-          visivel = world.canSee(_eye, _aim);
-        }
-        if (!visivel) continue;
+        if (!world.canSee(_eye, e.silhueta.cabeca(_aim)) && !world.canSee(_eye, e.silhueta.peito(_aim))) continue;
         if (tracking) stillSees = true;
         // Prefere quem ja' esta' na mira: trocar de alvo a cada pensada e'
         // o jeito mais rapido de nao matar ninguem.
@@ -569,8 +590,9 @@ export class Bot implements Agent {
       && w.ammoInMag < w.magSize * 0.45 && world.time - this.lastKnownTime > 1.5 && w.startReload()) {
       world.botReload(this);
     }
-    // Sem bala na principal e nenhuma reserva: saca a pistola.
+    // Sem bala na principal e nenhuma reserva: saca a pistola. E, passado o aperto, volta pra ela.
     if (w.def.kind === 'gun' && w.ammoInMag === 0 && !w.canReload) this.equipBest();
+    if (!this.targetVisible && this.primary && w.def.id === this.secondary && world.time - this.lastKnownTime > 1.5) this.equipBest();
     if (!this.pendingThrow && this.depoisDoLance <= 0 && w.def.kind === 'grenade') this.equipBest();
   }
 
@@ -605,8 +627,7 @@ export class Bot implements Agent {
   private aimPoint(out: THREE.Vector3): THREE.Vector3 | null {
     const t = this.target;
     if (t && this.targetVisible) {
-      if (this.aimHead) t.head.center(out);
-      else out.set(t.position.x, t.position.y + t.height * 0.68, t.position.z);
+      if (this.aimHead) t.silhueta.cabeca(out); else t.silhueta.peito(out);
       // Um tico de antecipacao: mira onde o alvo vai estar no proximo tiro.
       out.addScaledVector(t.velocity, 0.06);
       return out;
@@ -686,15 +707,18 @@ export class Bot implements Agent {
     const w = this.weapon;
     if (w.def.kind === 'grenade') { this.equipBest(); return; }
     if (w.reloading) return;
-    if (w.def.kind === 'gun' && w.ammoInMag === 0) {
-      if (w.startReload()) world.botReload(this); else this.equipBest();
-      return;
-    }
-
     this.eye(_eye);
     const t = this.target;
     t.eye(_aim);
     const dist = _aim.distanceTo(_eye);
+    if (w.def.kind === 'gun' && w.ammoInMag === 0) {
+      // Com o inimigo perto, sacar a pistola e' mais rapido que trocar o pente.
+      const s = this.secondary;
+      if (dist < 18 && s && s !== this.current && this.weapons.get(s)!.ammoInMag > 0) { this.equip(s); return; }
+      this.danca = true;
+      if (w.startReload()) world.botReload(this); else this.equipBest();
+      return;
+    }
     if (w.isMelee && dist > 2.2) return;
 
     // Aponta perto o bastante do alvo? Tolerancia = largura do corpo naquela
@@ -706,10 +730,12 @@ export class Bot implements Agent {
     if (Math.abs(angleDiff(this.yaw, yawAlvo)) > tol + Math.abs(this.errYaw)
       || Math.abs(this.pitch - pitchAlvo) > tol * 1.4 + Math.abs(this.errPitch)) return;
 
-    // Rajada controlada de longe, spray de perto.
+    // Rajada curta de longe, comprida de perto, e nunca o pente inteiro: segurando o gatilho a
+    // 10 m, o recuo subia ate' passar por cima da cabeca do alvo e um em cada dez duelos era
+    // um bot parado na sua frente errando trinta tiros.
     if (this.burstPause > 0) return;
-    if (w.def.automatic && dist > 16) {
-      if (this.burstLeft <= 0) this.burstLeft = randInt(2, dist > 30 ? 3 : 5);
+    if (w.def.automatic && this.burstLeft <= 0) {
+      this.burstLeft = dist > 30 ? randInt(2, 3) : dist > 16 ? randInt(3, 5) : randInt(5, 9);
     }
 
     const r = w.tryFire();
@@ -738,11 +764,17 @@ export class Bot implements Agent {
       this.recYaw += kick.yaw * sobra;
       if (this.burstLeft > 0) {
         this.burstLeft--;
-        if (this.burstLeft === 0) this.burstPause = randRange(0.22, 0.42);
+        if (this.burstLeft === 0) {
+          this.danca = Math.random() < world.skill.esquiva;
+          this.burstPause = this.danca ? randRange(0.34, 0.6) : dist > 16 ? randRange(0.22, 0.42) : randRange(0.16, 0.3);
+        }
       }
       // Sniper e arma de tiro unico: um tempinho entre um e outro, como um
       // humano reenquadrando.
-      if (!w.def.automatic) w.addCooldown(w.shotInterval + randRange(0.05, 0.18));
+      if (!w.def.automatic) {
+        this.danca = Math.random() < world.skill.esquiva;
+        w.addCooldown(w.shotInterval + randRange(0.05, 0.18));
+      }
     }
   }
 
@@ -792,7 +824,7 @@ export class Bot implements Agent {
 
   private updateMove(dt: number, world: BotWorld): void {
     let wishX = 0, wishZ = 0;
-    let speed = TACTICAL.speedRun * this.weapon.def.moveMult;
+    let speed = TACTICAL.speedRun * this.weapon.def.moveMult * freioDoTiro(this.tagTimer);
 
     const parado = this.frozen || this.task !== 'none' || this.pendingThrow !== null;
     const engajado = this.targetVisible && this.target !== null && this.reaction < 0.15;
@@ -804,18 +836,23 @@ export class Bot implements Agent {
         _to.subVectors(this.target.position, this.position);
         const d = Math.hypot(_to.x, _to.z);
         if (d > 1.2) { wishX = _to.x / d; wishZ = _to.z / d; }
-      } else if (!w.def.automatic || w.def.compSlot === 2 || w.def.id === 'smg') {
-        // Pistola e arma leve: passinho de lado entre os tiros.
-        this.strafeTimer -= dt;
-        if (this.strafeTimer <= 0) { this.strafeTimer = randRange(0.35, 0.8); this.strafeDir *= -1; }
-        if (w.def.id !== 'sniper' && w.def.id !== 'deagle') {
+      } else {
+        // Pistola e arma leve: passinho de lado o tempo todo. O resto para pra atirar (andando, o
+        // tiro erra de proposito) e anda enquanto nao pode: entre as rajadas, puxando o ferrolho,
+        // trocando o pente. Parado o duelo inteiro, ele era um alvo de treino.
+        const leve = w.def.compSlot === 2 ? w.def.id !== 'deagle' : w.def.id === 'smg';
+        const solto = this.danca && Math.max(this.burstPause, w.espera) > (leve ? 0.4 : FREADA);
+        if (leve || solto) {
+          this.strafeTimer -= dt;
+          if (this.strafeTimer <= 0) this.escolherLado(world);
           wishX = Math.cos(this.yaw) * this.strafeDir;
           wishZ = -Math.sin(this.yaw) * this.strafeDir;
-          speed *= TACTICAL.walkMult * 0.6;
+          if (!solto) speed *= TACTICAL.walkMult * 0.6;
         }
       }
-      // Fuzil: para pra atirar (o tiro andando erra de proposito).
     } else if (!parado) {
+      if (this.posto && this.idle && world.time - this.lastKnownTime > BOTS.memory
+        && Math.hypot(this.posto.x - this.position.x, this.posto.z - this.position.z) > 0.7) this.route.push(this.posto.clone());
       this.followPath(world);
       const next = this.path[0];
       if (next) {
@@ -895,10 +932,26 @@ export class Bot implements Agent {
     }
   }
 
+  /** Um lado sem parede, de onde ainda se ve' o alvo. Sem nenhum, fica onde esta'. */
+  private escolherLado(world: BotWorld): void {
+    this.strafeTimer = randRange(0.35, 0.8);
+    const alvo = this.target!.silhueta.peito(_aim);
+    this.eye(_eye);
+    const antes = this.strafeDir || (Math.random() < 0.5 ? 1 : -1);
+    const quer = Math.random() < 0.75 ? -antes : antes;
+    this.strafeDir = 0;
+    for (const lado of [quer, -quer]) {
+      _to.set(_eye.x + Math.cos(this.yaw) * lado, _eye.y - 0.5, _eye.z - Math.sin(this.yaw) * lado);
+      if (!world.level.hasLineOfSight(_eye, _to)) continue;
+      _to.y = _eye.y;
+      if (world.canSee(_to, alvo)) { this.strafeDir = lado; return; }
+    }
+  }
+
   private followPath(world: BotWorld): void {
     if (this.path.length === 0 && this.route.length > 0) {
       this.path = world.findPath(this.position, this.route[0]!);
-      if (this.path.length === 0) this.route.shift();
+      if (this.path.length === 0) { this.route.shift(); this.posto = null; }
     }
     while (this.path.length > 0) {
       const next = this.path[0]!;
@@ -959,16 +1012,6 @@ export class Bot implements Agent {
 
   /** A arma na mao, pra soltar uma igual do mesmo lugar. */
   get armaNaMao(): THREE.Mesh { return this.figura.arma; }
-
-  syncBoxes(): void {
-    const h = this.height;
-    const p = this.position;
-    const headY = p.y + h - 0.16;
-    this.head.min.set(p.x - 0.15, headY - 0.15, p.z - 0.15);
-    this.head.max.set(p.x + 0.15, headY + 0.16, p.z + 0.15);
-    this.body.min.set(p.x - 0.27, p.y, p.z - 0.27);
-    this.body.max.set(p.x + 0.27, headY - 0.15, p.z + 0.27);
-  }
 
   /** Ponto de onde o tracer sai: a ponta da arma desenhada. */
   muzzle(out: THREE.Vector3): THREE.Vector3 {
