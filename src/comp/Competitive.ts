@@ -2900,7 +2900,7 @@ export class Competitive implements BotWorld {
         // A arma do adversario nao aparece: seria informacao de graca.
         weapon: ag.alive && nosso ? arma : null,
         carrying: this.carrier === f && this.bombState === 'carried' && nosso,
-        ping: this.rede && f.humano ? f.ping : null,
+        ping: this.rede && f.humano ? Math.round(f.ping) : null,
       };
     });
   }

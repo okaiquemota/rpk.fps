@@ -164,8 +164,8 @@ export class Sala {
   // a porta
   // ------------------------------------------------------------------
 
-  /** `codigo`: veio por um link de convite. `por`: a tentativa de antes nao deu, e por que. */
-  abrirPorta(codigo = '', por: Motivo | null = null): void {
+  /** `codigo`: veio por um link de convite. `por`: a sala de antes nao deu, ou acabou; `tinha`: o codigo dela. */
+  abrirPorta(codigo = '', por: Motivo | null = null, tinha = ''): void {
     this.chamado = codigo;
     this.dentro.classList.add('hidden');
     this.porta.classList.remove('hidden', 'ligando');
@@ -176,7 +176,8 @@ export class Sala {
     const nome = this.pede.nome();
     this.nome.value = nome === PERFIL_VAZIO.nome ? '' : nome;
     this.nome.placeholder = pt('Como voce aparece no placar');
-    this.codigo.value = '';
+    // Quem criou recarregou a pagina, ou a internet piscou: tentar de novo e' so' um clique.
+    this.codigo.value = tinha;
     this.codigo.dispatchEvent(new Event('input'));
     this.principal.textContent = pt(codigo ? 'Entrar na sala' : 'Criar sala');
     this.outra.classList.toggle('hidden', codigo !== '');
@@ -254,7 +255,7 @@ export class Sala {
 
   /** Alguem chegou, saiu... */
   contar(texto: string): void {
-    this.novidade.textContent = texto;
+    this.novidade.textContent = pt(texto);
     this.novidadeAte = performance.now() + 6000;
   }
 

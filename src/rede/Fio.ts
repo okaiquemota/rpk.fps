@@ -40,7 +40,12 @@ export class Fio {
 
   /** O proximo pacote a mandar, ou `null` se nao ha' o que dizer. */
   pacote(agora: number): string | null {
-    if (this.caixa.length === 0 && this.espera.length > 0 && agora - this.mandouEm > Fio.REPETE) this.repetir();
+    // Sem nunca ter ouvido a outra ponta, fala mesmo sem assunto: e' assim que ela descobre que a
+    // conversa recomecou. Calados, os dois esperavam o outro falar primeiro.
+    if (agora - this.mandouEm > Fio.REPETE && (this.outra === 0 || this.espera.length > 0)) {
+      this.deve = true;
+      if (this.caixa.length === 0) this.repetir();
+    }
     if (this.caixa.length === 0 && !this.deve) return null;
     const lote = this.caixa.splice(0, Fio.LOTE);
     this.deve = false;

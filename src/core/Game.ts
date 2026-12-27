@@ -861,6 +861,9 @@ export class Game {
     });
     this.screens.onSala = () => { this.screens.showSala(); this.screens.sala!.abrirPorta(); };
     window.addEventListener('hashchange', () => this.lerConvite());
+    // Fechou ou recarregou: um adeus na hora, em vez de um corpo parado ate' a rede dar por falta.
+    window.addEventListener('pagehide', () => this.online?.fechar());
+    window.addEventListener('pageshow', (e) => { if (e.persisted && this.online) this.salaAcabou(this.online.codigo, 'fechou'); });
   }
 
   /** Abriu por um link de sala (`#sala=CODIGO`): cai direto na porta dela. */
@@ -882,12 +885,12 @@ export class Game {
     this.online = new Online(criando ? 'dona' : 'visita', codigo, chave, this.screens.save.perfil.nome, {
       comp: this.comp,
       comecar: (assentos, meu, historico) => this.startRun('comp', { assentos, meu, historico }),
-      parou: () => {
+      parou: (caiu) => {
         const quem = this.online!.dona;
         this.encerrar();
         this.online!.partidaAcabou();
         this.verSala();
-        this.screens.sala!.contar(`${quem} encerrou a partida.`);
+        this.screens.sala!.contar(caiu ? 'Sua ligacao caiu por um tempo, e um bot assumiu.' : `${quem} encerrou a partida.`);
       },
       mudou: () => { if (this.screens.naSala && this.online?.aberta && this.online.meu >= 0) this.screens.sala!.mostrar(this.online); },
       aviso: (titulo, detalhe) => {
@@ -912,7 +915,7 @@ export class Game {
     if (this.state !== 'menu') this.encerrar();
     this.esquecerSala();
     this.screens.showSala();
-    this.screens.sala!.abrirPorta(dona || motivo === 'naoExiste' || motivo === 'fechou' ? '' : codigo, motivo);
+    this.screens.sala!.abrirPorta('', motivo, dona ? '' : codigo);
   }
 
   private sairDaSala(): void {

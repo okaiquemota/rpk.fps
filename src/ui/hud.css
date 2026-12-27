@@ -509,6 +509,8 @@
   font-size: 1.08em;
   font-weight: 560;
 }
+.tabela.online { width: 70em; }
+.tabela.online .linha { grid-template-columns: 1fr 8.2em 6em 4.6em 4.6em 4.6em 5.2em 5.4em 4em; }
 .tabela .linha > * { text-align: right; font-variant-numeric: tabular-nums; }
 .tabela .linha > :first-child { text-align: left; display: flex; align-items: center; gap: 0.5em; }
 .tabela .linha:nth-child(odd) { background: rgba(243, 239, 230, 0.045); }

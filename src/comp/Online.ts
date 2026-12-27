@@ -33,8 +33,8 @@ export interface CasaDaSala {
   readonly comp: Competitive;
   /** Comeca a partida nesta pagina (ou voce entra no meio de uma). */
   comecar(assentos: readonly Assento[], meu: number, historico: readonly RodadaJogada[]): void;
-  /** A partida parou sem chegar ao fim: volta pra sala. */
-  parou(): void;
+  /** A partida parou nesta pagina sem chegar ao fim (`caiu`: foi a sua ligacao): volta pra sala. */
+  parou(caiu: boolean): void;
   /** Mudou quem esta' na sala, um lugar, o nivel. */
   mudou(): void;
   aviso(titulo: string, detalhe: string): void;
@@ -129,7 +129,7 @@ export class Online implements RedeDaPartida, EventosDaRede {
     if (!novo) return;
     if (this.espelho) {
       // Fiquei fora tempo demais e um bot assumiu: entro de novo, como quem chega.
-      if (this.dentro) { this.sairDaPartida(); this.casa.aviso('A ligacao caiu', 'Voce volta na proxima rodada.'); }
+      if (this.dentro) this.casa.parou(true);
       this.apresentar();
       return;
     }
@@ -346,7 +346,7 @@ export class Online implements RedeDaPartida, EventosDaRede {
       }
       case 'parou':
         if (!this.dentro || this.fila.some((x) => x.a.t === 'acabou')) return;
-        this.casa.parou();
+        this.casa.parou(false);
         return;
     }
     if (!this.dentro) return;

@@ -50,7 +50,8 @@ export const ICONE_DO_TIME: Record<Team, string> = { atk: ICONE.corsarios, def: 
  */
 export function montarPlacar(root: HTMLElement, d: DadosDoPlacar): void {
   root.replaceChildren();
-  const tabela = el('div', 'tabela', root);
+  // Com gente de longe, mais uma coluna: quem e' bot, e a que distancia esta' quem nao e'.
+  const tabela = el('div', d.rows.some((r) => r.ping !== null) ? 'tabela online' : 'tabela', root);
   bloco(tabela, d, d.playerTeam, d.us);
   rodadas(tabela, d.historico);
   bloco(tabela, d, otherTeam(d.playerTeam), d.them);
@@ -65,8 +66,9 @@ function bloco(root: HTMLElement, d: DadosDoPlacar, team: Team, pontos: number):
   el('span', '', cab, team === 'atk' ? 'no ataque' : 'na defesa');
   el('strong', '', cab, String(pontos));
 
+  const online = d.rows.some((r) => r.ping !== null);
   const rot = el('div', 'linha rotulos', sec);
-  for (const t of ['Jogador', '', 'Dinheiro', 'Abates', 'Assist.', 'Mortes', 'Dano', 'Destaque']) el('span', '', rot, t);
+  for (const t of ['Jogador', '', 'Dinheiro', 'Abates', 'Assist.', 'Mortes', 'Dano', 'Destaque', ...(online ? ['Ping'] : [])]) el('span', '', rot, t);
 
   const linhas = d.rows.filter((r) => r.team === team)
     .sort((a, b) => b.kills - a.kills || b.damage - a.damage || a.deaths - b.deaths);
@@ -92,6 +94,7 @@ function bloco(root: HTMLElement, d: DadosDoPlacar, team: Team, pontos: number):
       est.innerHTML = ICONE.estrela;
       est.append(String(r.mvps));
     }
+    if (online) el('span', '', l, r.ping === null ? 'bot' : String(r.ping));
   }
 }
 

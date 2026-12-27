@@ -257,8 +257,8 @@
 .m-sala { position: absolute; inset: 0; }
 
 /* A porta: criar uma sala, ou entrar numa. */
-.m-sala .porta { position: absolute; left: 4.2em; top: 50%; translate: 0 -50%; width: 34em; display: grid; justify-items: start; }
-.m-sala h2 { font-size: 3.6em; font-weight: 900; font-variation-settings: var(--larga); line-height: 1; }
+.m-sala .porta { position: absolute; left: 4.2em; top: 50%; translate: 0 -50%; width: 39em; padding: 2.4em 2.5em 1.5em; display: grid; justify-items: start; background: rgba(11, 23, 32, 0.88); }
+.m-sala h2 { font-size: 3.4em; font-weight: 900; font-variation-settings: var(--larga); line-height: 1; }
 .m-sala .porta > p { margin-top: 1em; font-size: 1.3em; line-height: 1.42; font-weight: 540; }
 .m-sala .porta .aviso { padding: 0.75em 1em; background: var(--zarcao); font-weight: 640; }
 .m-sala label { display: grid; gap: 0.35em; }
@@ -290,7 +290,7 @@
 .m-sala .dentro > header button { padding: 0.7em 1.1em 0.75em; font-size: 1.35em; background: rgba(11, 23, 32, 0.84); }
 .m-sala .dentro > header button:hover { background: var(--cal); color: var(--casco); }
 .lados { position: absolute; left: 4.2em; top: 15.4em; display: flex; gap: 1.6em; }
-.lado h3 { display: flex; align-items: center; gap: 0.45em; margin-bottom: 0.55em; font-size: 1.6em; font-weight: 850; }
+.lado h3 { display: flex; align-items: center; gap: 0.45em; margin-bottom: 0.3em; padding: 0.42em 0.7em 0.46em; background: rgba(11, 23, 32, 0.84); font-size: 1.6em; font-weight: 850; }
 .lado h3 svg { width: 1.3em; height: 1.3em; color: var(--time); }
 .lado h3 small { font-size: 0.72em; font-weight: 560; color: var(--cal-fraca); }
 .lugar { width: 23em; height: 4.9em; margin-bottom: 0.22em; background: var(--time); filter: none; transform: none; --n: 1; }
@@ -300,7 +300,7 @@
 .lugar.eu { transform: translateX(0.9em); box-shadow: -0.35em 0 0 var(--cal), 0 0.5em 1.4em rgba(5, 12, 18, 0.45); }
 /* Vago: a chapa sem tinta, com o bot que vai sentar ali. */
 .lugar.vago { background: #46535c; }
-.lugar.vago :is(b, small) { color: var(--cal); }
+#menu .lugar.vago :is(b, small) { color: var(--cal); }
 .lugar.vago b { opacity: 0.62; }
 .lugar.vago small { opacity: 0; }
 .lugar.vago:is(:hover, :focus-visible) { background: #5d6d77; }
