@@ -51,8 +51,6 @@ interface Visita {
   readonly remoto: Remoto;
   readonly rastro: Rastro;
   readonly relogio: RelogioDaTela;
-  /** Quando sai a proxima foto pra ela. */
-  proxima: number;
 }
 
 /** Primeiro byte dos pacotes rapidos. */
@@ -94,6 +92,8 @@ export class Online implements RedeDaPartida, EventosDaRede {
   private readonly historia = Array.from({ length: ASSENTOS }, () => new Rastro());
   private readonly fantasma = new Remoto(false);
   private proximaFoto = 0;
+  /** Pelo servidor vai menos: cada mensagem que chega la' conta na cota. */
+  private proximaReserva = 0;
 
   // ---- numa visita ----
   private readonly relogio = new RelogioDaTela(1 / REDE.retratos);
@@ -137,7 +137,7 @@ export class Online implements RedeDaPartida, EventosDaRede {
     if (velha?.dentro) this.entregarAoBot(velha);
     if (velha) return;
     this.visitas.set(par, {
-      par, id: -1, nome: '', dentro: false, remoto: new Remoto(true), rastro: new Rastro(), relogio: new RelogioDaTela(1 / REDE.meus), proxima: 0,
+      par, id: -1, nome: '', dentro: false, remoto: new Remoto(true), rastro: new Rastro(), relogio: new RelogioDaTela(1 / REDE.meus),
     });
   }
 
@@ -230,7 +230,6 @@ export class Online implements RedeDaPartida, EventosDaRede {
   private zerarVisita(v: Visita): void {
     v.rastro.limpar();
     v.relogio.zerar();
-    v.proxima = 0;
   }
 
   /** Quem chegou no meio senta no comeco da rodada, no lugar de um bot. */
@@ -372,7 +371,10 @@ export class Online implements RedeDaPartida, EventosDaRede {
 
   /** Uma foto chegou. */
   retrato(par: Par, b: DataView): void {
+    if (b.byteLength < CABECA) return;
     const aqui = agora(), que = b.getUint8(0), t = b.getFloat64(1);
+    // Hora que nao e' numero estragaria o relogio dela, e com ele o corpo dela aqui.
+    if (!Number.isFinite(t)) return;
     if (this.espelho) {
       if (que !== FOTO || !this.dentro || b.byteLength < this.buf.length) return;
       this.relogio.chegou(t, aqui);
@@ -464,18 +466,18 @@ export class Online implements RedeDaPartida, EventosDaRede {
       this.historia[id]!.por(t, this.pose);
       em = escreverPose(this.ver, em, this.pose);
     }
-    for (const time of ['atk', 'def'] as const) this.mandarAoTime(time, t);
-  }
-
-  private mandarAoTime(time: Team, t: number): void {
-    const { comp } = this.casa;
-    let feito = false;
-    for (const v of this.visitas.values()) {
-      if (!v.dentro || comp.timeDe(v.id) !== time || t < v.proxima) continue;
-      if (!feito) { comp.lerRelogios(this.relogios, time); escreverRelogios(this.ver, CABECA, this.relogios); feito = true; }
-      // Pelo servidor vai menos: cada pacote que ele repassa custa.
-      if (!this.rede.direto(v.par)) v.proxima = t + 1 / REDE.reserva;
-      this.rede.mandar(v.par, this.buf.slice());
+    const reserva = t >= this.proximaReserva;
+    if (reserva) this.proximaReserva = Math.max(this.proximaReserva + 1 / REDE.reserva, t - 0.05);
+    // Uma foto por lado: cada time so' sabe do adversario que alguem dele esta' vendo (`vistos`).
+    for (const time of ['atk', 'def'] as const) {
+      const quem: Par[] = [];
+      for (const v of this.visitas.values()) {
+        if (v.dentro && comp.timeDe(v.id) === time && (reserva || this.rede.direto(v.par))) quem.push(v.par);
+      }
+      if (quem.length === 0) continue;
+      comp.lerRelogios(this.relogios, time);
+      escreverRelogios(this.ver, CABECA, this.relogios);
+      this.rede.mandarVarias(quem, this.buf.slice());
     }
   }
 }

@@ -270,7 +270,7 @@
 .m-sala .porta > .jogar { width: 100%; margin-top: 0.4em; }
 .m-sala .outra { width: 100%; display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0.4em; margin-top: 2em; }
 .m-sala .codigo { text-transform: uppercase; font-variation-settings: 'wdth' 118; letter-spacing: 0.12em; }
-.m-sala .outra button { padding: 0.62em 1.3em 0.67em; font-size: 1.55em; background: rgba(243, 239, 230, 0.14); }
+.m-sala .outra button { padding: 0.53em 1.3em 0.59em; font-size: 1.55em; background: rgba(243, 239, 230, 0.14); }
 .m-sala .outra button:hover { background: var(--cal); color: var(--casco); }
 .m-sala button:disabled { cursor: default; }
 .m-sala .outra button:disabled { background: rgba(243, 239, 230, 0.07); color: rgba(243, 239, 230, 0.4); }

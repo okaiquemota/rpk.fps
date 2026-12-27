@@ -60,7 +60,7 @@ export class Sala {
   private readonly copiar: HTMLButtonElement;
   private readonly lugares: { b: HTMLButtonElement; nome: HTMLElement; nota: HTMLElement }[] = [];
   private readonly recado: HTMLElement;
-  private readonly opcoes: HTMLElement;
+  private readonly niveis: { n: BotLevel; b: HTMLButtonElement }[];
   private readonly comecar: HTMLButtonElement;
   private readonly novidade: HTMLElement;
   private copiou = 0;
@@ -128,7 +128,14 @@ export class Sala {
 
     const mesa = el('section', 'm-modo', this.dentro);
     this.recado = el('p', '', mesa);
-    this.opcoes = el('div', 'opcoes', mesa);
+    const opcoes = el('div', 'opcoes', mesa);
+    el('span', '', opcoes, 'Bots');
+    this.niveis = NIVEIS.map(([n, texto]) => {
+      const b = el('button', '', opcoes, texto);
+      b.type = 'button';
+      b.addEventListener('click', () => this.pede.nivel(n));
+      return { n, b };
+    });
     this.comecar = el('button', 'jogar', mesa, 'Comecar');
     this.comecar.type = 'button';
     this.comecar.addEventListener('click', () => this.pede.comecar());
@@ -186,6 +193,9 @@ export class Sala {
     (this.nome.value ? this.principal : this.nome).focus({ preventScroll: true });
   }
 
+  /** Esc: da porta volta pro menu. Dentro da sala nao faz nada, que sair dela por engano e' ruim. */
+  voltar(): void { if (this.dentro.classList.contains('hidden')) this.pede.sair(); }
+
   /** Falando com o servidor. */
   abrirEspera(codigo: string, criando: boolean): void {
     this.dentro.classList.add('hidden');
@@ -235,15 +245,11 @@ export class Sala {
       : o.espelho ? `Esperando ${o.dona} comecar. Enquanto isso, escolha seu lugar.`
         : amigos === 0 ? "Mande o link pros seus amigos. Quem chegar depois do comeco tambem entra, na rodada seguinte."
           : `${amigos === 1 ? '1 amigo na sala' : `${amigos} amigos na sala`}. Os lugares vagos ficam com os bots.`);
-    this.opcoes.replaceChildren();
-    el('span', '', this.opcoes, 'Bots');
-    for (const [n, texto] of NIVEIS) {
-      const on = o.nivel === n;
-      if (o.espelho && !on) continue;
-      const b = el('button', on ? 'on' : '', this.opcoes, texto);
-      b.type = 'button';
+    // Quem criou a sala escolhe; os outros so' ficam sabendo.
+    for (const { n, b } of this.niveis) {
+      b.classList.toggle('on', o.nivel === n);
+      b.classList.toggle('hidden', o.espelho && o.nivel !== n);
       b.disabled = o.espelho;
-      b.addEventListener('click', () => this.pede.nivel(n));
     }
     this.comecar.classList.toggle('hidden', o.espelho);
     if (this.novidadeAte < performance.now()) this.novidade.textContent = '';

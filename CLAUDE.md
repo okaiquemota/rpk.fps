@@ -47,10 +47,13 @@ Leia o do arquivo antes de mexer; aqui fica so' o caminho.
 | `src/player/` | `Player`, `Stats` (melhorias), `CorpoDoJogador` (a sombra dele em vida, o corpo na morte), `CameraDaMorte` |
 | `src/weapons/` | regras: `WeaponDefs`, `Weapon`, `Combat`. Na mao: `ViewModel`, `WeaponModels`, `vestidas`, `acabamento`, `empunhaduras`, `gestos`, `mao`, `bracos`, `WeaponAnimator`, `armaDeCaixas`. No mundo: `armasDeFora`, `pegadas` |
 | `src/enemies/` | `EnemyTypes`, `Enemy`, `EnemyManager`, `EnemyBodies`, `Projectile` |
-| `src/comp/` | `Competitive` (a partida), `Bot`, `plano` (rotas, postos, esconderijos), `arremesso`, `Grenades`, `BotBodies`, `Figura` (o combatente visto de fora), `silhueta` (onde a bala pega nele), `Boneco` (a queda), `Carga` |
+| `src/comp/` | `Competitive` (a partida), `Online` (a partida com gente de longe), `Bot`, `plano` (rotas, postos, esconderijos), `arremesso`, `Grenades`, `BotBodies`, `Figura` (o combatente visto de fora), `silhueta` (onde a bala pega nele), `Boneco` (a queda), `Carga` |
 | `src/fx/` | `Effects` e uma familia por arquivo (tabela no topo dele) |
 | `src/som/` | `catalogo` (a mesa), `tiros`, `batidas`, `vozes`, `porto`, `banda`, `dsp`, `Fundicao` + `forja`, `Mesa`, `Musica`, `Ambiente` |
-| `src/ui/` | `HUD`, `CompHUD`, `Placar`, `Screens` + `Ajustes`, `Perfil`, `mira`, `icones`, `weaponIcons`, `texto`, `fonte`, `Minimap`, `Compass`, `WorldMarkers`, `PerfMeter`; `hud.css`, `menu.css` |
+| `src/rede/` | `Rede` (servidor de salas, ligacao direta e reserva), `Fio` (recado que nao se perde), `conversa` (o que se pode dizer), `retrato` (onde esta' cada um), `Compasso` (aba escondida) |
+| `src/ui/` | `HUD`, `CompHUD`, `Placar`, `Screens` + `Ajustes`, `Sala`, `Perfil`, `mira`, `icones`, `weaponIcons`, `texto`, `fonte`, `Minimap`, `Compass`, `WorldMarkers`, `PerfMeter`; `hud.css`, `menu.css` |
+
+O servidor de salas mora fora do jogo, em `servidor/` (Cloudflare; o README de la' diz como rodar e publicar).
 
 ### Paginas de conferencia (`scratchpad/`, com `npm run dev`)
 
@@ -409,6 +412,40 @@ Regras que custaram uma partida de teste cada:
 - Arma de inimigo nao aparece no placar.
 - O lado do jogador e' sorteado no comeco: teste de equilibrio tem que alternar os lados.
 
+### Online: o competitivo com amigos
+
+Sala por codigo ou link (`#sala=CODIGO`), ate' dez pessoas, bot em todo lugar vago. So' aparece no
+menu com `REDE.servidor` preenchido.
+
+**Quem criou a sala (a "dona") joga a partida de verdade; as outras paginas (as "visitas") mostram.**
+As duas rodam o MESMO `Competitive`: na visita ele e' `espelho` e nao decide nada. Por isso regra
+nova pede as duas pontas: onde a dona decide, `rede.conta(...)`; em `aconteceu`, a visita faz o mesmo
+com o que chegou. So' de um lado, as telas passam a contar historias diferentes.
+
+- **Cada um manda no proprio corpo, e em mais nada.** Andar esperando resposta de longe seria
+  horrivel. O resto (compra, tiro, granada, pegar, largar) ele pede, e a dona confere em `pediu`.
+  Armar e desarmar nao tem pedido: a dona ve' a tecla na pose dele.
+- **Ninguem ve' ninguem onde esta' agora.** A tela fica 50 a 90 ms no passado (`RelogioDaTela`), sempre
+  entre duas fotos, senao o corpo anda aos trancos. Tiro, queda e explosao esperam a mesma hora; o
+  que e' so' com voce (dano, dinheiro) vale na chegada (`NA_HORA`).
+- **O tiro vale pelo que quem atirou viu.** Ele diz quem acertou e que horas a tela dele mostrava; a
+  dona volta os corpos ate' aquela hora (`ondeEstava`, no maximo 0.7 s) e confere distancia, parede,
+  cadencia e municao.
+- **A partida nao para.** Esc abre o menu por cima (`Game.porCima`, com o `Input` surdo), aba escondida
+  segue no `Compasso`, e nao ha' camera lenta nem rodada acelerada. Enter pula a espera quando todos
+  apertam.
+- **Quem cai vira bot na hora; quem volta senta na rodada seguinte** (`antesDaRodada`). Queda de ate'
+  `REDE.graca` segundos nem conta: a conversa continua de onde parou.
+- **O que chega veio de outra maquina.** Campo novo entra na tabela de `conversa.ts`, que confere um por
+  um. Nome e recado de gente vao em `textContent`, nunca em `innerHTML`.
+- **Mudou o que vai no fio? Suba `REDE.versao`**: quem ficou com a pagina velha aberta recebe um aviso em
+  vez de uma partida quebrada.
+- Pela reserva, cada mensagem que CHEGA no servidor conta na cota gratis: por isso a foto vai uma vez
+  so' e ele copia (`mandarVarias`).
+
+Medido com duas e tres paginas nesta maquina: corpos parados a 2 cm um do outro; com 200 ms de ping,
+40 de tremor e 5% de perda, 96% dos quadros no passo certo e 12 de 12 tiros certeiros aceitos.
+
 ### A tatica dos bots
 
 - **O plano e' do time.** `plano.ts` guarda rotas, postos (`HOLDS`) e lances. O ataque espera
@@ -609,3 +646,16 @@ for (let t = 0; t < segundos; t += 1 / 60) g.update(1 / 60);
   nao o jogo. Use z = 0.2.
 - Inimigo morto por `takeDamage` no teste nao conta: chame `g.onEnemyKilled(e)` tambem.
 - Metrica que confirma a hipotese nao vale nada se a hipotese escolheu o que medir.
+
+**O online** se testa com varias paginas do mesmo Chromium e o servidor local (`servidor/README.md`), e
+em tempo REAL: so' troque o `render` por nada, e deixe o laco correr.
+
+- Chromium headless precisa de `--disable-features=WebRtcHideLocalIpsWithMdns,LocalNetworkAccessChecks,`
+  `LocalNetworkAccessChecksWebSockets,LocalNetworkAccessChecksWebRTC`, senao so' a reserva funciona.
+- Pra encurtar a compra, `import('/src/config.ts')` na pagina devolve o mesmo `COMP` do jogo. Pra acelerar
+  tudo, multiplique `performance.now` e o `requestAnimationFrame` nas duas paginas.
+- `evaluate` do Playwright conta como gesto da pessoa: pra ver o convite "Entrar em campo", force
+  `navigator.userActivation`.
+- Lugar de teste sai da grade de andar, e nao de um raio: de DENTRO de um bloco tudo parece livre, e a
+  granada e' cuspida pro outro lado.
+- Atraso e perda: embrulhe o `send` de `RTCDataChannel` e `WebSocket` num `setTimeout`.

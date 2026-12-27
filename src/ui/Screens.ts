@@ -325,6 +325,9 @@ export class Screens {
       const on = MODOS[i]!.id === this.modo;
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', String(on));
+      // A pilha e' uma parada so' do Tab, e dentro dela andam as setas. Parando em cada conteiner,
+      // o Tab trocava de modo no caminho e nunca chegava nas opcoes do modo escolhido.
+      b.tabIndex = on ? 0 : -1;
     });
     this.modoTexto.textContent = pt(m.texto);
 
@@ -350,6 +353,8 @@ export class Screens {
           this.save.settings = { ...this.save.settings, botLevel: nivel };
           this.persist();
           this.desenharModo();
+          // Os botoes nasceram de novo: sem isto o teclado perde o lugar.
+          this.modoOpcoes.querySelector<HTMLElement>('.on')?.focus({ preventScroll: true });
         });
       }
     }
@@ -570,10 +575,12 @@ export class Screens {
   // ------------------------------------------------------------------
 
   showStart(): void {
+    const daSala = this.naSala;
     this.desenharModo();
     this.desenharPerfil();
     this.mostrar('inicio');
     this.onModeFocus?.(this.modo);
+    if (daSala) this.comAmigos.focus({ preventScroll: true });
   }
   /** Com o foco no Continuar, Enter volta pro jogo sem procurar o mouse. */
   showPause(online: PausaOnline | null = null): void {
@@ -610,6 +617,7 @@ export class Screens {
       e.stopImmediatePropagation();
       if (this.folhas.aberta) this.folhas.fechar();
       else if (tela === 'pausa') this.onResume?.();
+      else if (tela === 'sala') this.sala!.voltar();
       return;
     }
     if (tela !== 'inicio' || this.folhas.aberta || e.target instanceof HTMLInputElement) return;

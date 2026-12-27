@@ -13,7 +13,9 @@ import { DurableObject } from 'cloudflare:workers';
  *
  * O que passa no tubo (ver `src/rede/Rede.ts`, do lado do jogo):
  * - texto de visita chega na dona como `id|texto`; da dona sai `id|texto`, ou `*|texto` pra todas;
- * - pacote binario leva o id no primeiro byte (0 = todas);
+ * - pacote binario leva o id no primeiro byte. Da dona: 0 e' pra todas, e 255 e' pra algumas, com
+ *   um bit por visita nos dois bytes seguintes (a mesma foto da partida vai pra varias, e a cota
+ *   so' conta o que chega aqui);
  * - recado do proprio servidor comeca com `!`.
  */
 
@@ -26,8 +28,12 @@ const FIM = { ocupada: 4001, cheia: 4003, naoExiste: 4004, versao: 4005, fechou:
 const VISITAS = 9;
 /** Quanto (ms) a sala espera a dona voltar de uma queda antes de fechar. */
 const GRACA = 25_000;
-/** Teto por tubo: o jogo pela reserva manda umas 45 mensagens por segundo. Acima disto nao e' ele. */
-const POR_SEGUNDO = 160;
+const VARIAS = 255;
+/**
+ * Teto de mensagens por segundo em cada tubo. Pela reserva, uma visita manda umas 40; a dona, com as
+ * nove pela reserva, 40 de fotos e ate' vinte de recados pra cada uma. Acima disto nao e' o jogo.
+ */
+const POR_SEGUNDO = { visita: 160, dona: 400 };
 const TEXTO_MAX = 48_000;
 const PACOTE_MAX = 4_096;
 
@@ -136,7 +142,7 @@ export class Sala extends DurableObject {
     const eu = ws.deserializeAttachment();
     if (!eu || eu.trocada) return;
     const tam = typeof m === 'string' ? m.length : m.byteLength;
-    if (tam > (typeof m === 'string' ? TEXTO_MAX : PACOTE_MAX) || this.passou(ws)) {
+    if (tam > (typeof m === 'string' ? TEXTO_MAX : PACOTE_MAX) || this.passou(ws, eu.papel)) {
       fechar(ws, FIM.excesso, 'mensagem demais');
       return;
     }
@@ -159,6 +165,11 @@ export class Sala extends DurableObject {
     }
     const b = new Uint8Array(m);
     if (b.length < 2) return;
+    if (b[0] === VARIAS) {
+      const quais = (b[1] << 8) | b[2], resto = b.subarray(3);
+      for (const v of this.visitas()) if ((quais >> v.deserializeAttachment().id) & 1) mandar(v, resto);
+      return;
+    }
     for (const v of b[0] === 0 ? this.visitas() : this.ctx.getWebSockets(`v${b[0]}`)) mandar(v, b.subarray(1));
   }
 
@@ -197,11 +208,11 @@ export class Sala extends DurableObject {
 
   dispensar() { for (const ws of this.visitas()) fechar(ws, FIM.fechou, 'a sala fechou'); }
 
-  passou(ws) {
+  passou(ws, papel) {
     const agora = Math.floor(Date.now() / 1000);
     const c = this.conta.get(ws);
     if (!c || c[0] !== agora) { this.conta.set(ws, [agora, 1]); return false; }
-    return ++c[1] > POR_SEGUNDO;
+    return ++c[1] > POR_SEGUNDO[papel];
   }
 }
 

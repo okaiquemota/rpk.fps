@@ -39,6 +39,8 @@ const MOTIVOS: Readonly<Record<number, Motivo>> = {
 
 /** Primeiro byte dos pacotes que sao da propria rede, e nao do jogo. */
 const PING = 250, PONG = 251;
+/** No lugar do numero da visita: o pacote vai pras que estiverem marcadas nos dois bytes seguintes. */
+const VARIAS = 255;
 
 export class Par {
   /** O numero dele no servidor. A dona e' sempre 0. */
@@ -126,6 +128,25 @@ export class Rede {
     m.set(b, 1);
     this.ws.send(m);
     return true;
+  }
+
+  /**
+   * O mesmo pacote pra varias visitas (so' a dona manda assim). Quem depende do servidor recebe de
+   * uma mensagem so', que ele copia: a cota conta o que chega la', e nao o que sai.
+   */
+  mandarVarias(pares: readonly Par[], b: Uint8Array<ArrayBuffer>): void {
+    let quais = 0;
+    for (const par of pares) {
+      if (this.direto(par)) this.mandar(par, b);
+      else if (par.noTubo) quais |= 1 << par.id;
+    }
+    if (quais === 0 || this.ws?.readyState !== WebSocket.OPEN || this.ws.bufferedAmount > 60_000) return;
+    const m = new Uint8Array(b.length + 3);
+    m[0] = VARIAS;
+    m[1] = quais >> 8;
+    m[2] = quais & 255;
+    m.set(b, 3);
+    this.ws.send(m);
   }
 
   direto(par: Par): boolean { return par.aberto && agora() - par.ouvidoDireto < REDE.silencio; }

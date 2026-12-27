@@ -128,6 +128,24 @@ Tudo que você faz rende experiência. São nove patentes, de Grumete a Almirant
 perfil guarda partidas, vitórias, abates e precisão de cabeça — no seu navegador, sem
 conta.
 
+## Jogar com amigos
+
+No menu do Competitivo, **Jogar com amigos** cria uma sala. Passe o código ou o link: cabem até
+dez pessoas, cada uma escolhe o lado, e onde faltar gente entra bot.
+
+- Quem criou a sala é quem roda a partida, no próprio navegador. Se fechar a página, a
+  sala acaba.
+- Quem chega no meio entra na rodada seguinte, no lugar de um bot. Quem cai é trocado por
+  um bot na hora, e volta do mesmo jeito.
+- A partida não pausa: `Esc` abre o menu com ela rolando. `Enter` pula a espera quando
+  todo mundo aperta, e não há rodada acelerada.
+- Os computadores se ligam direto uns nos outros, pra ter menos atraso. Quem está na sala
+  consegue ver o endereço de internet dos outros, então chame só quem você conhece.
+
+Isso depende do servidor que apresenta um jogador ao outro. Ele fica em
+[`servidor/`](servidor/README.md), com as instruções pra rodar e publicar. Sem ele, o
+botão não aparece, e o resto do jogo é o mesmo.
+
 ## O competitivo
 
 Rodadas curtas, morte de verdade e dinheiro contado. Ganha quem fizer **7
