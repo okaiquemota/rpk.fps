@@ -9,6 +9,7 @@ import { MARCA } from './icones';
 import { MIRA_PADRAO, type MiraConfig } from './mira';
 import { nivelDe, nomeValido, PERFIL_VAZIO, type GanhoDeXp, type Perfil } from './Perfil';
 import { ICONE_DO_TIME, montarPlacar, type DadosDoPlacar } from './Placar';
+import { Sala, type PedidosDaSala } from './Sala';
 import { el, pt } from './texto';
 
 export interface Settings {
@@ -124,9 +125,19 @@ export interface FimDePartida {
   placar?: DadosDoPlacar;
   melhorias?: { name: string; count: number }[];
   xp: GanhoDeXp[];
+  /** Era com gente de longe: dali se volta pra sala. */
+  sala?: boolean;
 }
 
-type Tela = 'inicio' | 'pausa' | 'melhoria' | 'fim';
+/** O menu por cima de uma partida com mais gente, que nao para enquanto ele esta' aberto. */
+export interface PausaOnline {
+  /** Voce criou a sala: sair da partida encerra ela pra todo mundo. */
+  dona: boolean;
+  /** Ela comecou sem um clique seu, e o navegador so' entrega o mouse depois de um. */
+  comecou: boolean;
+}
+
+type Tela = 'inicio' | 'pausa' | 'melhoria' | 'fim' | 'sala';
 
 /**
  * Telas de menu + persistencia. localStorage pode falhar (modo privado,
@@ -142,12 +153,17 @@ export class Screens {
     pausa: el('main', 'm-pausa hidden'),
     melhoria: el('main', 'm-melhoria hidden'),
     fim: el('main', 'm-fim hidden'),
+    sala: el('main', 'hidden'),
   };
+  /** Jogar com amigos. So' existe se o jogo tem um servidor de salas (ver `oferecerSala`). */
+  sala: Sala | null = null;
+  private pausaNomes!: { titulo: HTMLElement; conta: HTMLElement; volta: HTMLElement; recomeca: HTMLElement; sai: HTMLElement };
   private folhas: Folhas;
   private pilha: HTMLButtonElement[] = [];
   private modoTexto = el('p');
   private modoMarca = el('p', 'marca-pessoal');
   private modoOpcoes = el('div', 'opcoes');
+  private comAmigos = el('button', 'com-amigos hidden', null, 'Jogar com amigos');
   private perfilEl = el('div', 'm-perfil');
   private cartas: HTMLButtonElement[] = [];
   private animXp = 0;
@@ -163,6 +179,8 @@ export class Screens {
   onQuit: (() => void) | null = null;
   onSettingsChange: ((s: Settings) => void) | null = null;
   onFullscreen: (() => void) | null = null;
+  /** Quer jogar com amigos. */
+  onSala: (() => void) | null = null;
   onUpgradePicked: ((u: Upgrade) => void) | null = null;
   /** Clique em qualquer botao do menu: som. */
   onClick: (() => void) | null = null;
@@ -258,7 +276,9 @@ export class Screens {
     jogar.type = 'button';
     jogar.id = 'btn-jogar';
     jogar.addEventListener('click', () => this.jogar());
-    lado.append(this.modoTexto, this.modoMarca, this.modoOpcoes, jogar);
+    lado.append(this.modoTexto, this.modoMarca, this.modoOpcoes, jogar, this.comAmigos);
+    this.comAmigos.type = 'button';
+    this.comAmigos.addEventListener('click', () => this.onSala?.());
 
     t.append(this.perfilEl);
 
@@ -318,6 +338,7 @@ export class Screens {
     this.modoMarca.textContent = pt(marca);
     this.modoMarca.classList.toggle('hidden', !marca);
 
+    this.comAmigos.classList.toggle('hidden', m.id !== 'comp' || !this.sala);
     this.modoOpcoes.replaceChildren();
     this.modoOpcoes.classList.toggle('hidden', m.id !== 'comp');
     if (m.id === 'comp') {
@@ -367,20 +388,47 @@ export class Screens {
 
   private montarPausa(): void {
     const t = this.telas.pausa;
-    el('h2', '', t, 'Pausado');
+    const titulo = el('h2', '', t, 'Pausado');
+    const conta = el('p', '', t);
     const nav = el('nav', '', t);
-    const item = (nome: string, faz: () => void, cls = ''): void => {
+    const item = (nome: string, faz: () => void, cls = ''): HTMLElement => {
       const b = el('button', cls, nav, nome);
       b.type = 'button';
       b.addEventListener('click', faz);
+      return b;
     };
-    item('Continuar', () => { this.folhas.fechar(); this.onResume?.(); }, 'principal');
+    const volta = item('Continuar', () => { this.folhas.fechar(); this.onResume?.(); }, 'principal');
     this.botaoDeFolha(nav, 'Ajustes', 'ajustes');
     this.botaoDeFolha(nav, 'Controles', 'controles');
     item('Tela cheia', () => this.onFullscreen?.());
-    item('Recomecar', () => { this.folhas.fechar(); this.onRestart?.(); });
-    item('Sair pro menu', () => { this.folhas.fechar(); this.onQuit?.(); });
+    const recomeca = item('Recomecar', () => { this.folhas.fechar(); this.onRestart?.(); });
+    const sai = item('Sair pro menu', () => { this.folhas.fechar(); this.onQuit?.(); });
+    this.pausaNomes = { titulo, conta, volta, recomeca, sai };
   }
+
+  // ------------------------------------------------------------------
+  // sala
+  // ------------------------------------------------------------------
+
+  /** Ha' servidor de salas: o competitivo ganha o "Jogar com amigos". */
+  oferecerSala(pedidos: Omit<PedidosDaSala, 'nome' | 'trocarNome'>): Sala {
+    this.sala = new Sala({
+      ...pedidos,
+      nome: () => this.save.perfil.nome,
+      trocarNome: (nome) => { this.save.perfil.nome = nome; this.persist(); },
+    });
+    this.telas.sala.replaceWith(this.sala.root);
+    this.telas.sala = this.sala.root;
+    return this.sala;
+  }
+
+  showSala(): void {
+    this.modo = 'comp';
+    this.mostrar('sala');
+    this.onModeFocus?.('comp');
+  }
+
+  get naSala(): boolean { return this.visivel && this.root.dataset.tela === 'sala'; }
 
   // ------------------------------------------------------------------
   // melhorias
@@ -468,11 +516,11 @@ export class Screens {
       }
     }
     const acoes = el('div', 'acoes', lado);
-    const de = el('button', 'jogar', acoes, 'Jogar de novo');
+    const de = el('button', 'jogar', acoes, f.sala ? 'Voltar pra sala' : 'Jogar de novo');
     de.type = 'button';
     de.id = 'btn-restart';
     de.addEventListener('click', () => this.onRestart?.());
-    const sair = el('button', '', acoes, 'Voltar pro menu');
+    const sair = el('button', '', acoes, f.sala ? 'Sair da sala' : 'Voltar pro menu');
     sair.type = 'button';
     sair.addEventListener('click', () => this.onQuit?.());
 
@@ -528,7 +576,13 @@ export class Screens {
     this.onModeFocus?.(this.modo);
   }
   /** Com o foco no Continuar, Enter volta pro jogo sem procurar o mouse. */
-  showPause(): void {
+  showPause(online: PausaOnline | null = null): void {
+    const { titulo, conta, volta, recomeca, sai } = this.pausaNomes;
+    titulo.textContent = pt(!online ? 'Pausado' : online.comecou ? 'A partida comecou' : 'Menu');
+    conta.textContent = pt(!online ? '' : online.comecou ? 'Seu lugar ja\' esta\' em campo.' : 'A partida continua sem voce.');
+    volta.textContent = pt(online?.comecou ? 'Entrar em campo' : 'Continuar');
+    recomeca.classList.toggle('hidden', online !== null);
+    sai.textContent = pt(!online ? 'Sair pro menu' : online.dona ? 'Encerrar a partida' : 'Sair da sala');
     this.mostrar('pausa');
     this.telas.pausa.querySelector<HTMLElement>('.principal')?.focus({ preventScroll: true });
   }

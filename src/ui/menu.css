@@ -139,6 +139,8 @@
 #menu .jogar { font-weight: 900; }
 .jogar:hover { background: #ffd75c; }
 .jogar:active { background: #dba400; }
+.com-amigos { padding: 0.62em 0 0.66em; font-size: 1.45em; background: rgba(243, 239, 230, 0.1); }
+.com-amigos:hover { background: var(--cal); color: var(--casco); }
 
 .m-perfil { position: absolute; right: 4.2em; top: 2.6em; display: flex; align-items: center; gap: 1em; }
 .nivel {
@@ -247,6 +249,65 @@
 .m-pausa nav .principal { margin-left: 0; background: var(--boia); color: var(--boia-tinta); margin-bottom: 0.3em; }
 .m-pausa nav .principal:hover { background: #ffd75c; color: var(--boia-tinta); }
 
+.m-pausa p:empty { display: none; }
+.m-pausa p { margin: -0.9em 0 1.6em; font-size: 1.35em; font-weight: 560; }
+
+/* ---------------------------------------------------------------------- sala */
+
+.m-sala { position: absolute; inset: 0; }
+
+/* A porta: criar uma sala, ou entrar numa. */
+.m-sala .porta { position: absolute; left: 4.2em; top: 50%; translate: 0 -50%; width: 34em; display: grid; justify-items: start; }
+.m-sala h2 { font-size: 3.6em; font-weight: 900; font-variation-settings: var(--larga); line-height: 1; }
+.m-sala .porta > p { margin-top: 1em; font-size: 1.3em; line-height: 1.42; font-weight: 540; }
+.m-sala .porta .aviso { padding: 0.75em 1em; background: var(--zarcao); font-weight: 640; }
+.m-sala label { display: grid; gap: 0.35em; }
+.m-sala label span { font-size: 1.15em; font-weight: 650; color: var(--cal-fraca); }
+.m-sala label input { width: 100%; padding: 0.4em 0.55em 0.45em; border: 0; background: rgba(243, 239, 230, 0.14); font-size: 1.75em; font-weight: 750; user-select: text; }
+.m-sala label input::placeholder { color: rgba(243, 239, 230, 0.45); font-weight: 540; }
+.m-sala label input:focus { background: rgba(243, 239, 230, 0.24); }
+.m-sala .porta > label { width: 100%; margin-top: 2.2em; }
+.m-sala .porta > .jogar { width: 100%; margin-top: 0.4em; }
+.m-sala .outra { width: 100%; display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0.4em; margin-top: 2em; }
+.m-sala .codigo { text-transform: uppercase; font-variation-settings: 'wdth' 118; letter-spacing: 0.12em; }
+.m-sala .outra button { padding: 0.62em 1.3em 0.67em; font-size: 1.55em; background: rgba(243, 239, 230, 0.14); }
+.m-sala .outra button:hover { background: var(--cal); color: var(--casco); }
+.m-sala button:disabled { cursor: default; }
+.m-sala .outra button:disabled { background: rgba(243, 239, 230, 0.07); color: rgba(243, 239, 230, 0.4); }
+.m-sala .porta .nota { margin-top: 2em; font-size: 1.08em; color: var(--cal-fraca); }
+.m-sala .volta { margin: 1.4em 0 0 -0.75em; padding: 0.5em 0.75em; font-size: 1.2em; }
+.m-sala .volta:hover { background: var(--cal); color: var(--casco); }
+/* Falando com o servidor: so' da' pra desistir. */
+.m-sala .ligando :is(label, .jogar, .outra, .nota) { display: none; }
+
+/* Dentro dela: o codigo pintado num conteiner, e uma pilha por time. */
+.m-sala .dentro { position: absolute; inset: 0; }
+.m-sala .dentro > header { position: absolute; left: 4.2em; top: 3.4em; display: flex; align-items: center; gap: 1em; }
+.placa { --tinta: #c98a1b; --n: 1; width: 29em; height: 8.6em; filter: none; transform: none; }
+.placa .pintura { top: 1.35em; }
+.placa b { font-size: 3.9em; font-variation-settings: 'wdth' 126; letter-spacing: 0.06em; user-select: text; }
+.placa small { margin-top: 0.3em; }
+.m-sala .dentro > header button { padding: 0.7em 1.1em 0.75em; font-size: 1.35em; background: rgba(11, 23, 32, 0.84); }
+.m-sala .dentro > header button:hover { background: var(--cal); color: var(--casco); }
+.lados { position: absolute; left: 4.2em; top: 15.4em; display: flex; gap: 1.6em; }
+.lado h3 { display: flex; align-items: center; gap: 0.45em; margin-bottom: 0.55em; font-size: 1.6em; font-weight: 850; }
+.lado h3 svg { width: 1.3em; height: 1.3em; color: var(--time); }
+.lado h3 small { font-size: 0.72em; font-weight: 560; color: var(--cal-fraca); }
+.lugar { width: 23em; height: 4.9em; margin-bottom: 0.22em; background: var(--time); filter: none; transform: none; --n: 1; }
+.lugar .pintura { top: 1.4em; left: 1.6em; }
+.lugar b { font-size: 2em; color: var(--time-tinta); }
+#menu .lugar small { position: absolute; right: 1.5em; top: 50%; translate: 0 -50%; margin: 0; font-size: 1.12em; color: var(--time-tinta); text-shadow: none; }
+.lugar.eu { transform: translateX(0.9em); box-shadow: -0.35em 0 0 var(--cal), 0 0.5em 1.4em rgba(5, 12, 18, 0.45); }
+/* Vago: a chapa sem tinta, com o bot que vai sentar ali. */
+.lugar.vago { background: #46535c; }
+.lugar.vago :is(b, small) { color: var(--cal); }
+.lugar.vago b { opacity: 0.62; }
+.lugar.vago small { opacity: 0; }
+.lugar.vago:is(:hover, :focus-visible) { background: #5d6d77; }
+.lugar.vago:is(:hover, :focus-visible) small { opacity: 1; }
+.m-sala .opcoes button:disabled { flex: none; padding-inline: 1em; }
+.m-sala .novidade { position: absolute; left: 3.5em; bottom: 4.4em; font-size: 1.3em; font-weight: 650; }
+
 /* ------------------------------------------------------------------ melhorias */
 
 .m-melhoria { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; text-align: center; }
@@ -297,6 +358,7 @@
   .pilha { top: 9em; translate: none; }
   .m-modo { left: 4.2em; right: auto; width: 31em; }
   .m-perfil { right: 2em; }
+  .m-sala .m-modo { bottom: 5.4em; }
   .m-fim .corpo { flex-direction: column; }
   .m-fim aside { width: auto; }
 }

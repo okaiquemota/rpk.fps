@@ -130,6 +130,13 @@ const NOMES = [
   'Sardinha', 'Cacique', 'Pitoco', 'Graxa', 'Boia', 'Ancora',
 ];
 
+/** Um nome que ninguem esta' usando (`usados`, em minusculas, passa a ter ele tambem). */
+export function nomeDeBot(usados: Set<string>): string {
+  const nome = pick(NOMES.filter((n) => !usados.has(n.toLowerCase())));
+  usados.add(nome.toLowerCase());
+  return nome;
+}
+
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _d = new THREE.Vector3();
@@ -331,6 +338,10 @@ export class Competitive implements BotWorld {
   /** Os bonecos, pro menu posar com eles quando nao ha' partida. */
   get elenco(): readonly Bot[] { return this.bots; }
   get playerTeam(): Team { return this.you.team; }
+  get rodadaAgora(): number { return this.round; }
+  timeDe(id: number): Team | null { return this.quem(id)?.team ?? null; }
+  /** As balas de reserva da arma na sua mao, do jeito que cabe na foto. */
+  get reservaNaMao(): number { return noFio(this.host.player.weapon.reserve); }
   get playerSpectating(): Bot | null { return this.spectating; }
   /** Sem mais ninguem de pe' pra assistir, a tela fica no corpo do ultimo ou na carga armada. */
   get corpoNaTela(): Bot | null { return this.naCarga ? null : this.ultimo; }
@@ -347,11 +358,11 @@ export class Competitive implements BotWorld {
   private get espelho(): boolean { return this.rede?.espelho === true; }
 
   startMatch(nome = 'Voce'): void {
-    const nomes = NOMES.filter((n) => n.toLowerCase() !== nome.toLowerCase()).sort(() => Math.random() - 0.5);
+    const usados = new Set([nome.toLowerCase()]);
     const lado: Team = Math.random() < 0.5 ? 'atk' : 'def';
     // Bot com o seu nome no placar confundiria quem matou quem.
     const assentos = Array.from({ length: COMP.teamSize * 2 }, (_, id): Assento => ({
-      id, nome: id === 0 ? nome : nomes[id - 1]!, time: id < COMP.teamSize ? lado : otherTeam(lado), humano: id === 0,
+      id, nome: id === 0 ? nome : nomeDeBot(usados), time: id < COMP.teamSize ? lado : otherTeam(lado), humano: id === 0,
     }));
     this.sentar(assentos, 0, null);
     this.startRound();

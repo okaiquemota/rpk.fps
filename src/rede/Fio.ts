@@ -6,8 +6,15 @@
  * que saiu mais tarde pelo caminho novo. Um abate a menos e a sua partida nao e' mais a mesma dos
  * outros. Por isso cada recado leva um numero: quem recebe entrega na ordem, joga fora o
  * repetido e diz ate' onde ja' tem; quem manda guarda ate' ouvir isso.
+ *
+ * Todo pacote diz tambem de que conversa ele e'. Quem ficou fora do ar tempo bastante pra ser
+ * dado como perdido volta achando que a conversa continua, com os numeros de antes; do outro lado
+ * ela ja' recomecou do 1, e os dois ficariam esperando um numero que nao vem nunca.
  */
 export class Fio {
+  /** O numero desta conversa aqui, e o da ponta de la' (0: ainda nao se sabe). */
+  private readonly era = 1 + Math.floor(Math.random() * 1e9);
+  private outra = 0;
   private proximo = 1;
   private readonly espera: [n: number, recado: unknown][] = [];
   private caixa: [n: number, recado: unknown][] = [];
@@ -22,7 +29,8 @@ export class Fio {
   private static readonly LOTE = 60;
   private static readonly FOLGA = 2000;
 
-  constructor(private readonly entrega: (recado: unknown) => void) {}
+  /** `recomecou`: a ponta de la' comecou outra conversa. Vem com o pacote que contou isso. */
+  constructor(private readonly entrega: (recado: unknown) => void, private readonly recomecou: (pacote: string) => void) {}
 
   dizer(recado: unknown): void {
     const item: [number, unknown] = [this.proximo++, recado];
@@ -37,7 +45,7 @@ export class Fio {
     const lote = this.caixa.splice(0, Fio.LOTE);
     this.deve = false;
     this.mandouEm = agora;
-    return JSON.stringify([this.esperado, ...lote]);
+    return JSON.stringify([this.era, this.outra, this.esperado, ...lote]);
   }
 
   /** O caminho mudou: o que nao foi confirmado vai de novo pelo novo. */
@@ -48,9 +56,14 @@ export class Fio {
   receber(texto: string): void {
     const pacote: unknown = JSON.parse(texto);
     if (!Array.isArray(pacote)) return;
-    const ate: unknown = pacote[0];
-    if (typeof ate === 'number') while (this.espera.length > 0 && this.espera[0]![0] < ate) this.espera.shift();
-    for (let i = 1; i < pacote.length; i++) {
+    const [de, pra, ate] = pacote as unknown[];
+    if (typeof de !== 'number' || typeof pra !== 'number' || typeof ate !== 'number') return;
+    // Falando com a conversa de antes: uma resposta conta que esta e' outra.
+    if (pra !== 0 && pra !== this.era) { this.deve = true; return; }
+    if (this.outra !== 0 && de !== this.outra) { this.recomecou(texto); return; }
+    this.outra = de;
+    while (this.espera.length > 0 && this.espera[0]![0] < ate) this.espera.shift();
+    for (let i = 3; i < pacote.length; i++) {
       const item: unknown = pacote[i];
       if (!Array.isArray(item) || typeof item[0] !== 'number') continue;
       this.deve = true;

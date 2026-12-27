@@ -49,6 +49,18 @@ export class Input {
    * e' com elas que se anda pelo menu sem mouse.
    */
   emJogo = false;
+  /**
+   * O menu esta' aberto por cima de uma partida que nao para (ver `Game.porCima`): o que se
+   * digita e clica e' dele. Sem isto o corpo saia andando enquanto voce mexia nos ajustes.
+   */
+  private _surdo = false;
+  get surdo(): boolean { return this._surdo; }
+  set surdo(v: boolean) {
+    this._surdo = v;
+    this.keys.clear();
+    this.buttons.clear();
+    this.endFrame();
+  }
   /** Sem pointer lock AGORA: mira pelo movimento do mouse solto + setas. */
   fallback = false;
   private failedLockAttempts = 0;
@@ -81,7 +93,7 @@ export class Input {
   onFallback: (() => void) | null = null;
 
   /** O jogo aceita entrada de mouse? */
-  get active(): boolean { return this.locked || this.fallback; }
+  get active(): boolean { return !this._surdo && (this.locked || this.fallback); }
 
   constructor(private canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', this.onKeyDown);
@@ -119,6 +131,7 @@ export class Input {
     }
     // Enter tambem: com um botao da loja em foco, ele compraria de novo.
     if (this.emJogo && (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab' || e.code.endsWith('Enter'))) e.preventDefault();
+    if (this._surdo) return;
     this.keys.add(e.code);
     this.pressedThisFrame.add(e.code);
   };

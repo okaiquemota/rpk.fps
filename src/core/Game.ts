@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COMP, PLAYER, FIREFIGHT, GATILHO, WAVES, TACTICAL, GRENADES, LENTA, MELEE, MORTE, QUALIDADES } from '../config';
+import { CHAVE_DA_SALA, COMP, PLAYER, FIREFIGHT, GATILHO, WAVES, TACTICAL, GRENADES, LENTA, MELEE, MORTE, QUALIDADES } from '../config';
 import { AABB, clamp, damp, fovEmPe, randRange } from './math';
 import { Input } from './Input';
 import { AudioManager } from './Audio';
@@ -38,17 +38,24 @@ import type { Slot } from '../ui/HUD';
 import { rollUpgrades, UPGRADES, type Upgrade } from '../player/Stats';
 import { ShootingRange } from '../modes/ShootingRange';
 import { GrenadeSystem } from '../comp/Grenades';
-import { Competitive } from '../comp/Competitive';
+import { Competitive, type Assento } from '../comp/Competitive';
+import { Online } from '../comp/Online';
+import { Compasso } from '../rede/Compasso';
+import { chaveNova, codigoNovo, enderecoDoServidor, lerCodigo, type Motivo } from '../rede/Rede';
 import type { Golpe } from '../comp/Boneco';
 import { angleDiff, type Bot } from '../comp/Bot';
 import { disposeBotGeometries, LANCE_ARMADO } from '../comp/Figura';
 import { disposeBotBodies } from '../comp/BotBodies';
 import type { Team } from '../comp/types';
 import { CompHUD } from '../ui/CompHUD';
+import type { RodadaJogada } from '../ui/Placar';
 import type { Weapon } from '../weapons/Weapon';
 import { Vitrine } from './Vitrine';
 
 type GameState = 'menu' | 'playing' | 'paused' | 'dead' | 'upgrading';
+
+/** O que faz a partida de agora ser com gente de longe. */
+interface Escalacao { assentos: readonly Assento[]; meu: number; historico: readonly RodadaJogada[] }
 
 /** Sobrevivencia por ondas, ou campo de tiro pra testar armas. */
 /**
@@ -96,6 +103,18 @@ const TECLAS_PRESAS = [
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyG', 'KeyB', 'KeyC',
   'KeyF', 'KeyT', 'KeyN', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Space',
 ];
+
+/** O que esta aba lembra da sala: quem voce e' nela, e se foi voce quem criou. */
+function minhaSala(): { chave: string; dona: string } {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(CHAVE_DA_SALA) ?? '') as { chave?: unknown; dona?: unknown };
+    if (typeof s.chave === 'string' && s.chave) return { chave: s.chave, dona: typeof s.dona === 'string' ? s.dona : '' };
+  } catch { /* primeira vez, ou sem armazenamento */ }
+  return { chave: chaveNova(), dona: '' };
+}
+function guardarSala(s: { chave: string; dona: string }): void {
+  try { sessionStorage.setItem(CHAVE_DA_SALA, JSON.stringify(s)); } catch { /* sem armazenamento: recarregar vira outra pessoa */ }
+}
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -162,10 +181,23 @@ export class Game {
     this._state = s;
     // Fora da partida o teclado e' da pagina: Tab anda pelos botoes, espaco
     // aperta. Jogando, as mesmas teclas sao placar e pulo.
-    this.input.emJogo = s === 'playing' || s === 'dead';
+    this.input.emJogo = (s === 'playing' || s === 'dead') && !this._porCima;
     // O cursor some so' enquanto se joga (o CSS le' esta classe).
-    document.body.classList.toggle('playing', s === 'playing' && !this.pointerFree);
+    document.body.classList.toggle('playing', s === 'playing' && !this.pointerFree && !this._porCima);
   }
+
+  /** A sala em que voce esta', com partida ou esperando uma. */
+  private online: Online | null = null;
+  /** Numa partida com mais gente nada para: o menu abre por cima, e o corpo fica la' de pe'. */
+  private _porCima = false;
+  private get porCima(): boolean { return this._porCima; }
+  private set porCima(v: boolean) {
+    this._porCima = v;
+    this.input.surdo = v;
+    this.state = this._state;   // reavalia o cursor e de quem e' o teclado
+  }
+  /** Segura o passo com a aba escondida: a partida dos outros passa por aqui. */
+  private readonly compasso = new Compasso(() => this.quadro(performance.now(), false));
   private mode: GameMode = 'waves';
   private range: ShootingRange;
   private lastTime = 0;
@@ -401,14 +433,14 @@ export class Game {
     // Clicar no jogo tenta recapturar o mouse. Vale mesmo estando em fallback:
     // a recusa pode ter sido passageira, e o Input sabe se conter entre pedidos.
     canvas.addEventListener('mousedown', () => {
-      if (this.state === 'playing' && !this.input.locked) this.input.requestLock();
+      if (this.state === 'playing' && !this.porCima && !this.input.locked) this.input.requestLock();
     });
 
     // Entrar em tela cheia costuma destravar a captura do mouse; quando nao
     // destrava, ao menos a area pra girar passa a ser o monitor inteiro.
     document.addEventListener('fullscreenchange', () => {
       this.onResize();
-      if (document.fullscreenElement && this.state === 'playing') {
+      if (document.fullscreenElement && this.state === 'playing' && !this.porCima) {
         window.setTimeout(() => this.input.requestLock(true), 140);
       }
       // Agachar e' Ctrl, e Ctrl+W fecha a aba — o navegador entrega esse
@@ -421,7 +453,8 @@ export class Game {
     });
     // Fora da tela cheia, Ctrl+W no meio da partida pergunta antes de fechar.
     window.addEventListener('beforeunload', (e) => {
-      if (this.state !== 'playing') return;
+      // Fechar a pagina de quem criou a sala derruba todo mundo.
+      if (this.state !== 'playing' && !(this.online && !this.online.espelho && this.online.gente.length > 1)) return;
       e.preventDefault();
       e.returnValue = '';
     });
@@ -430,7 +463,10 @@ export class Game {
     this.scene.add(this.vitrine.group);
     this.screens.onPlay = (modo) => this.startRun(modo);
     this.screens.onModeFocus = (modo) => { if (this.state === 'menu') this.vitrine.mostrar(modo); };
-    this.screens.onQuit = () => this.voltarPraMenu();
+    this.screens.onQuit = () => {
+      // Quem criou a sala larga a partida, e nao a sala.
+      if (this.online?.dentro && !this.online.espelho) { this.encerrar(); this.online.partidaAcabou(); this.verSala(); } else this.sairDaSala();
+    };
     this.screens.onClick = () => this.audio.clique();
     this.screens.onPassa = () => this.audio.passa();
     // O som so' pode nascer de um gesto da pessoa na pagina, e qualquer um serve.
@@ -439,7 +475,7 @@ export class Game {
     window.addEventListener('keydown', acordar, true);
     this.audio.parede = (p) => this.level.tapado(this.player.camera.position, p);
     this.screens.onResume = () => this.resume();
-    this.screens.onRestart = () => this.startRun(this.mode);
+    this.screens.onRestart = () => { if (this.online) this.verSala(); else this.startRun(this.mode); };
     this.screens.onSettingsChange = (s) => this.applySettings(s);
     this.screens.onFullscreen = () => this.toggleFullscreen();
     this.screens.onUpgradePicked = (u) => this.applyUpgrade(u);
@@ -448,8 +484,10 @@ export class Game {
     window.addEventListener('resize', this.onResize);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.state === 'playing') this.pause();
-      if (document.hidden) this.audio.suspend(); else this.audio.resume();
+      if (document.hidden && !this.online) this.audio.suspend(); else this.audio.resume();
+      this.acertarCompasso();
     });
+    this.montarSala();
 
     this.warmupShaders();
     warmupWeaponIcons();
@@ -458,6 +496,7 @@ export class Game {
 
     this.onResize();
     this.screens.showStart();
+    this.lerConvite();
     this.lastTime = performance.now();
     requestAnimationFrame(this.loop);
   }
@@ -626,8 +665,9 @@ export class Game {
     this.pos.escala = this.autoResolution ? this.fluidez.escala : 1;
   }
 
-  private startRun(mode: GameMode = 'waves'): void {
+  private startRun(mode: GameMode = 'waves', escalacao: Escalacao | null = null): void {
     this.mode = mode;
+    this.porCima = false;
     this.audio.init();
     this.audio.resume();
     this.audio.comecar();
@@ -700,8 +740,13 @@ export class Game {
     }
 
     if (mode === 'comp') {
-      this.comp.skillLevel = this.screens.save.settings.botLevel;
-      this.comp.startMatch(this.screens.save.perfil.nome);
+      if (escalacao && this.online) {
+        this.comp.skillLevel = this.online.nivel;
+        this.comp.startOnline(this.online, escalacao.assentos, escalacao.meu, escalacao.historico);
+      } else {
+        this.comp.skillLevel = this.screens.save.settings.botLevel;
+        this.comp.startMatch(this.screens.save.perfil.nome);
+      }
     }
 
     this.camMorte.parar();
@@ -713,9 +758,12 @@ export class Game {
     this.screens.hideAll();
     this.hud.show();
     this.input.resetPointerIdle();
-    // Os dois no mesmo gesto do clique: e' a ativacao do usuario que autoriza.
-    this.requestFullscreen();
-    this.input.requestLock(true);
+    if (escalacao && navigator.userActivation?.isActive === false) this.abrirPorCima(true);
+    else {
+      // Os dois no mesmo gesto do clique: e' a ativacao do usuario que autoriza.
+      this.requestFullscreen();
+      this.input.requestLock(true);
+    }
     if (mode === 'range') {
       // O nome do lugar ja' esta' na placa, bem atras do aviso.
       this.hud.showToast('Municao sem fim', 'Todas as armas e granadas estao com voce.');
@@ -737,6 +785,7 @@ export class Game {
   /** O que toda saida de partida precisa desfazer, seja pelo fim ou pela pausa. */
   private encerrar(): void {
     this.pointerFree = false;
+    this.porCima = false;
     this.pendingThrow = null;
     this.state = 'menu';
     this.input.releaseLock();
@@ -759,6 +808,7 @@ export class Game {
 
   private pause(): void {
     if (this.state !== 'playing') return;
+    if (this.comp.online) { this.abrirPorCima(false); return; }
     this.state = 'paused';
     this.input.releaseLock();
     this.audio.cena('pausa');
@@ -766,12 +816,120 @@ export class Game {
   }
 
   private resume(): void {
+    if (this.porCima) {
+      this.porCima = false;
+      this.screens.hideAll();
+      this.input.resetPointerIdle();
+      this.requestFullscreen();
+      this.input.requestLock(true);
+      return;
+    }
     if (this.state !== 'paused') return;
     this.state = 'playing';
     this.screens.hideAll();
     this.audio.cena('partida');
     this.input.resetPointerIdle();
     this.input.requestLock(true);
+  }
+
+  // ------------------------------------------------------------------
+  // com gente de longe
+  // ------------------------------------------------------------------
+
+  private abrirPorCima(comecou: boolean): void {
+    if (this.porCima || !this.online) return;
+    this.comp.closeBuy();
+    this.porCima = true;
+    this.input.releaseLock();
+    this.screens.showPause({ dona: !this.online.espelho, comecou });
+  }
+
+  /** Sem servidor de salas nada disto aparece no menu. */
+  private montarSala(): void {
+    if (!enderecoDoServidor()) return;
+    this.screens.oferecerSala({
+      criar: () => this.entrarNaSala(codigoNovo(), true),
+      entrar: (codigo) => this.entrarNaSala(codigo, false),
+      sair: () => this.sairDaSala(),
+      comecar: () => this.online?.comecar(),
+      sentar: (id) => this.online?.sentar(id),
+      nivel: (n) => {
+        this.screens.save.settings = { ...this.screens.save.settings, botLevel: n };
+        this.screens.persist();
+        this.online?.mudarNivel(n);
+      },
+    });
+    this.screens.onSala = () => { this.screens.showSala(); this.screens.sala!.abrirPorta(); };
+    window.addEventListener('hashchange', () => this.lerConvite());
+  }
+
+  /** Abriu por um link de sala (`#sala=CODIGO`): cai direto na porta dela. */
+  private lerConvite(): void {
+    const codigo = location.hash.includes('sala=') ? lerCodigo(location.hash) : '';
+    const { sala } = this.screens;
+    if (!codigo || !sala || this.state !== 'menu' || this.online) return;
+    this.screens.showSala();
+    // Recarregou a pagina de quem criou: a sala ainda e' dele, e quem esta' nela espera.
+    if (minhaSala().dona === codigo) this.entrarNaSala(codigo, true); else sala.abrirPorta(codigo);
+  }
+
+  private entrarNaSala(codigo: string, criando: boolean): void {
+    this.online?.fechar();
+    const minha = minhaSala();
+    const { chave } = minha;
+    guardarSala({ chave, dona: criando ? codigo : '' });
+    this.comp.skillLevel = this.screens.save.settings.botLevel;
+    this.online = new Online(criando ? 'dona' : 'visita', codigo, chave, this.screens.save.perfil.nome, {
+      comp: this.comp,
+      comecar: (assentos, meu, historico) => this.startRun('comp', { assentos, meu, historico }),
+      parou: () => {
+        const quem = this.online!.dona;
+        this.encerrar();
+        this.online!.partidaAcabou();
+        this.verSala();
+        this.screens.sala!.contar(`${quem} encerrou a partida.`);
+      },
+      mudou: () => { if (this.screens.naSala && this.online?.aberta && this.online.meu >= 0) this.screens.sala!.mostrar(this.online); },
+      aviso: (titulo, detalhe) => {
+        if (this.state === 'menu') { this.screens.sala!.contar(titulo); this.audio.radio(); } else this.hud.showToast(titulo, detalhe);
+      },
+      acabou: (motivo) => this.salaAcabou(codigo, motivo),
+    });
+    history.replaceState(null, '', `#sala=${codigo}`);
+    this.screens.sala!.abrirEspera(codigo, criando);
+    this.acertarCompasso();
+  }
+
+  /** De volta a` sala, com quem estiver nela. */
+  private verSala(): void {
+    if (!this.online) return;
+    this.screens.showSala();
+    this.screens.sala!.mostrar(this.online);
+  }
+
+  private salaAcabou(codigo: string, motivo: Motivo): void {
+    const dona = this.online?.espelho === false;
+    if (this.state !== 'menu') this.encerrar();
+    this.esquecerSala();
+    this.screens.showSala();
+    this.screens.sala!.abrirPorta(dona || motivo === 'naoExiste' || motivo === 'fechou' ? '' : codigo, motivo);
+  }
+
+  private sairDaSala(): void {
+    this.online?.fechar();
+    this.esquecerSala();
+    this.voltarPraMenu();
+  }
+
+  private esquecerSala(): void {
+    this.online = null;
+    guardarSala({ chave: minhaSala().chave, dona: '' });
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+    this.acertarCompasso();
+  }
+
+  private acertarCompasso(): void {
+    if (this.online && document.hidden) this.compasso.ligar(33); else this.compasso.desligar();
   }
 
   private onPointerLockChange(locked: boolean): void {
@@ -870,6 +1028,7 @@ export class Game {
     const placar = this.comp.placar();
     const time = this.comp.playerTeam;
     this.encerrar();
+    this.online?.partidaAcabou();
 
     const p = this.screens.save.perfil;
     p.partidas++;
@@ -895,7 +1054,7 @@ export class Game {
     this.screens.showEnd({
       titulo: won ? 'Vitoria' : 'Derrota',
       sub: won ? `${us} a ${them} pro seu time.` : `${them} a ${us} pro outro lado.`,
-      vitoria: won, time, placar, xp,
+      vitoria: won, time, placar, xp, sala: this.online !== null,
     });
   }
 
@@ -1375,7 +1534,11 @@ export class Game {
 
   private loop = (now: number): void => {
     requestAnimationFrame(this.loop);
+    this.quadro(now, true);
+  };
 
+  /** `desenha`: falso com a aba escondida, quando so' a partida dos outros importa. */
+  private quadro(now: number, desenha: boolean): void {
     // Clamp de dt: voltar de uma aba em segundo plano nao pode teleportar todo mundo.
     // O medidor guarda o valor CRU: com o clamp, um frame de 200ms apareceria
     // como 50 e o F3 mentiria justamente quando importa.
@@ -1385,7 +1548,9 @@ export class Game {
     let dt = Math.min(cru, 1 / 20);
     this.lastTime = now;
 
-    if (this.state === 'upgrading') {
+    this.online?.passo();
+    if (this.online?.dentro) this.passoOnline(Math.min(Math.max(cru, 0), 0.5));
+    else if (this.state === 'upgrading') {
       // As mesmas teclas de trocar de arma escolhem a carta — o dedo ja' esta' la'.
       for (let i = 0; i < 3; i++) {
         if (this.input.wasPressed(`Digit${i + 1}`)) { this.screens.pickUpgradeByIndex(i); break; }
@@ -1396,10 +1561,26 @@ export class Game {
     } else if (this.state === 'menu') {
       this.vitrine.update(dt);
     }
-    this.soar(Math.min(cru, 0.25));
-    this.render();
+    this.soar(clamp(cru, 0, 0.25));
+    if (desenha) this.render();
     this.input.endFrame();
-  };
+  }
+
+  /**
+   * Com mais gente o tempo e' de verdade: quadro que atrasou se recupera em passos curtos, em vez
+   * de encolher. Encolhendo, a rodada de quem tem a maquina mais fraca ficava pra tras da dos outros.
+   */
+  private passoOnline(dt: number): void {
+    const { online } = this;
+    if (!online || dt <= 0) return;
+    online.antes(dt);
+    const passos = Math.ceil(dt * 30);
+    for (let i = 0; i < passos && online.dentro && this.state === 'playing'; i++) {
+      this.update(dt / passos);
+      if (i < passos - 1) this.input.endFrame();
+    }
+    online.depois();
+  }
 
   private get apressado(): boolean { return this.mode === 'comp' && this.state === 'playing' && this.comp.apressado; }
 

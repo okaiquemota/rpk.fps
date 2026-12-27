@@ -78,6 +78,8 @@ const CONTA = {
   valendo: {},
   fim: { v: time, como: umDe<ComoAcabou>(['elimination', 'bomb', 'defuse', 'time']), q: ninguem, motivo: texto(40) },
   acabou: {},
+  /** Quem criou a sala largou a partida no meio: todo mundo volta pra sala. */
+  parou: {},
   /** O placar, de tempos em tempos. Dinheiro e arma, so' do proprio time. */
   tabela: {
     linhas: lista(objeto({

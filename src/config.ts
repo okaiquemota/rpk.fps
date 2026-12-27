@@ -273,6 +273,8 @@ export const FIREFIGHT = {
 } as const;
 
 export const STORAGE_KEY = 'rpk.fps.save.v1';
+/** Nesta aba so' (`sessionStorage`): recarregar a pagina devolve o seu lugar na sala. */
+export const CHAVE_DA_SALA = 'rpk-fps-sala';
 
 // ===========================================================================
 // Modo competitivo (5 contra 5, com bots)

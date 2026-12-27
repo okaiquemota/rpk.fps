@@ -41,6 +41,7 @@ const ACENTOS: Record<string, string> = {
   comeco: 'come\u00e7o', comeca: 'come\u00e7a', comecar: 'come\u00e7ar', recomecar: 'recome\u00e7ar', tatico: 't\u00e1tico', pe: 'p\u00e9', agua: '\u00e1gua',
   aceleracao: 'acelera\u00e7\u00e3o', automatico: 'autom\u00e1tico', automatica: 'autom\u00e1tica',
   conclusao: 'conclus\u00e3o', duracao: 'dura\u00e7\u00e3o', usara: 'usar\u00e1', codigo: 'c\u00f3digo',
+  ligacao: 'liga\u00e7\u00e3o', endereco: 'endere\u00e7o', comecou: 'come\u00e7ou', comecam: 'come\u00e7am', versoes: 'vers\u00f5es',
 };
 
 const AGUDO: Record<string, string> = { a: '\u00e1', e: '\u00e9', i: '\u00ed', o: '\u00f3', u: '\u00fa' };

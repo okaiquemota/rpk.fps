@@ -18,7 +18,10 @@ export type Papel = 'dona' | 'visita';
 export type Motivo = 'ocupada' | 'cheia' | 'naoExiste' | 'versao' | 'fechou' | 'excesso' | 'semServidor' | 'outraAba';
 
 export interface EventosDaRede {
-  /** Chegou gente (so' na dona). `novo`: pagina recem-aberta, que nao sabe de nada ainda. */
+  /**
+   * Chegou gente. `novo`: do lado de la' ninguem sabe de nada ainda. Numa visita o par e' a dona,
+   * e isto so' acontece quando a ligacao caiu por tempo demais e a conversa recomeca do zero.
+   */
   entrou(par: Par, novo: boolean): void;
   saiu(par: Par): void;
   recado(par: Par, recado: unknown): void;
@@ -283,9 +286,19 @@ export class Rede {
   }
 
   private novoPar(id: number, chave: string, vida: string): Par {
-    const par: Par = new Par(id, chave, vida, new Fio((m) => this.eventos.recado(par, m)));
+    const par: Par = new Par(id, chave, vida, null!);
+    par.fio = this.fioPara(par);
     this.pares.set(chave, par);
     return par;
+  }
+
+  private fioPara(par: Par): Fio {
+    return new Fio((m) => this.eventos.recado(par, m), (pacote) => {
+      // La' comecaram do zero: aqui tambem, a partir deste mesmo pacote.
+      par.fio = this.fioPara(par);
+      this.eventos.entrou(par, true);
+      par.fio.receber(pacote);
+    });
   }
 
   private chegou(id: number, chave: string, vida: string): void {
@@ -295,8 +308,7 @@ export class Rede {
       // Recarregou a pagina: e' a mesma pessoa, mas quem esta' la' nao lembra de nada.
       this.desligarDireto(par);
       par.vida = vida;
-      const dela = par;
-      par.fio = new Fio((m) => this.eventos.recado(dela, m));
+      par.fio = this.fioPara(par);
     }
     par ??= this.novoPar(id, chave, vida);
     par.id = id;
@@ -466,5 +478,5 @@ const VIDA = chaveNova();
 /** `?servidor=ws://localhost:8787` troca o endereco nesta aba: e' como se testa sem publicar nada. */
 export function enderecoDoServidor(): string {
   const daAba = new URLSearchParams(location.search).get('servidor');
-  return (daAba && /^wss?:\/\//.test(daAba) ? daAba : REDE.servidor).replace(/\/+$/, '');
+  return daAba && /^ws:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(daAba) ? daAba : REDE.servidor;
 }
