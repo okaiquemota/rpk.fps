@@ -26,6 +26,8 @@ export interface GrenadeEvents {
   onSmokeEnd?(pos: THREE.Vector3): void;
   /** Caiu no mar: afunda e nao estoura. */
   onSplash?(pos: THREE.Vector3): void;
+  /** Acabou de estourar: na partida online, e' o que avisa as outras maquinas. */
+  onEstoura?(n: number, kind: GrenadeKind, pos: THREE.Vector3, owner: GrenadeOwner): void;
 }
 
 export type GrenadeKind = 'he' | 'flash' | 'smoke';
@@ -40,6 +42,11 @@ interface Live {
   owner: GrenadeOwner;
   /** Ultimo quique tocado: sem isso um quique miudo vira metralhadora de som. */
   lastBounce: number;
+  /** O numero dela na partida online, o mesmo em todas as maquinas. */
+  n: number;
+  /** Tempo que ainda nao virou passo de voo, e quantos passos ja' deu. */
+  sobra: number;
+  passos: number;
 }
 
 /** Um pedaco da nuvem: onde ele fica nela aberta, e a luz que recebe ali. */
@@ -64,6 +71,10 @@ interface Smoke {
 }
 
 const MAX_GRENADES = 12;
+/** O passo do voo (s), o mesmo pra todo mundo: com o do quadro, cada maquina via um voo diferente. */
+export const PASSO_DO_VOO = 1 / 180;
+/** De quantos em quantos passos se confere o pavio. */
+const CONFERE = 3;
 const MAX_SMOKES = 5;
 const TUFOS = 44;
 const RADIUS = 0.07;
@@ -139,6 +150,8 @@ export class GrenadeSystem {
   private live: Live[] = [];
   private smokes: Smoke[] = [];
   private naTela: NuvemNaTela[] = [];
+  /** Numa visita: quem diz que a granada estourou, e onde, e' a dona da sala (`estourar`). */
+  espera = false;
   private readonly figuras: Figuras;
   /** Todos os tufos, dos mais longe pros mais perto. */
   private readonly fila: Tufo[] = [];
@@ -153,7 +166,7 @@ export class GrenadeSystem {
       this.group.add(mesh);
       this.live.push({
         active: false, kind: 'he', mesh, pos: new THREE.Vector3(), vel: new THREE.Vector3(),
-        age: 0, owner: { id: -1, team: null }, lastBounce: 0,
+        age: 0, owner: { id: -1, team: null }, lastBounce: 0, n: 0, sobra: 0, passos: 0,
       });
     }
     this.figuras = new Figuras(MAX_SMOKES * TUFOS, nuvens);
@@ -175,7 +188,8 @@ export class GrenadeSystem {
     }
   }
 
-  throw(kind: WeaponId, origin: THREE.Vector3, vel: THREE.Vector3, owner: GrenadeOwner): void {
+  /** `ja`: ha' quanto tempo (s) ela saiu da mao, pra quem fica sabendo atrasado. */
+  throw(kind: WeaponId, origin: THREE.Vector3, vel: THREE.Vector3, owner: GrenadeOwner, n = 0, ja = 0): void {
     if (kind !== 'he' && kind !== 'flash' && kind !== 'smoke') return;
     const g = this.live.find((x) => !x.active) ?? this.live[0]!;
     g.active = true;
@@ -187,26 +201,41 @@ export class GrenadeSystem {
     g.age = 0;
     g.owner = owner;
     g.lastBounce = 0;
+    g.n = n;
+    g.sobra = ja;
+    g.passos = 0;
   }
 
+  /** Numa visita: a granada `n` estourou ali. Vale tambem pra que ela nem viu sair da mao. */
+  estourar(n: number, kind: GrenadeKind, pos: THREE.Vector3, owner: GrenadeOwner): void {
+    const g = this.live.find((x) => x.active && x.n === n);
+    if (g) g.active = g.mesh.visible = false;
+    this.abrir(kind, pos, owner);
+  }
+
+  /** As fumacas abertas e ha' quanto tempo, pra quem chega no meio da rodada. */
+  *abertas(): Iterable<{ pos: THREE.Vector3; age: number }> {
+    for (const s of this.smokes) if (s.active) yield s;
+  }
+
+  /** Uma nuvem que ja' estava aberta ha' `age` segundos. */
+  porFumaca(pos: THREE.Vector3, age: number): void { this.nuvem(pos).age = age; }
+
   update(dt: number, camera: THREE.Camera): void {
-    const passos = 3;
-    const h = dt / passos;
     for (const g of this.live) {
       if (!g.active) continue;
-      g.age += dt;
-      for (let i = 0; i < passos; i++) this.integrate(g, h);
-      if (g.pos.y < MAR) {
-        g.active = false;
-        g.mesh.visible = false;
-        this.events.onSplash?.(g.pos.setY(MAR));
-        continue;
+      g.sobra += dt;
+      while (g.active && g.sobra > PASSO_DO_VOO - 1e-9) {
+        g.sobra -= PASSO_DO_VOO;
+        g.age += PASSO_DO_VOO;
+        this.integrate(g, PASSO_DO_VOO);
+        if (++g.passos % CONFERE === 0) this.conferir(g);
       }
-      g.mesh.position.copy(g.pos);
+      if (!g.active) continue;
+      // Entre um passo e outro ela segue reto: sem isto, numa tela rapida ela anda aos pulinhos.
+      g.mesh.position.copy(g.pos).addScaledVector(g.vel, g.sobra);
       g.mesh.rotation.x += g.vel.length() * dt * 2.5;
       g.mesh.rotation.z += g.vel.x * dt;
-
-      if (estoura(g.kind, g.age, g.vel)) this.detonate(g);
     }
 
     this.moverFumaca(dt, camera);
@@ -325,20 +354,34 @@ export class GrenadeSystem {
     });
   }
 
-  private detonate(g: Live): void {
-    g.active = false;
-    g.mesh.visible = false;
-    if (g.kind === 'he') this.events.onExplode(g.pos.clone(), g.owner);
-    else if (g.kind === 'flash') this.events.onFlash(g.pos.clone(), g.owner);
-    else {
-      const s = this.smokes.find((x) => !x.active)
-        ?? this.smokes.reduce((a, b) => (a.age > b.age ? a : b));
-      s.active = true;
-      s.age = 0;
-      s.pos.set(g.pos.x, Math.max(0, g.pos.y - RADIUS), g.pos.z);
-      this.encher(s);
-      this.events.onSmoke(s.pos);
+  /** Afundou, ou esta' na hora? */
+  private conferir(g: Live): void {
+    if (g.pos.y < MAR) {
+      g.active = g.mesh.visible = false;
+      this.events.onSplash?.(g.pos.setY(MAR));
+    } else if (estoura(g.kind, g.age, g.vel)) {
+      // O aviso da dona vem um tico depois. Se nunca vier, ela some sem barulho.
+      if (this.espera && g.age < GRENADES.smokeFuse + 3) return;
+      g.active = g.mesh.visible = false;
+      if (this.espera) return;
+      this.events.onEstoura?.(g.n, g.kind, g.pos, g.owner);
+      this.abrir(g.kind, g.pos.clone(), g.owner);
     }
+  }
+
+  private abrir(kind: GrenadeKind, pos: THREE.Vector3, owner: GrenadeOwner): void {
+    if (kind === 'he') this.events.onExplode(pos, owner);
+    else if (kind === 'flash') this.events.onFlash(pos, owner);
+    else this.events.onSmoke(this.nuvem(_e.set(pos.x, Math.max(0, pos.y - RADIUS), pos.z)).pos);
+  }
+
+  private nuvem(pos: THREE.Vector3): Smoke {
+    const s = this.smokes.find((x) => !x.active) ?? this.smokes.reduce((a, b) => (a.age > b.age ? a : b));
+    s.active = true;
+    s.age = 0;
+    s.pos.copy(pos);
+    this.encher(s);
+    return s;
   }
 
   /**

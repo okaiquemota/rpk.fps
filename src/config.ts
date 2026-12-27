@@ -490,3 +490,28 @@ export const BOTS = {
 } as const;
 
 export type BotLevel = keyof typeof BOTS.levels;
+
+// ===========================================================================
+// Online
+// ===========================================================================
+
+/** Jogar com amigos (ver `src/rede/` e `servidor/`). */
+export const REDE = {
+  /** Endereco do servidor de salas. Vazio: o jogo nao oferece o online. */
+  servidor: '',
+  /** Sobe quando dois jogos de versoes diferentes nao se entendem mais. */
+  versao: 1,
+  /** Quem diz a cada um qual e' o endereco dele na internet, pra tentar a ligacao direta. */
+  stun: 'stun:stun.cloudflare.com:3478',
+  /** Canal direto calado por isto (s): volta pelo servidor ate' ele falar de novo. */
+  silencio: 2.5,
+  /** Sem caminho nenhum por isto (s), a pessoa saiu. */
+  graca: 8,
+  /** Vezes por segundo que se fala com quem esta' ligado pelo servidor. */
+  reserva: 20,
+  /** Retratos por segundo no canal direto: da dona pras visitas, e de cada visita pra dona. */
+  retratos: 30,
+  meus: 40,
+  /** `?reserva` na barra: nem tenta o canal direto. So' pra conferir a reserva. */
+  soReserva: (): boolean => new URLSearchParams(location.search).has('reserva'),
+} as const;

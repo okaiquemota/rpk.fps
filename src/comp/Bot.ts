@@ -13,6 +13,7 @@ import { Arremesso } from './arremesso';
 import { CROUCH_SCALE, Figura, LANCE_ARMADO } from './Figura';
 import type { GrenadeKind } from './Grenades';
 import type { Golpe } from './Boneco';
+import { MARCA, type Remoto } from '../rede/retrato';
 
 export const BOT_HEIGHT = 1.8;
 export const BOT_RADIUS = 0.32;
@@ -130,6 +131,7 @@ export type BotTask = 'none' | 'plant' | 'defuse';
 export type JeitoDePosar = 'mirando' | 'descanso' | 'agachado';
 
 export class Bot implements Agent {
+  id: number;
   readonly position = new THREE.Vector3();
   readonly velocity = new THREE.Vector3();
   readonly silhueta = new Silhueta((s) => {
@@ -245,9 +247,19 @@ export class Bot implements Agent {
   /** O espectador esta' nos olhos deste bot. */
   set povHidden(on: boolean) { this.figura.oculta = on; }
 
-  constructor(readonly id: number, readonly name: string, team: Team) {
+  /**
+   * Quem manda neste corpo e' outra maquina: gente jogando de longe e, na pagina de uma visita,
+   * todos os outros. Preenchido, ele nao pensa nem colide: copia o estado que chegou e anima.
+   */
+  remoto: Remoto | null = null;
+  private lanceDeAntes = 0;
+  private recarregava = false;
+
+  /** `lugar`: de 1 a 9, so' pra escolher a roupa. O numero e o nome mudam a cada partida. */
+  constructor(lugar: number, public name: string, team: Team) {
+    this.id = lugar;
     this.team = team;
-    this.figura = new Figura(id - 1, team);
+    this.figura = new Figura(lugar - 1, team);
     for (const wid of WEAPON_ORDER) {
       this.weapons.set(wid, new Weapon(WEAPON_DEFS[wid], wid === 'knife', { ...BASE_STATS }));
     }
@@ -270,6 +282,13 @@ export class Bot implements Agent {
     camera.rotation.order = 'YXZ';
     camera.rotation.set(this.pitch + this.recPitch, this.yaw + this.recYaw, 0);
   }
+
+  /** Pra onde a arma aponta agora, com o recuo: e' o que os outros precisam ver. */
+  get mira(): { yaw: number; pitch: number } { return { yaw: this.yaw + this.recYaw, pitch: this.pitch + this.recPitch }; }
+  /** 0 em pe', 1 agachado. */
+  get agachado(): number { return this.crouchT; }
+  /** Andando em silencio. */
+  get andando(): boolean { return this.walk; }
 
   /** O meio do corpo caido, que rola e para longe de onde ele morreu. */
   ondeCaiu(out: THREE.Vector3): void { this.figura.caido(out); }
@@ -393,6 +412,9 @@ export class Bot implements Agent {
     this.figura.vestirArma('knife');
     this.equipBest();
     this.drawTime = 0;
+    this.remoto?.nascer(at, yaw, this.current);
+    this.lanceDeAntes = 0;
+    this.recarregava = false;
     this.silhueta.mexeu(this.position, this.height);
   }
 
@@ -456,7 +478,8 @@ export class Bot implements Agent {
   }
 
   /** Onde ele esta' no gesto do arremesso (ver `PoseDaFigura.lance`). */
-  private get lance(): number {
+  get lance(): number {
+    if (this.remoto) return this.remoto.lance;
     const pt = this.pendingThrow;
     if (pt) {
       return pt.solta >= 0 ? 1 - (1 - LANCE_ARMADO) * (pt.solta / GRENADES.solta)
@@ -489,6 +512,7 @@ export class Bot implements Agent {
     this.tagTimer = Math.max(0, this.tagTimer - dt);
     for (const w of this.weapons.values()) if (w !== this.weapon) w.descansar(dt);
     const reload = this.weapon.update(dt);
+    if (this.remoto) { this.seguir(dt, world, this.remoto); return; }
     if (reload === 'reload-finished') this.burstLeft = 0;
 
     this.thinkTimer -= dt;
@@ -503,6 +527,52 @@ export class Bot implements Agent {
     this.updateMove(dt, world);
     this.updateAnim(dt);
     this.silhueta.mexeu(this.position, this.height);
+  }
+
+  /** Comandado de longe: o corpo vai pra onde a outra maquina diz que ele esta'. */
+  private seguir(dt: number, world: BotWorld, r: Remoto): void {
+    if (r.arma !== this.current) this.empunhar(r.arma, r.confere);
+    if (!r.confere) {
+      this.health = r.vida;
+      this.armor = r.colete;
+      this.helmet = r.tem(MARCA.capacete);
+      this.kit = r.tem(MARCA.kit);
+    }
+    const w = this.weapon;
+    if (w.def.kind === 'gun' && r.arma === this.current) {
+      w.ammoInMag = Math.min(r.pente, w.magSize);
+      // Numa visita ninguem sabe a reserva dos outros: basta pra a recarga dele aparecer.
+      w.reserve = r.confere ? Math.min(r.reserva, w.def.reserveMax) : 1;
+      const recarrega = r.tem(MARCA.recarrega);
+      if (recarrega && !this.recarregava && w.startReload()) world.botReload(this);
+      else if (!recarrega && w.reloading) w.cancelReload();
+      this.recarregava = recarrega;
+    } else this.recarregava = false;
+    _antes.copy(this.position);
+    this.position.copy(r.pos);
+    this.velocity.copy(r.vel);
+    this.yaw = r.yaw;
+    this.pitch = r.pitch;
+    this.crouchT = r.agacha;
+    this.crouching = r.agacha > 0.5;
+    this.walk = r.tem(MARCA.silencio);
+    if (r.lance > 0 && this.lanceDeAntes === 0) world.botArremessa(this);
+    this.lanceDeAntes = r.lance;
+    this.pisar(world, Math.hypot(this.position.x - _antes.x, this.position.z - _antes.z), !r.tem(MARCA.chao));
+    this.vestir(dt);
+    this.silhueta.mexeu(this.position, this.height);
+  }
+
+  /** A arma que a outra maquina diz que esta' na mao dele. `confere`: so' se ele tiver mesmo essa. */
+  private empunhar(id: WeaponId, confere: boolean): void {
+    const w = this.weapons.get(id)!;
+    // Lancada a ultima granada, a mao ainda acompanha o gesto com ela.
+    if (confere && !w.unlocked) return;
+    w.unlocked = true;
+    if (w.isGrenade && w.ammoInMag === 0 && !confere) w.ammoInMag = 1;
+    this.weapon.cancelReload();
+    this.current = id;
+    this.figura.vestirArma(id);
   }
 
   /** Visao, alvo e memoria. Roda poucas vezes por segundo, como um humano. */
@@ -907,12 +977,7 @@ export class Bot implements Agent {
     const antes = _antes.copy(this.position);
     moveCharacter(this.position, this.velocity, BOT_RADIUS, this.height, world.level.paraCorpo, dt, PLAYER.stepHeight);
 
-    // Passos: so' correndo. Andando e' em silencio, como o jogador.
-    const hs = Math.hypot(this.position.x - antes.x, this.position.z - antes.z);
-    if (hs > 0 && !this.walk && Math.hypot(this.velocity.x, this.velocity.z) > 2.6) {
-      this.stepDist += hs;
-      if (this.stepDist > 2.0) { this.stepDist = 0; world.botStep(this); }
-    }
+    this.pisar(world, Math.hypot(this.position.x - antes.x, this.position.z - antes.z), false);
 
     // Preso numa quina: refaz o caminho; insistindo, da' um passo de lado.
     if (wl > 0.5 && !engajado) {
@@ -930,6 +995,13 @@ export class Bot implements Agent {
       this.stuckTimer = 0;
       this.stuckFrom.copy(this.position);
     }
+  }
+
+  /** Passos: so' correndo. Andando e' em silencio, como o jogador. */
+  private pisar(world: BotWorld, andou: number, noAr: boolean): void {
+    if (andou <= 0 || andou > 2 || noAr || this.walk || Math.hypot(this.velocity.x, this.velocity.z) <= 2.6) return;
+    this.stepDist += andou;
+    if (this.stepDist > 2.0) { this.stepDist = 0; world.botStep(this); }
   }
 
   /** Um lado sem parede, de onde ainda se ve' o alvo. Sem nenhum, fica onde esta'. */

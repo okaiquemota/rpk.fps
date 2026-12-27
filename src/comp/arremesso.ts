@@ -3,13 +3,11 @@ import { GRENADES } from '../config';
 import type { AABB } from '../core/math';
 import { MAR } from '../world/ceu';
 import type { Level } from '../world/Level';
-import { estoura, voar, type GrenadeKind } from './Grenades';
+import { estoura, PASSO_DO_VOO as PASSO, voar, type GrenadeKind } from './Grenades';
 
 /** Forca do braco (m/s): inteira, meia, e por baixo. */
 const FORCAS = [GRENADES.throwSpeed, 14.5, GRENADES.lobSpeed] as const;
 const ANGULOS = [-6, 2, 10, 18, 26, 34, 42, 50, 58, 66, 74] as const;
-/** Mesmo passo da granada de verdade a 60 quadros. */
-const PASSO = 1 / 180;
 /** A que distancia do alvo (m) ela ainda faz o servico. Pior que isso, fica na mao. */
 const SERVE: Record<GrenadeKind, number> = { smoke: 2.2, he: 3.6, flash: 5 };
 const GRAU = Math.PI / 180;

@@ -91,6 +91,8 @@ export class Player {
   walking = false;
   /** Capacete: so' com ele o colete protege a cabeca. */
   helmet = false;
+  /** Kit de desarme. So' no competitivo. */
+  kit = false;
   /** Tempo restante do freio por tomar tiro. */
   private tagTimer = 0;
   /** Congelado (comeco de rodada, plantando, desarmando): mira mas nao anda. */

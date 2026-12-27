@@ -21,6 +21,8 @@ export interface ScoreRow {
   money: number | null;
   weapon: WeaponId | null;
   carrying: boolean;
+  /** Milesimos ate' quem criou a sala. `null` em bot, e sem gente de longe. */
+  ping: number | null;
 }
 
 export type ComoAcabou = 'elimination' | 'bomb' | 'defuse' | 'time';

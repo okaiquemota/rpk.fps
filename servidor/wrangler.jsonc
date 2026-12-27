@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rpk-fps-salas",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  // Cada sala e' um objeto destes. No plano gratis so' existe a versao com SQLite.
+  "durable_objects": { "bindings": [{ "name": "SALA", "class_name": "Sala" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Sala"] }],
+  // Sites que podem abrir sala, separados por espaco. `localhost` e o jogo aberto do disco entram sempre.
+  "vars": { "ORIGENS": "https://okaiquemota.github.io" }
+}

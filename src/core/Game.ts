@@ -334,6 +334,7 @@ export class Game {
         this.effects.smokePuff(pos);
         this.audio.smokePop(pos);
       },
+      onEstoura: (n, kind, pos, owner) => this.comp.granadaEstourou(n, kind, pos, owner),
     });
     this.scene.add(this.grenades.group);
     this.comp = new Competitive({
@@ -348,7 +349,13 @@ export class Game {
       setPointerFree: (free) => this.setPointerFree(free),
       corpo: this.corpo,
       jogadorCaiu: (golpe, algoz) => this.mostrarQueda(golpe, algoz, false),
-      lenta: (motivo) => { this.ritmo.frear(LENTA[motivo]); this.audio.lenta(); },
+      lenta: (motivo) => {
+        // Com mais gente o tempo e' de todo mundo.
+        if (this.comp.online) return;
+        this.ritmo.frear(LENTA[motivo]);
+        this.audio.lenta();
+      },
+      lance: () => this.lance,
       tiroNaTela: (weapon) => this.tiroNaTela(weapon, weapon.isMelee),
       lanceNaTela: () => this.viewModel.onThrow(),
       showDamage: (point, damage, head, killed) => this.markers.showDamage(point, damage, head, killed),
@@ -790,7 +797,7 @@ export class Game {
     this.pendingThrow = null;
     this.audio.playerDeath();
     this.effects.addShake(0.8);
-    this.ritmo.frear(LENTA.morte);
+    if (!this.comp.online) this.ritmo.frear(LENTA.morte);
     // No competitivo morrer nao tira do jogo: voce assiste aos aliados ate' a
     // rodada acabar. Quem cuida disso (e sabe quem matou) e' o `Competitive`.
     if (this.mode === 'comp') return;
@@ -1211,6 +1218,12 @@ export class Game {
     }
   }
 
+  /** Em que ponto do gesto de arremessar o braco esta' (ver `PoseDaFigura.lance`). */
+  private get lance(): number {
+    return this.pendingThrow ? 1 - (1 - LANCE_ARMADO) * (this.pendingThrow.timer / GRENADES.solta)
+      : this.afterThrow > 0 ? 2 - this.afterThrow / GRENADES.recover : 0;
+  }
+
   private releaseGrenade(w: Weapon, lob: boolean): void {
     const p = this.player;
     const fwd = p.forward(_throwVel);
@@ -1221,7 +1234,8 @@ export class Game {
     fwd.multiplyScalar(lob ? GRENADES.lobSpeed : GRENADES.throwSpeed);
     fwd.y += lob ? GRENADES.lobLift : GRENADES.throwLift;
     fwd.addScaledVector(p.velocity, GRENADES.inherit);
-    this.grenades.throw(w.def.id, _throwAt, fwd, { id: 0, team: this.comp.active ? this.comp.playerTeam : null });
+    if (this.mode === 'comp') this.comp.playerThrow(w.def.id, _throwAt, fwd);
+    else this.grenades.throw(w.def.id, _throwAt, fwd, { id: 0, team: null });
     // No campo de tiro a granada nao acaba: o proposito e' treinar o lance.
     if (this.mode !== 'range') w.ammoInMag--;
   }
@@ -1235,6 +1249,7 @@ export class Game {
     if (this.mode === 'comp') this.combat.setAgents(this.comp.agents, this.comp.playerTeam);
     const scale = heavy ? MELEE.heavyMult : 1;
     const report = this.combat.fire(player, weapon, player.eyePosition, scale);
+    if (this.mode === 'comp') this.comp.playerShot(weapon, report.chumbos, heavy);
     let carne = false;
     let matou = report.kills.length > 0;
     for (const hit of report.agentHits) {
@@ -1302,7 +1317,7 @@ export class Game {
 
     if (this.mode === 'comp') this.combat.setAgents(this.comp.agents, this.comp.playerTeam);
     const report = this.combat.fire(player, weapon, muzzleWorld);
-    if (this.mode === 'comp') this.comp.playerShot(weapon);
+    if (this.mode === 'comp') this.comp.playerShot(weapon, report.chumbos);
 
     if (this.mode === 'range') {
       this.range.noteShot(weapon.def.pellets);
@@ -1546,9 +1561,7 @@ export class Game {
     this.effects.update(dt, player.camera);
     this.grenades.update(dt, player.camera);
     player.updateCamera(dt, this.effects.shakeOffset);
-    const lance = this.pendingThrow ? 1 - (1 - LANCE_ARMADO) * (this.pendingThrow.timer / GRENADES.solta)
-      : this.afterThrow > 0 ? 2 - this.afterThrow / GRENADES.recover : 0;
-    this.corpo.update(dt, player, this.meuTime, lance, this.level.paraCorpo);
+    this.corpo.update(dt, player, this.meuTime, this.lance, this.level.paraCorpo);
     // Morto, a camera recua pra mostrar a queda; no competitivo ela vai depois pro
     // olho do aliado que voce assiste.
     const assistido = this.mode === 'comp' ? this.comp.playerSpectating : null;

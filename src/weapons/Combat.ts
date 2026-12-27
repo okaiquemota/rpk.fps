@@ -18,6 +18,14 @@ export interface AgentHit {
   distance: number;
 }
 
+/** Um chumbo do tiro: pra onde foi, ate' onde, e em quem. E' o que as outras maquinas precisam pra ver o mesmo tiro. */
+export interface Chumbo {
+  x: number; y: number; z: number;
+  longe: number;
+  alvo: Agent | null;
+  grupo: HitGroup;
+}
+
 export interface EnemyHit {
   enemy: Enemy;
   /** Ponto do primeiro pellet que acertou — onde o numero de dano nasce. */
@@ -62,6 +70,8 @@ export interface ShotReport {
   surfacePoints: THREE.Vector3[];
   /** Competitivo: cada pellet em bot ou jogador, com a regiao do corpo. */
   agentHits: AgentHit[];
+  /** Competitivo: todos eles, tenham ou nao acertado alguem. */
+  chumbos: Chumbo[];
 }
 
 const _dir = new THREE.Vector3();
@@ -105,7 +115,7 @@ export class CombatSystem {
     const report: ShotReport = {
       pellets: weapon.def.pellets, pelletsHit: 0, totalDamage: 0,
       headshots: 0, kills: [], anyHit: false, surfaceHits: 0, targetHits: 0, surfacePoints: [], hits: [],
-      agentHits: [],
+      agentHits: [], chumbos: [],
     };
 
     const origin = player.eyePosition;
@@ -165,6 +175,7 @@ export class CombatSystem {
       }
 
       _point.copy(origin).addScaledVector(_dir, closest);
+      if (this.shooterTeam) report.chumbos.push({ x: _dir.x, y: _dir.y, z: _dir.z, longe: closest, alvo: hitAgent, grupo: group });
 
       if (hitAgent) {
         report.agentHits.push({ agent: hitAgent, group, point: _point.clone(), distance: closest });
