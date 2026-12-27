@@ -51,16 +51,17 @@ jogo, mude ali também.
 
 ## Quanto cabe no plano grátis
 
-São 100 mil pedidos por dia, e cada 20 mensagens que chegam contam como um. Medido com
-três pessoas numa partida:
+São 100 mil pedidos de Durable Object por dia, e cada 20 mensagens que chegam contam como
+um. A cota é da conta inteira: outro projeto seu que use Durable Objects divide a mesma.
+Medido com três pessoas numa partida:
 
 | Ligação | Pedidos por hora |
 |---|---|
 | Direta | uns 50 |
 | As duas visitas pela reserva | uns 17 mil |
 
-Passando do limite, nada é cobrado: as salas param de abrir até a meia-noite UTC (21h em
-Brasília).
+No plano grátis, passar do limite não cobra nada: as salas param de funcionar até a
+meia-noite UTC (21h em Brasília).
 
 ## Limites da sala
 

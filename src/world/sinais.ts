@@ -70,7 +70,7 @@ function ancora(c: CanvasRenderingContext2D, x: number, y: number, h: number, tr
   }
 }
 
-/** Mancha macia feita de bolhas somadas: oleo, umidade, fuligem. */
+/** Mancha macia feita de bolhas somadas: umidade, fuligem. */
 function mancha(c: CanvasRenderingContext2D, w: number, h: number, cor: string, semente: number, forca: number): void {
   const r = sorteador(semente);
   for (let i = 0; i < 46; i++) {
@@ -81,6 +81,22 @@ function mancha(c: CanvasRenderingContext2D, w: number, h: number, cor: string, 
     c.fillStyle = g;
     c.fillRect(x - raio, y - raio, raio * 2, raio * 2);
   }
+}
+
+/** Poca de oleo seca, de borda viva e com respingos. Macia como a umidade, ela lia como sombra de nada. */
+function poca(c: CanvasRenderingContext2D, w: number, h: number, semente: number): void {
+  const r = sorteador(semente);
+  c.beginPath();
+  for (let i = 0; i < 44; i++) {
+    const gota = i > 13, a = r() * 6.28, d = gota ? 0.16 + r() * 0.3 : r() * 0.17, raio = (gota ? 0.004 + r() * r() * 0.022 : 0.05 + r() * 0.09) * w;
+    const x = w / 2 + Math.cos(a) * d * w, y = h / 2 + Math.sin(a) * d * h * 0.8;
+    c.moveTo(x + raio, y); c.arc(x, y, raio, 0, 6.3);
+  }
+  c.fillStyle = 'rgba(26,22,18,0.42)'; c.fill();
+  // Onde ela foi mais funda seca mais escura.
+  c.globalCompositeOperation = 'source-atop';
+  mancha(c, w, h, '14,12,10', semente + 1, 0.045);
+  c.globalCompositeOperation = 'source-over';
 }
 
 function placa(c: CanvasRenderingContext2D, w: number, h: number, fundo: string, texto: string): void {
@@ -122,7 +138,7 @@ const FOLHA: Record<string, [number, number, Pintar]> = {
     c.fillStyle = '#5c5751';
     for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) if (x * x + y * y < 18) c.fillRect(w / 2 + x * 17 - 5, h / 2 + y * 17 - 5, 10, 10);
   }],
-  oleo: [300, 300, (c, w, h) => mancha(c, w, h, '18,15,12', 8, 0.16)],
+  oleo: [300, 300, (c, w, h) => poca(c, w, h, 8)],
   umido: [300, 300, (c, w, h) => mancha(c, w, h, '40,34,26', 19, 0.09)],
   navio: [1240, 170, (c, w, h) => { c.fillStyle = branco; escrita(c, 'ALBATROZ', 10, 8, w - 20, h - 16); gastar(c, w, h, 0.12, 10); }],
   estaleiro: [1240, 300, (c, w, h) => {
